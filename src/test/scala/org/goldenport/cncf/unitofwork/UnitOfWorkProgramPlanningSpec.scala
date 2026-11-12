@@ -16,7 +16,8 @@ import org.scalatest.wordspec.AnyWordSpec
  *  version Sep. 28, 2026
  *  version Oct. 27, 2026
  *  version Oct. 29, 2026
- * @version Nov.  9, 2026
+ *  version Nov.  9, 2026
+ * @version Nov. 12, 2026
  * @author  ASAMI, Tomoharu
  */
 final class UnitOfWorkProgramPlanningSpec
@@ -76,6 +77,26 @@ final class UnitOfWorkProgramPlanningSpec
   )
 
   "UnitOfWorkProgramPlanner" should {
+    "retain original observations and root admission as separate external boundaries" in {
+      Given("an observed read, a root admission and existing File operations")
+      val source = FileTarget(WorkspaceId.parseC("source").toOption.get)
+      val destination = FileTarget(WorkspaceId.parseC("destination").toOption.get)
+      val path = WorkspaceFilePath.parseC("original").toOption.get
+      val observed = UnitOfWorkOp.FileReadObserved(source, path, FileReadPolicy(ResourceReadLimits(42)))
+      val separation = UnitOfWorkOp.FileSeparateRoots(source, destination)
+      val existing = UnitOfWorkOp.FileReadBytes(source, path, FileRepresentation.Identity)
+      val operations = Vector(_local, observed, separation, existing, _local)
+      When("the planner classifies the ordered typed intents")
+      val plan = UnitOfWorkProgramPlanner.plan(operations)
+      Then("each File intent remains an external boundary in order")
+      plan.occurrences.map(_.operation) shouldBe operations
+      plan.occurrences.map(_.effectClass) shouldBe Vector(UnitOfWorkEffectClass.Local) ++
+        Vector.fill(3)(UnitOfWorkEffectClass.External) ++ Vector(UnitOfWorkEffectClass.Local)
+      plan.segments shouldBe Vector(UnitOfWorkPlanSegment.LocalAtomic(plan.occurrences.take(1))) ++
+        plan.occurrences.slice(1, 4).map(UnitOfWorkPlanSegment.ExternalBoundary.apply) ++
+        Vector(UnitOfWorkPlanSegment.LocalAtomic(plan.occurrences.drop(4)))
+    }
+
     "keep every budgeted File occurrence as an external boundary" in {
       Given("all four budgeted File intents and repeated writes amid local and control operations")
       val target = FileTarget(WorkspaceId.parseC("planning").toOption.get)

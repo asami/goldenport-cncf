@@ -26,7 +26,7 @@ import org.goldenport.cncf.operation.evaluation.OperationEvaluationSupplementalI
 import org.goldenport.cncf.oauth.OAuthConnectionRequest
 import org.goldenport.cncf.workflow.{ActionExecution, ProviderExecutionRequest, StateMachineProvidedApiRequest}
 import org.goldenport.value.{ContentAttributes, ContentReferenceOccurrence}
-import org.goldenport.cncf.workspace.{FileReadPolicy, FileWritePolicy, FileSnapshotLimits, FileReadSnapshotResult, FilePrepareDirectoryResult, FileReadBytesResult, FileReadTextResult, FileRepresentation, FileTarget, FileWriteBytesResult, FileWriteMode, FileWriteTextResult, WorkspaceFilePath}
+import org.goldenport.cncf.workspace.{FileObservedReadResult, FileRootSeparationResult, FileReadPolicy, FileWritePolicy, FileSnapshotLimits, FileReadSnapshotResult, FilePrepareDirectoryResult, FileReadBytesResult, FileReadTextResult, FileRepresentation, FileTarget, FileWriteBytesResult, FileWriteMode, FileWriteTextResult, WorkspaceFilePath}
 
 import org.goldenport.cncf.resource.{ResourceTreeSelection, ResourceTreeQueryLimits}
 
@@ -47,7 +47,8 @@ import org.goldenport.cncf.resource.{ResourceTreeSelection, ResourceTreeQueryLim
  *  version Jul. 26, 2026
  *  version Oct. 27, 2026
  *  version Oct. 29, 2026
- * @version Nov.  9, 2026
+ *  version Nov.  9, 2026
+ * @version Nov. 12, 2026
  * @author  ASAMI, Tomoharu
  */
 sealed trait UnitOfWorkOp[A]
@@ -187,6 +188,12 @@ object UnitOfWorkOp {
     target: GitTarget,
     operation: GitOperation[A]
   ) extends UnitOfWorkOp[GitExecutionResult[A]]
+
+  final case class FileReadObserved(target: FileTarget, path: WorkspaceFilePath, policy: FileReadPolicy)
+    extends UnitOfWorkOp[FileObservedReadResult]
+
+  final case class FileSeparateRoots(source: FileTarget, destination: FileTarget)
+    extends UnitOfWorkOp[FileRootSeparationResult]
 
   final case class FileReadSnapshot(target: FileTarget, selection: ResourceTreeSelection,
     limits: ResourceTreeQueryLimits = FileSnapshotLimits.default) extends UnitOfWorkOp[FileReadSnapshotResult] {

@@ -19,7 +19,8 @@ import org.goldenport.cncf.resource.{ResourceReadAcquisition, ResourceReadLimits
  *  version Oct. 21, 2026
  *  version Oct. 29, 2026
  *  version Oct. 31, 2026
- * @version Nov.  9, 2026
+ *  version Nov.  9, 2026
+ * @version Nov. 12, 2026
  * @author  ASAMI, Tomoharu
  */
 final case class FileTarget(workspaceId: WorkspaceId)
@@ -67,6 +68,29 @@ final case class FilePrepareDirectoryResult(target: FileTarget, path: WorkspaceF
 final case class FileReadBytesResult(target: FileTarget, path: WorkspaceFilePath, representation: FileRepresentation, bytes: Option[Vector[Byte]]) {
   def effect: ExternalEffect = ExternalEffect(ExternalEffectKind.FileRead, target.workspaceId)
   override def toString: String = s"FileReadBytesResult($target,$representation,FileRead)"
+}
+
+/** Metadata is an observation of the path, not a certificate of byte identity. */
+final class FileSourceIncarnation private[workspace] (private val _key: AnyRef) {
+  override def equals(other: Any): Boolean = other match {
+    case that: FileSourceIncarnation => _key == that._key
+    case _ => false
+  }
+  override def hashCode: Int = _key.hashCode
+  override def toString: String = "FileSourceIncarnation"
+}
+final case class FileSourceVersion(incarnation: Option[FileSourceIncarnation], size: Long, modifiedMillis: Long, createdMillis: Long)
+enum FileSourceStability {
+  case Changed, Unknown
+}
+final case class FileObservedReadResult(target: FileTarget, path: WorkspaceFilePath,
+  bytes: Option[Vector[Byte]], before: Option[FileSourceVersion], after: Option[FileSourceVersion],
+  stability: FileSourceStability) {
+  def effect: ExternalEffect = ExternalEffect(ExternalEffectKind.FileRead, target.workspaceId)
+  override def toString: String = s"FileObservedReadResult($target,$stability,FileRead)"
+}
+final case class FileRootSeparationResult(source: FileTarget, destination: FileTarget) {
+  override def toString: String = s"FileRootSeparationResult($source,$destination)"
 }
 
 final case class FileWriteBytesResult(target: FileTarget, path: WorkspaceFilePath, representation: FileRepresentation, outcome: FileWriteOutcome) {
@@ -155,6 +179,68 @@ private[cncf] object WorkspaceFileExecution {
       after <- binding.workingDirectoryC
       _ <- if (root == after) Consequence.unit else _unavailable_c
     } yield FileReadSnapshotResult(target, selection, effective, entries)
+
+  /** Portable NIO cannot bind path metadata to the opened descriptor; equality remains Unknown. */
+  def readObservedC(context: ExecutionContext, target: FileTarget, path: WorkspaceFilePath,
+    policy: FileReadPolicy): Consequence[FileObservedReadResult] =
+    readObservedWithHookC(context, target, path, policy, () => ())
+
+  private[workspace] def readObservedWithHookC(context: ExecutionContext, target: FileTarget, path: WorkspaceFilePath,
+    policy: FileReadPolicy, afterRead: () => Unit): Consequence[FileObservedReadResult] =
+    if (target == null || policy == null || policy.limits == null || afterRead == null) _invalid_intent_c
+    else _admit_c(context, target, path, WorkspacePermission.ReadOnly).flatMap { case (binding, _, validpath) =>
+      _guard_c {
+        for {
+          resolved <- binding.resolveFileC(validpath)
+          before <- _attributes_c(resolved)
+          bytes <- _read_bytes_c(resolved, policy.limits)
+          _ = afterRead()
+          resolvedafter <- binding.resolveFileC(validpath)
+          after <- _attributes_c(resolvedafter)
+          beforeversion = before.map(_source_version)
+          afterversion = after.map(_source_version)
+          stability = observationStability(beforeversion, afterversion, bytes.map(_.size.toLong))
+        } yield FileObservedReadResult(target, validpath, bytes, beforeversion, afterversion, stability)
+      }
+    }
+
+  private[workspace] def observationStability(before: Option[FileSourceVersion], after: Option[FileSourceVersion],
+    byteSize: Option[Long]): FileSourceStability =
+    if (before != after || byteSize.isDefined != before.isDefined || byteSize.exists(x => before.exists(_.size != x)))
+      FileSourceStability.Changed else FileSourceStability.Unknown
+
+  private def _source_version(attributes: BasicFileAttributes): FileSourceVersion =
+    FileSourceVersion(Option(attributes.fileKey()).map(x => new FileSourceIncarnation(x)),
+      attributes.size(), attributes.lastModifiedTime().toMillis, attributes.creationTime().toMillis)
+
+  /** Check current real roots and filesystem aliases, after both grants are admitted. */
+  def separateRootsC(context: ExecutionContext, source: FileTarget, destination: FileTarget): Consequence[FileRootSeparationResult] =
+    if (source == null || destination == null) _invalid_intent_c
+    else for {
+      _ <- WorkspaceId.parseC(source.workspaceId.value)
+      _ <- WorkspaceId.parseC(destination.workspaceId.value)
+      admission <- Option(context).flatMap(_.workspaceExecutionAdmissionOption)
+        .map(Consequence.success).getOrElse(Consequence.serviceUnavailable("Workspace execution service is unavailable"))
+      src <- admission.admitC(context.cncfCore.scope, source.workspaceId, WorkspacePermission.ReadOnly)
+      dst <- admission.admitC(context.cncfCore.scope, destination.workspaceId, WorkspacePermission.Manage)
+      result <- _guard_c {
+        for {
+          a <- src.workingDirectoryC
+          b <- dst.workingDirectoryC
+          _ <- if (_roots_overlap(a, b)) _unavailable_c[Unit] else Consequence.unit
+          againa <- src.workingDirectoryC
+          againb <- dst.workingDirectoryC
+          _ <- if (a == againa && b == againb) Consequence.unit else _unavailable_c[Unit]
+        } yield FileRootSeparationResult(source, destination)
+      }
+    } yield result
+
+  private def _roots_overlap(a: Path, b: Path): Boolean = {
+    def _ancestors_(p: Path): Vector[Path] =
+      Iterator.iterate(p)(_.getParent).takeWhile(_ != null).toVector
+    a.startsWith(b) || b.startsWith(a) ||
+      _ancestors_(a).exists(Files.isSameFile(_, b)) || _ancestors_(b).exists(Files.isSameFile(_, a))
+  }
 
   def prepareDirectoryC(context: ExecutionContext, target: FileTarget, path: WorkspaceFilePath): Consequence[FilePrepareDirectoryResult] =
     _admit_c(context, target, path, WorkspacePermission.Manage).flatMap { case (binding, _, validpath) =>

@@ -65,7 +65,8 @@ import org.simplemodeling.model.directive.Update
  *  version Sep. 19, 2026
  *  version Oct. 27, 2026
  *  version Oct. 29, 2026
- * @version Nov.  9, 2026
+ *  version Nov.  9, 2026
+ * @version Nov. 12, 2026
  * @author  ASAMI, Tomoharu
  */
 final class UnitOfWorkInterpreter(uow: UnitOfWork) {
@@ -1379,6 +1380,16 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
         _with_process_execution_calltree(execution) {
           _execute_process_c(execution)
         }
+      }
+
+    case UnitOfWorkOp.FileReadObserved(target, path, policy) =>
+      _with_calltree("uow:file:read-observed") {
+        org.goldenport.cncf.workspace.WorkspaceFileExecution.readObservedC(uow.executionContext, target, path, policy)
+      }
+
+    case UnitOfWorkOp.FileSeparateRoots(source, destination) =>
+      _with_calltree("uow:file:separate-roots") {
+        org.goldenport.cncf.workspace.WorkspaceFileExecution.separateRootsC(uow.executionContext, source, destination)
       }
 
     case UnitOfWorkOp.FileReadSnapshot(target, selection, limits) =>
