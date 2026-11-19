@@ -23,7 +23,7 @@ import org.scalatest.wordspec.AnyWordSpec
 /*
  * @since   Oct. 15, 2026
  *  version Oct. 28, 2026
- * @version Nov. 17, 2026
+ * @version Nov. 19, 2026
  * @author  ASAMI, Tomoharu
  */
 final class GitExecutionSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -1770,6 +1770,89 @@ final class GitExecutionSpec extends AnyWordSpec with Matchers with GivenWhenThe
         }
         fixture.profile.driver.executions shouldBe empty
       } finally fixture.close()
+    }
+
+    "interpret porcelain directory markers within strict path admission" which {
+      "observe a real untracked nested repository without changing parent HEAD or index bytes" in {
+        Given("CNCF-GIT-STATUS-DIRECTORY-01: a committed parent and a new committed Git repository at ai/directive")
+        val driver = new LocalProcessExecutionDriver()
+        val fixture = create(driver = Some(driver))
+        try {
+          initialize(fixture, Map("selected.txt" -> "parent content\n"))
+          val nested = Files.createDirectories(fixture.checkout.resolve("ai/directive"))
+          setup(nested, "init", "--initial-branch=main")
+          setup(nested, "config", "user.name", "Fixture")
+          setup(nested, "config", "user.email", "fixture@example.invalid")
+          Files.writeString(nested.resolve("directive.txt"), "nested content\n")
+          setup(nested, "add", "--", "directive.txt")
+          setup(nested, "commit", "-m", "nested fixture initial")
+          val parent = GitExecutionSpecSupport.execute(fixture, GitOperation.Head).toOption.get.valueC.toOption.get
+          val indexbytes = Files.readAllBytes(fixture.checkout.resolve(".git/index")).toVector
+          When("the owning typed Status observes Git's actual directory-marked porcelain output")
+          val status = GitExecutionSpecSupport.execute(fixture, GitOperation.Status).toOption.get
+          val head = GitExecutionSpecSupport.execute(fixture, GitOperation.Head).toOption.get.valueC.toOption.get
+          val indexafter = Files.readAllBytes(fixture.checkout.resolve(".git/index")).toVector
+          Then("Status succeeds with canonical ai/directive and untracked codes while parent repository state is conserved")
+          status.outcome shouldBe GitExecutionOutcome.Succeeded
+          status.processResult.termination shouldBe ProcessExecutionTermination.Exited(0)
+          new String(status.processResult.stdout.content.toArray, StandardCharsets.UTF_8) shouldBe "?? ai/directive/\u0000"
+          val entries = status.valueC.toOption.get
+          entries shouldBe Vector(GitStatusEntry('?', '?', GitPath.parseC("ai/directive").toOption.get, None))
+          entries.map(_.unmerged) shouldBe Vector(false)
+          head shouldBe parent
+          indexafter shouldBe indexbytes
+        } finally { driver.close(); fixture.close() }
+      }
+
+      "remove exactly one untracked or ignored directory marker while preserving every literal name character" in {
+        Given("safe relative directory names including whitespace, newlines and backslashes, with either directory status pair")
+        val fixture = create()
+        val pairs = Vector("??", "!!")
+        val names = Vector("ai/directive", " leading /trailing ", "literal\\name\n")
+        val segments = Gen.choose(1, 12).flatMap(length =>
+          Gen.listOfN(length, Gen.oneOf("abc012 -_\\\n\t".toSeq)).map(chars => "part" + chars.mkString))
+        val paths = Gen.choose(1, 4).flatMap(depth => Gen.listOfN(depth, segments).map(_.mkString("/")))
+        try {
+          When("complete marked and unmarked records are interpreted by the typed Status parser")
+          val observations = for { pair <- pairs; name <- names } yield {
+            val expected = Vector(GitStatusEntry(pair(0), pair(1), GitPath.parseC(name).toOption.get, None))
+            (parse(fixture, GitOperation.Status, s"$pair $name/\u0000"),
+              parse(fixture, GitOperation.Status, s"$pair $name\u0000"), expected)
+          }
+          val checked = Test.check(Test.Parameters.default.withMinSuccessfulTests(48), Prop.forAll(paths) { name =>
+            pairs.forall { pair =>
+              val expected = Vector(GitStatusEntry(pair(0), pair(1), GitPath.parseC(name).toOption.get, None))
+              parse(fixture, GitOperation.Status, s"$pair $name/\u0000").toOption.contains(expected) &&
+                parse(fixture, GitOperation.Status, s"$pair $name\u0000").toOption.contains(expected) &&
+                GitPath.parseC(name + "/").isFaillure
+            }
+          })
+          Then("only the porcelain marker is removed and the general GitPath parser remains strict")
+          observations.foreach { case (marked, unmarked, expected) =>
+            marked.toOption shouldBe Some(expected)
+            unmarked.toOption shouldBe Some(expected)
+            marked.toOption.get.map(_.unmerged) shouldBe Vector(false)
+          }
+          withClue(checked.toString) { checked.passed shouldBe true }
+        } finally fixture.close()
+      }
+
+      "reject unsafe directory names and every tracked or rename terminal slash" in {
+        Given("empty, absolute, traversal, metadata and repeated-separator paths plus tracked and rename directory markers")
+        val fixture = create()
+        val unsafe = Vector("", "/", "//", "/absolute/", "../outside/", "dir/../outside/", "./dir/",
+          "dir/./nested/", ".git/", "dir/.git/config/", "dir//nested/", "dir//", "dir///")
+        val directoryrows = for { pair <- Vector("??", "!!"); name <- unsafe } yield s"$pair $name\u0000"
+        val trackedrows = Vector(" M", "M ", "D ", "T ", "UU", "AM").map(pair => s"$pair tracked/\u0000")
+        val renamerows = Vector("R ", "C ", " R", " C").flatMap(pair =>
+          Vector(s"$pair destination/\u0000source\u0000", s"$pair destination\u0000source/\u0000"))
+        try {
+          When("each complete record is interpreted without collapsing separators or changing tracked filename semantics")
+          val rejected = (directoryrows ++ trackedrows ++ renamerows).map(parse(fixture, GitOperation.Status, _))
+          Then("no unsafe path or tracked directory marker becomes a usable status entry")
+          rejected.foreach(_.isLeft shouldBe true)
+        } finally fixture.close()
+      }
     }
 
     "preserve literal newline and backslash filenames, type changes and all seven unmerged status pairs" in {

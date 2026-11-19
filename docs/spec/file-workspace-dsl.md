@@ -347,3 +347,10 @@ not count lines, acquire usage or prescribe workflow closure policy.
 ## Purpose-specific File I/O budgets
 
 File reads may explicitly select `FileReadPolicy(ResourceReadLimits(...))` for text or bytes, including both stored and expanded Gzip bytes. File writes may independently select `FileWritePolicy(ResourceReadLimits(...))` for text or bytes. The finite limits use the same validated bounds as Resource limits. Selection is immutable and applies only to that operation; it does not alter generic runtime defaults or confer workspace authority. Unselected operations retain their existing limits. A selected write policy does not change the read limit used for `UpdateExisting` comparison. All existing path, permission, encoding, atomicity and outcome rules apply.
+
+
+### Observed original reads and root separation
+
+`FileReadObserved` takes an explicit finite `FileReadPolicy` and returns complete identity bytes or a bounded read failure. Before and after values are path metadata observations; their opaque incarnation tokens wrap provider file keys when available and do not expose the underlying key. `Changed` indicates an observed mismatch. `Unknown` includes equal metadata, missing keys and missing files: portable NIO does not establish that path metadata belongs to the opened descriptor, and equal metadata cannot exclude replacement or in-place changes. The result does not certify content authority or history. Existing generic and snapshot defaults are unchanged.
+
+`FileSeparateRoots` admits source read and destination manage grants and rejects overlapping current canonical roots, including filesystem aliases detectable through `isSameFile` on ancestors. Its result is a point-in-time observation, not an authorization token or a guarantee against later root changes. Callers must perform it before destination writes; each subsequent File operation continues its existing binding and grant checks.

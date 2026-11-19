@@ -11,7 +11,7 @@ import org.goldenport.cncf.workspace.{WorkspaceBinding, WorkspaceId, WorkspacePe
 /*
  * @since   Oct. 15, 2026
  *  version Oct. 28, 2026
- * @version Nov. 17, 2026
+ * @version Nov. 19, 2026
  * @author  ASAMI, Tomoharu
  */
 /** Per-call selected data within an already granted program's fixed scope.
@@ -920,9 +920,11 @@ private[cncf] object GitOutputParser {
             ("MTARC".contains(pair(0)) && " MTD".contains(pair(1))) ||
             (pair(0) == ' ' && "AMTDRC".contains(pair(1)))
           val renamed = pair.exists(c => c == 'R' || c == 'C')
+          val name = header.drop(3)
+          val filename = if ((pair == "??" || pair == "!!") && name.endsWith("/")) name.dropRight(1) else name
           val entry = for {
             _ <- Either.cond(valid && (!renamed || remaining.size >= 2), (), "Invalid porcelain status pair")
-            path <- _path(header.drop(3))
+            path <- _path(filename)
             source <- if (renamed) _path(remaining(1)).map(Some(_)) else Right(None)
           } yield GitStatusEntry(pair(0), pair(1), path, source)
           entry match {
