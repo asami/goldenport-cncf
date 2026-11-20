@@ -364,7 +364,7 @@ logback diagnostic
     "preserve three-argument callers while requiring a verified TestOnly selection for zero exit" in {
       Given("one complete raw zero-exit process result and the existing three-argument result constructor")
       val raw = _process(_report(_classes, 7L, false))
-      When("Compile, TestCompile, Test, TestOnly, FixCheck and PublishLocal interpret the same unmodified process result")
+      When("Compile, TestCompile, Test, TestOnly, FixCheck, PublishLocal and ScopedPublish interpret the same unmodified process result")
       val results = SbtOperation.values.toVector.map(operation => operation -> SbtExecutionResult(_target, operation, raw))
       Then("Class-free operations retain success while TestOnly without a supplied selection is unverified")
       results.map { case (operation, result) => operation -> result.outcome } shouldBe Vector(
@@ -373,7 +373,8 @@ logback diagnostic
         SbtOperation.Test -> SbtExecutionOutcome.Succeeded,
         SbtOperation.TestOnly -> SbtExecutionOutcome.UnverifiedTests(SbtTestSelectionFailure.MissingSelection),
         SbtOperation.FixCheck -> SbtExecutionOutcome.Succeeded,
-        SbtOperation.PublishLocal -> SbtExecutionOutcome.Succeeded)
+        SbtOperation.PublishLocal -> SbtExecutionOutcome.Succeeded,
+        SbtOperation.ScopedPublish -> SbtExecutionOutcome.Succeeded)
       results.foreach { case (_, result) => result.processResult shouldBe raw }
       results.foreach { case (_, result) => result.testSelection shouldBe None }
     }

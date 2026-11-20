@@ -285,7 +285,10 @@ object ComponentDataStore {
     s"${request.canonicalComponentName.getOrElse(request.normalizedComponentName)}/${request.normalizedName}"
 
   private def _identity_properties(config: SqlDataStore.Config): Map[String, String] =
-    Map("normalize-column-names" -> config.normalizeColumnNames.toString)
+    Map("normalize-column-names" -> config.normalizeColumnNames.toString) ++
+      (if (config.exactOwnerCollections.nonEmpty)
+        Map("exact-owner-collections" -> config.exactOwnerCollections.toVector.sorted.mkString(","))
+      else Map.empty)
 
   private def _dedicated(
     environment: Environment,
@@ -453,7 +456,9 @@ object ComponentDataStore {
       normalizeColumnNames = _truthy(_first(environment, prefixes.flatMap(p => Vector(
         p + ".sql.normalize-column-names",
         p + ".sqlite.normalize-column-names"
-      ))))
+      )))),
+      exactOwnerCollections = _first(environment, prefixes.map(_ + ".sqlite.exact-owner-collections"))
+        .toVector.flatMap(_.split(",").iterator.map(_.trim).filter(_.nonEmpty)).toSet
     )
 
   private def _policy(

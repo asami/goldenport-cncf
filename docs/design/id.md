@@ -644,3 +644,9 @@ Typical examples:
 
 ```scala
 if (id.startsWith("sie-query-exec")) { ... }
+
+The optional managed SQLite owner reference described in
+`docs/spec/simpleentity-storage-shape-policy.md` records an exact User principal
+within its admitted provider binding and entity ID. It does not change global
+identifier normalization, reinterpret historical owners, or change the
+compatibility `owner_id` value.

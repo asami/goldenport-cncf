@@ -60,8 +60,10 @@ private[entity] trait StandardEntityRecordPart extends EntityStore { self: Stand
     id: EntityId,
     options: EntityCreateOptions
   )(using tc: EntityPersistentCreate[T], ctx: ExecutionContext): Record =
-    ctx.runtime.entityCreateDefaultsPolicy.complementCreateRecord(
-      record = record,
+    if (tc.storeRowMapping.nonEmpty && EntityOwnerReference.enabled(id.collection))
+      Consequence.configurationInvalid[Record]("Exact owner references require an unmapped entity collection").RAISE
+    else ctx.runtime.entityCreateDefaultsPolicy.complementCreateRecord(
+      record = EntityOwnerReference.withoutField(record),
       id = id,
       options = options
     )
@@ -128,13 +130,33 @@ private[entity] trait StandardEntityRecordPart extends EntityStore { self: Stand
   )(using ctx: ExecutionContext): Consequence[Record] =
     ctx.dataStoreSpace.dataStore(collection).flatMap { provider =>
       Consequence {
-        val changedkeys = changes.keySet.map(provider.recordKey)
+        val cleanChanges = EntityOwnerReference.withoutField(changes)
+        val ownerChange = SimpleEntityStorageShapePolicy.value(cleanChanges, "ownerId")
+        val safeChanges = ownerChange match {
+          case Some(value) => Record(cleanChanges.fields.filterNot(f =>
+            SimpleEntityStorageShapePolicy.targetName(f.key) == "owner_id")) ++ Record.dataAuto("owner_id" -> value)
+          case None => cleanChanges
+        }
+        val changedkeys = safeChanges.keySet.map(provider.recordKey)
         val retained = Record(_retained_existing_managed_record(existing).fields.filterNot(field =>
           changedkeys.contains(provider.recordKey(field.key))))
         val retainedkeys = retained.keySet.map(provider.recordKey)
         val domain = Record(SimpleEntityStorageShapePolicy.withoutManagedFields(existing).fields.filterNot(field =>
           changedkeys.contains(provider.recordKey(field.key)) || retainedkeys.contains(provider.recordKey(field.key))))
-        changes ++ retained ++ domain
+        val result = safeChanges ++ retained ++ domain
+        val previousRef = existing.fields.find(f => EntityOwnerReference.isField(f.key))
+        val oldOwner = SimpleEntityStorageShapePolicy.stringValue(existing, "ownerId")
+        val newOwner = SimpleEntityStorageShapePolicy.stringValue(safeChanges, "ownerId")
+        previousRef match {
+          case Some(_) if newOwner.exists(value => !oldOwner.contains(value)) =>
+            result ++ Record.dataAuto(EntityOwnerReference.field -> Update.SetNull)
+          case Some(field) => result ++ Record(Vector(field))
+          case None if newOwner.nonEmpty && (provider match {
+            case sql: org.goldenport.cncf.datastore.sql.SqlDataStore => sql.exactOwnerCollection(collection)
+            case _ => false
+          }) => result ++ Record.dataAuto(EntityOwnerReference.field -> Update.SetNull)
+          case None => result
+        }
       }
     }
 
@@ -421,6 +443,20 @@ private[entity] trait StandardEntityRecordPart extends EntityStore { self: Stand
     _add_if_missing_("traceId", Some(ctx.observability.traceId.value))
     _add_if_missing_("correlationId", ctx.observability.correlationId.map(_.value))
 
+    val previousRef = existing.flatMap(_.fields.find(f => EntityOwnerReference.isField(f.key)))
+    val priorOwner = existing.flatMap(SimpleEntityStorageShapePolicy.stringValue(_, "ownerId"))
+    val inputOwner = SimpleEntityStorageShapePolicy.stringValue(record, "ownerId")
+    previousRef match {
+      case Some(_) if inputOwner.exists(value => !priorOwner.contains(value)) =>
+        defaults += (EntityOwnerReference.field -> Update.SetNull)
+      case Some(field) => defaults += (EntityOwnerReference.field -> field.value.single)
+      case None if existing.nonEmpty && inputOwner.nonEmpty && EntityOwnerReference.enabled(id.collection) =>
+        defaults += (EntityOwnerReference.field -> Update.SetNull)
+      case None if includescreationdefaults && existing.isEmpty && inputOwner.isEmpty &&
+          EntityOwnerReference.enabled(id.collection) =>
+        EntityOwnerReference.current(id).foreach(ref => defaults += (EntityOwnerReference.field -> ref))
+      case _ => ()
+    }
     val complement = Record.dataAuto(defaults.result()*)
     val complementkeys = complement.keySet
     complement ++

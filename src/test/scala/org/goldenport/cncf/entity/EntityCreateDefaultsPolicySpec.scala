@@ -16,6 +16,33 @@ import org.simplemodeling.model.datatype.{EntityCollectionId, EntityId}
  * @author  ASAMI, Tomoharu
  */
 final class EntityCreateDefaultsPolicySpec extends AnyWordSpec with Matchers with GivenWhenThen {
+  "EntityOwnerReference" should {
+    "round trip only canonical row-bound provider identities" in {
+      val provider = org.goldenport.cncf.security.AuthenticationProviderIdentity("binding", "provider", "component")
+      val reference = EntityOwnerReference.V1("entity-one", provider, "123")
+      EntityOwnerReference.decode(reference.encode, "entity-one") shouldBe Some(reference)
+      EntityOwnerReference.decode(reference.encode, "entity-two") shouldBe None
+      EntityOwnerReference.decode(reference.encode + " ", "entity-one") shouldBe None
+      EntityOwnerReference.decode(reference.encode.replace("\"User\"", "\"Service\""), "entity-one") shouldBe None
+      val selected = EntityCollectionId("textus", "knowledge_lake", "MaterialPackageRegistration")
+      EntityOwnerReference.selected(org.goldenport.cncf.datastore.DataStore.CollectionId.EntityStore(selected),
+        Set("entity:textus.knowledge_lake.MaterialPackageRegistration")) shouldBe true
+      EntityOwnerReference.selected(org.goldenport.cncf.datastore.DataStore.CollectionId.EntityStore(
+        EntityCollectionId("other", "knowledge_lake", "MaterialPackageRegistration")),
+        Set("entity:textus.knowledge_lake.MaterialPackageRegistration")) shouldBe false
+    }
+
+    "discard client supplied managed aliases when the feature is disabled" in {
+      given ExecutionContext = ExecutionContext.test()
+      given EntityPersistentCreate[TestCreate] = _persistent_create
+      val collection = EntityCollectionId("test", "a", "target_entity")
+      val id = org.goldenport.cncf.EntityIdFixtureBridge.fromParts("test", "target", collection, entropy = "target")
+      val result = EntityCreateDefaultsPolicy.default.complementCreateRecord(
+        Record.dataAuto("cncfOwnerReferenceV1" -> "forged"), id, EntityCreateOptions.default)
+      result.fields.exists(f => EntityOwnerReference.isField(f.key)) shouldBe false
+    }
+  }
+
   "EntityCreateDefaultsPolicy" should {
     "store shortid from EntityId entropy as a SimpleEntity identity attribute" in {
       Given("a target collection and canonical entity fixture id")

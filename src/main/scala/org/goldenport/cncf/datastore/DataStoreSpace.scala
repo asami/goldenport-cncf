@@ -1216,6 +1216,10 @@ object DataStoreSpace {
         "cncf.datastore.sqlite.normalize-column-names"
       ))
         .exists(_.trim.equalsIgnoreCase("true"))
+    val exactOwnerCollections = _get_string(conf,
+      "textus.datastore.sqlite.exact-owner-collections",
+      "cncf.datastore.sqlite.exact-owner-collections")
+      .toVector.flatMap(_.split(",").iterator.map(_.trim).filter(_.nonEmpty)).toSet
     if (datastorekind.exists(k => k == "local" || k == "sqlite") && sqlitepath.isEmpty)
       Consequence.configurationInvalid(
         "textus.datastore.path is required when textus.datastore.kind is local or sqlite"
@@ -1229,7 +1233,8 @@ object DataStoreSpace {
           SqlDataStore.sqlite(
             path,
             config = SqlDataStore.Config(
-              normalizeColumnNames = sqlnormalizecolumns
+              normalizeColumnNames = sqlnormalizecolumns,
+              exactOwnerCollections = exactOwnerCollections
             )
           )
         }.getOrElse(
@@ -1244,7 +1249,8 @@ object DataStoreSpace {
             SqlDataStore.sqlite(
               path,
               config = SqlDataStore.Config(
-                normalizeColumnNames = sqlnormalizecolumns
+                normalizeColumnNames = sqlnormalizecolumns,
+              exactOwnerCollections = exactOwnerCollections
               )
             )
           case None => DataStore.inMemorySearchable()
