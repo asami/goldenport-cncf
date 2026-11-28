@@ -16,7 +16,7 @@ enum SbtTestScope {
 /*
  * @since   Oct. 15, 2026
  *  version Oct. 24, 2026
- * @version Nov. 22, 2026
+ * @version Nov. 28, 2026
  * @author  ASAMI, Tomoharu
  */
 final case class SbtTarget(workspaceId: WorkspaceId, scenario: Option[SbtScenarioSelection] = None,
@@ -140,11 +140,12 @@ object SbtAdmissionTestReport {
           val pair = item.split(":", -1); require(pair.length == 2); (token(pair(0)), token(pair(1)))
         } else Vector.empty
         val eventLines = lines.zipWithIndex.filter(_._1.startsWith(succeeded))
-        val observed = eventLines.map { case (line, _) =>
+        val events = eventLines.map { case (line, index) =>
           val pair = line.stripPrefix(succeeded).split(":", -1)
           require(pair.length == 2)
-          (token(pair(0)), token(pair(1)))
+          index -> (token(pair(0)), token(pair(1)))
         }
+        val observed = events.map(_._2)
         val markersValid = rows.nonEmpty && rows.distinct == rows && ends.size == 1 && selectedLines.size == 1 &&
           selectedLines.head._2 < ends.head._2 && !stderr.contains("CNCF-ADMISSION-V1 ") &&
           lines.count(_.startsWith("CNCF-ADMISSION-V1 ")) == 2 + eventLines.size &&
@@ -153,12 +154,10 @@ object SbtAdmissionTestReport {
         if (failures == Vector("CNCF-ADMISSION-V1 empty")) rejected(rows, SbtTestSelectionFailure.ZeroTests)
         else if (failures == Vector("CNCF-ADMISSION-V1 unavailable")) rejected(rows, SbtTestSelectionFailure.DiscoveryUnavailable)
         else if (failures.nonEmpty || !markersValid) rejected(rows, SbtTestSelectionFailure.InvalidReport)
-        else SbtTestReassessment.assessFull(result) match {
-          case Right(report) if observed.distinct == observed && observed.toSet == rows.toSet &&
-              report.testsRun == rows.size.toLong && report.completedSuites == rows.map(_._1).distinct.size.toLong &&
-              report.reportCount == rows.map(_._1).distinct.size => SbtAdmissionTestReport(rows, None)
+        else SbtTestSelectionDecoder.assessAdmissionReports(result, events, selectedLines.head._2, ends.head._2) match {
+          case Right(()) if observed.distinct == observed && observed.toSet == rows.toSet => SbtAdmissionTestReport(rows, None)
+          case Right(()) => rejected(rows, SbtTestSelectionFailure.InventoryMismatch)
           case Left(reason) => rejected(rows, reason)
-          case _ => rejected(rows, SbtTestSelectionFailure.InventoryMismatch)
         }
       }
     } catch { case NonFatal(_) => rejected(Vector.empty, SbtTestSelectionFailure.InvalidReport) }

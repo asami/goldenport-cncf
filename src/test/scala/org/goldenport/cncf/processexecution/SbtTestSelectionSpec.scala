@@ -10,7 +10,7 @@ import org.scalatest.wordspec.AnyWordSpec
 /*
  * @since   Oct. 15, 2026
  *  version Oct. 30, 2026
- * @version Nov. 22, 2026
+ * @version Nov. 28, 2026
  * @author  ASAMI, Tomoharu
  */
 final class SbtTestSelectionSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -545,6 +545,104 @@ logback diagnostic
       reassessed.processResult shouldBe raw
       full shouldBe Right(SbtFullTestReport(4L, 16L, 2))
     }
+  }
+
+  "Retained ADMISSION ScalaTest reports" should {
+    "attribute anonymous summaries with identical counts to their own successful suites" in {
+      Given("two distinct selected suites with equal passing counts and no suite headings")
+      val first = Vector((_classes.head, "first"), (_classes.head, "second"))
+      val second = Vector((_classes.last, "first"), (_classes.last, "second"))
+      val summary = _full_summary(1L, 2L)
+      val raw = _admission_process(first ++ second, Vector(
+        first.map(_admission_success).mkString("\n") + "\n" + summary,
+        second.map(_admission_success).mkString("\n") + "\n" + summary))
+
+      When("the same retained bytes are reassessed as ADMISSION and standalone FULL")
+      val admission = SbtExecutionResult(_target.copy(testScope = SbtTestScope.Admission), SbtOperation.Test, raw, None)
+      val full = SbtTestReassessment.assessFull(raw)
+
+      Then("only ADMISSION can prove two distinct reports from the associated success identities")
+      admission.outcome shouldBe SbtExecutionOutcome.Succeeded
+      admission.admissionTestReport shouldBe Some(SbtAdmissionTestReport(first ++ second, None))
+      admission.processResult shouldBe raw
+      full shouldBe Left(SbtTestSelectionFailure.InvalidReport)
+    }
+
+    "reject missing, replayed, crossed and malformed evidence even when aggregate counts match" in {
+      Given("a complete two-suite selection and altered reporter blocks or success events")
+      import SbtTestSelectionFailure.*
+      val first = Vector((_classes.head, "first"), (_classes.head, "second"))
+      val second = Vector((_classes.last, "only"))
+      val firstevents = first.map(_admission_success)
+      val secondevent = _admission_success(second.head)
+      val firstsummary = _full_summary(1L, 2L)
+      val secondsummary = _full_summary(1L, 1L)
+      val firstblock = firstevents.mkString("\n") + "\n" + firstsummary
+      val secondblock = secondevent + "\n" + secondsummary
+      val complete = _admission_process(first ++ second, Vector(firstblock, secondblock))
+      val latepass = _process(new String(complete.stdout.content.toArray, StandardCharsets.UTF_8)
+        .replace("[info] All tests passed.\nCNCF-ADMISSION-V1 completed",
+          "CNCF-ADMISSION-V1 completed\n[info]  All tests passed."))
+      val cases = Vector(
+        _admission_process(first ++ second, Vector(firstblock)) -> InventoryMismatch,
+        _admission_process(first ++ second, Vector(firstblock, secondblock, secondsummary)) -> InventoryMismatch,
+        _admission_process(first ++ second, Vector(firstblock, secondevent)) -> InventoryMismatch,
+        _admission_process(first ++ second, Vector(firstblock, firstevents.head + "\n" + secondsummary)) -> InventoryMismatch,
+        _admission_process(first ++ second, Vector(firstblock, secondsummary)) -> InventoryMismatch,
+        _admission_process(first ++ second, Vector(firstblock,
+          "CNCF-ADMISSION-V1 succeeded invalid-token:" + "\n" + secondsummary)) -> InvalidReport,
+        _admission_process(first ++ second, Vector(firstevents.head + "\n" + secondevent + "\n" + firstsummary,
+          firstevents.last + "\n" + secondsummary)) -> InventoryMismatch,
+        _admission_process(first ++ second, Vector(firstblock,
+          secondevent + "\n[info] " + _classes.head + ":\n" + secondsummary)) -> InventoryMismatch,
+        _admission_process(first ++ second, Vector(firstblock,
+          "[info] Total number of tests run: 1\n" + secondevent + "\n" +
+            secondsummary.linesIterator.drop(1).mkString("\n"))) -> InventoryMismatch,
+        _admission_process(first ++ second, Vector(firstblock,
+          secondblock.replace("All tests passed.", "All tests passed"))) -> InvalidReport,
+        latepass -> InvalidReport,
+        complete.copy(stdout = complete.stdout.copy(truncated = true)) -> IncompleteCapture,
+        complete.copy(stderr = _process("*** FAILED ***").stdout) -> FailedTests,
+        complete.copy(termination = ProcessExecutionTermination.Exited(1)) -> FailedTests
+      )
+
+      When("ADMISSION reassesses the retained process captures")
+      val reports = cases.map { case (process, reason) => SbtAdmissionTestReport.assess(process) -> reason }
+
+      Then("each discrepancy is rejected without reporting a successful ADMISSION")
+      reports.foreach { case (report, reason) => report.disposition shouldBe Some(reason) }
+    }
+
+    "retain reported failure and zero-test dispositions without a successful summary" in {
+      Given("a selection followed by either a failed final suite or an explicit empty report")
+      import SbtTestSelectionFailure.*
+      val selected = Vector((_classes.head, "expected success"))
+      val failed = _full_summary(1L, 1L).linesIterator.take(3).mkString("\n")
+        .replace("succeeded 1, failed 0", "succeeded 0, failed 1")
+      val cases = Vector(
+        _admission_process(selected, Vector(failed)) -> FailedTests,
+        _admission_process(selected, Vector("[info] No tests were executed.")) -> ZeroTests
+      )
+
+      When("the retained ScalaTest report and its missing success events are reassessed")
+      val actual = cases.map { case (process, reason) => SbtAdmissionTestReport.assess(process).disposition -> reason }
+
+      Then("the report's original negative disposition takes precedence")
+      actual.foreach { case (disposition, reason) => disposition shouldBe Some(reason) }
+    }
+  }
+
+  private def _admission_process(selected: Vector[(String, String)], blocks: Vector[String]): ProcessExecutionResult =
+    _process((Vector("CNCF-ADMISSION-V1 selected " + selected.map(_admission_pair).mkString(",")) ++ blocks :+
+      "CNCF-ADMISSION-V1 completed").mkString("\n"))
+
+  private def _admission_success(pair: (String, String)): String =
+    "CNCF-ADMISSION-V1 succeeded " + _admission_pair(pair)
+
+  private def _admission_pair(pair: (String, String)): String = {
+    val encoder = java.util.Base64.getUrlEncoder.withoutPadding()
+    encoder.encodeToString(pair._1.getBytes(StandardCharsets.UTF_8)) + ":" +
+      encoder.encodeToString(pair._2.getBytes(StandardCharsets.UTF_8))
   }
 
   private def _full_summary(completed: Long, total: Long): String =

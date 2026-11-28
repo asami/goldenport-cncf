@@ -7,7 +7,7 @@ import org.goldenport.Consequence
 /*
  * @since   Oct. 15, 2026
  *  version Oct. 24, 2026
- * @version Nov. 22, 2026
+ * @version Nov. 28, 2026
  * @author  ASAMI, Tomoharu
  */
 enum SbtTestSelectionFailure {
@@ -90,9 +90,24 @@ private[cncf] object SbtTestSelectionDecoder {
   private val _full_summary_prefixes = Vector("Run completed", "Total number of tests run",
     "Suites:", "Suites completed", "Tests:", "Tests succeeded", "All tests passed", "No tests were executed")
 
-  private final case class FullTestBlock(completed: Long, total: Long, ignored: Long, pending: Long, headers: Vector[String])
+  private final case class FullTestBlock(completed: Long, total: Long, ignored: Long, pending: Long,
+    headers: Vector[String], summarystart: Int, passedat: Int)
 
-  def assessFull(result: ProcessExecutionResult): Either[SbtTestSelectionFailure, SbtFullTestReport] = {
+  def assessFull(result: ProcessExecutionResult): Either[SbtTestSelectionFailure, SbtFullTestReport] =
+    _passing_stdout(result).flatMap(_full_report)
+
+  /** The build runs one suite per report. Require that suite's success events
+    * between the preceding report and this summary before admitting the block.
+    */
+  def assessAdmissionReports(result: ProcessExecutionResult,
+    successes: Vector[(Int, (String, String))], selectedAt: Int, completedAt: Int): Either[SbtTestSelectionFailure, Unit] =
+    for {
+      stdout <- _passing_stdout(result)
+      reports <- _full_blocks(stdout)
+      _ <- _admission_reports(reports, successes, selectedAt, completedAt)
+    } yield ()
+
+  private def _passing_stdout(result: ProcessExecutionResult): Either[SbtTestSelectionFailure, String] = {
     import SbtTestSelectionFailure.*
     result.termination match {
       case ProcessExecutionTermination.Exited(0) =>
@@ -102,8 +117,7 @@ private[cncf] object SbtTestSelectionDecoder {
           _ <- Either.cond(!Iterator(stdout, stderr).flatMap(_.linesIterator).exists(line =>
             line.contains("***") && (line.contains("FAILED") || line.contains("ABORTED") ||
               line.contains("CANCELED"))), (), FailedTests)
-          report <- _full_report(stdout)
-        } yield report
+        } yield stdout
       case ProcessExecutionTermination.Exited(_) => Left(FailedTests)
       case _ => Left(IncompleteCapture)
     }
@@ -112,10 +126,39 @@ private[cncf] object SbtTestSelectionDecoder {
   private def _full_summary_marker(line: String): Boolean =
     _full_summary_prefixes.exists(line.startsWith)
 
-  private def _full_report(stdout: String): Either[SbtTestSelectionFailure, SbtFullTestReport] = {
-    val lines = _lines(stdout).iterator
-      .filter(line => _full_summary_marker(line) || _header.matches(line))
-      .buffered
+  private def _admission_reports(reports: Vector[FullTestBlock], successes: Vector[(Int, (String, String))],
+    selectedat: Int, completedat: Int): Either[SbtTestSelectionFailure, Unit] = {
+    import SbtTestSelectionFailure.*
+    if (reports.isEmpty || reports.exists(x => x.summarystart <= selectedat || x.passedat >= completedat))
+      return Left(InvalidReport)
+    val events = successes.iterator.buffered
+    val suites = scala.collection.mutable.Set.empty[String]
+    val blocks = reports.iterator
+    while (blocks.hasNext) {
+      val report = blocks.next()
+      if (!events.hasNext || events.head._1 >= report.summarystart) return Left(InventoryMismatch)
+      val suite = events.head._2._1
+      var count = 0L
+      while (events.hasNext && events.head._1 < report.passedat) {
+        val (index, (name, _)) = events.next()
+        if (index >= report.summarystart || name != suite) return Left(InventoryMismatch)
+        count += 1L
+      }
+      val shortname = suite.substring(suite.lastIndexOf('.') + 1)
+      if (report.completed != 1L || report.total != count ||
+          !report.headers.forall(name => name == suite || name == shortname) || !suites.add(suite))
+        return Left(InventoryMismatch)
+    }
+    Either.cond(!events.hasNext, (), InventoryMismatch)
+  }
+
+  private def _full_report(stdout: String): Either[SbtTestSelectionFailure, SbtFullTestReport] =
+    _full_blocks(stdout).flatMap(_sum_full_report)
+
+  private def _full_blocks(stdout: String): Either[SbtTestSelectionFailure, Vector[FullTestBlock]] = {
+    val lines = stdout.linesIterator.zipWithIndex.flatMap { case (line, index) =>
+      _info_line(line).filter(x => _full_summary_marker(x) || _header.matches(x)).map(_ -> index)
+    }.buffered
     val reports = Vector.newBuilder[FullTestBlock]
     while (lines.hasNext) {
       _full_block(lines) match {
@@ -123,23 +166,25 @@ private[cncf] object SbtTestSelectionDecoder {
         case Left(reason) => return Left(reason)
       }
     }
-    _sum_full_report(reports.result())
+    Right(reports.result())
   }
 
-  private def _full_block(lines: BufferedIterator[String]): Either[SbtTestSelectionFailure, FullTestBlock] = {
+  private def _full_block(lines: BufferedIterator[(String, Int)]): Either[SbtTestSelectionFailure, FullTestBlock] = {
     import SbtTestSelectionFailure.*
     val headers = Vector.newBuilder[String]
-    while (lines.hasNext && !_full_summary_marker(lines.head) && _header.matches(lines.head))
-      headers += lines.next().stripSuffix(":")
+    while (lines.hasNext && !_full_summary_marker(lines.head._1) && _header.matches(lines.head._1))
+      headers += lines.next()._1.stripSuffix(":")
     val names = headers.result()
-    if (lines.hasNext && lines.head.startsWith("Run completed") && !_run_completed.matches(lines.next()))
+    if (!lines.hasNext) return Left(InvalidReport)
+    val summarystart = lines.head._2
+    if (lines.head._1.startsWith("Run completed") && !_run_completed.matches(lines.next()._1))
       return Left(InvalidReport)
-    if (lines.hasNext && lines.head == "No tests were executed.")
+    if (lines.hasNext && lines.head._1 == "No tests were executed.")
       return Left(ZeroTests)
 
     (lines.nextOption(), lines.nextOption(), lines.nextOption()) match {
-      case (Some(_total(all)), Some(_suites(suites, aborted)),
-          Some(_tests(succeeded, failed, canceled, ignored, pending))) =>
+      case (Some((_total(all), _)), Some((_suites(suites, aborted), _)),
+          Some((_tests(succeeded, failed, canceled, ignored, pending), _))) =>
         for {
           total <- _number(all)
           completed <- _number(suites)
@@ -153,8 +198,8 @@ private[cncf] object SbtTestSelectionDecoder {
           _ <- Either.cond(completed > 0L && total > 0L, (), ZeroTests)
           _ <- Either.cond(successes == total && names.size.toLong <= completed && names.distinct.size == names.size,
             (), InvalidReport)
-          _ <- Either.cond(lines.nextOption().contains("All tests passed."), (), InvalidReport)
-        } yield FullTestBlock(completed, total, ignoredcount, pendingcount, names)
+          passed <- lines.nextOption().filter(_._1 == "All tests passed.").toRight(InvalidReport)
+        } yield FullTestBlock(completed, total, ignoredcount, pendingcount, names, summarystart, passed._2)
       case _ => Left(InvalidReport)
     }
   }
@@ -247,10 +292,12 @@ private[cncf] object SbtTestSelectionDecoder {
     }
 
   private def _lines(stdout: String): Vector[String] =
-    stdout.linesIterator.flatMap { line =>
-      val stripped = line.replaceFirst("^\\s*\\[info\\]\\s*", "")
-      if (stripped == line) None else Some(stripped)
-    }.toVector
+    stdout.linesIterator.flatMap(_info_line).toVector
+
+  private def _info_line(line: String): Option[String] = {
+    val stripped = line.replaceFirst("^\\s*\\[info\\]\\s*", "")
+    Option.when(stripped != line)(stripped)
+  }
 
   def decode(
     testClasses: Vector[String],
