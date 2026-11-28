@@ -94,6 +94,64 @@ The original-retention default in C5 applies to current/reusable originals, not
 to otherwise unused superseded SNAPSHOT originals. Caller-owned originals remain
 outside collection under C1.
 
+### C2.2 Bounded local CAR expansion retirement (Phase 116.1)
+
+This section specifies an extraction-only automatic path, distinct from C2.1's
+general source lifecycle and explicit collection. Its trigger is a successful
+local CAR acquisition that publishes a complete new extraction and commits the
+new current selection. A completed hit, failed preparation, failed publication,
+or failed selection switch is not a trigger. The old selection stays usable on
+failure. A successful switch remains successful if subsequent reclamation fails.
+
+A path-keyed validation selection is eligible to stop protecting its extraction
+only with an explicit, trustworthy owner opt-in. The owner supplies the exact
+alias key, expected selected source generation and extraction profile, a stable
+owner and validation-run identity, and an expiry boundary chosen for that run.
+The cache records that claim atomically with the selection through its managed
+owner; a pathname, digest, release label, age, or retirement flag cannot create
+the claim. At or after expiry the same owner must explicitly attest that the run
+is obsolete and relinquish that exact selection. Expiry alone is not a release.
+An absent, malformed, conflicting, or unverifiable claim or attestation protects
+the alias. A changed pointer or owner invalidates the attempted relinquishment;
+it must be reselected and explicitly authorized again. Reusing an alias for a
+new run requires a new claim, and its current selection cannot be retired by an
+old attestation. Registration and relinquishment do not remove the caller's
+archive, validation records, source tree or installation. Existing unclassified
+path keys are never implicitly enrolled; a standard coordinate or deliberately
+selected alternate remains a current reference regardless of matching content.
+
+After a successful trigger the cache may consider the replaced extraction and
+explicitly relinquished validation aliases associated with that local selection.
+Before removing a matching alias pointer it locks and rechecks the exact claim,
+attestation, pointer revision and generation. Before removing a tree it obtains
+coordinate locks in deterministic order, then nonblocking exclusive generation
+protection, and rechecks the complete reference set and pointers. A new reference,
+independently current alias, or a live lease in any cooperating JVM prevents
+deletion. A retry never treats an old eligibility observation as authority.
+No source body, coordinate archive, SAR payload or caller-owned path is a target,
+even when general collection would deem it eligible.
+
+Each automatic checkpoint discovers/evaluates at most 32 candidates and applies
+the configured collection byte bound, with the existing single-selected-entry
+overshoot rule. It does not first enumerate the whole cache. Deferred, contended
+and failed candidates retain enough durable, boundedly discoverable state for a
+later eligible publication or a release-triggered retry; repeated checkpoints
+must advance past earlier batches rather than repeatedly restarting at the same
+prefix. A release retry is targeted and occurs after releasing the shared lease.
+Report considered, reclaimed, retained/in-use, failed and deferred outcomes,
+known bytes and reasons, including truncation and overshoot. Partial deletion is
+unpublished before deletion and remains a non-hit pending recovery. A reporting
+or cleanup failure must not undo a completed publication or hide the failure;
+it leaves observable retryable work. Automatic retirement never delegates to an
+unfiltered collection operation that can delete sources.
+
+Executable qualification must exercise distinct prior validation aliases and an
+independently current alternate, an unclassified legacy alias, same-coordinate
+replacement, cross-JVM lease contention and release, changed claims and pointers,
+expiry without relinquishment, bounded continuation beyond one batch, publication
+and deletion failures, source preservation and offline re-expansion. Fixtures must
+show that a hit and a failed publication do not trigger unrelated discovery.
+
 ## C3 Usage protection
 
 Returning an extracted path requires an acquired typed lease. The lease must

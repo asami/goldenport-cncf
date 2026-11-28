@@ -416,6 +416,48 @@ reservation files are not grounds to reject a healthy cache, but this revision
 does not authorize deleting live old-process records/locks or sweeping the cache.
 See the [CC-04 adoption handoff](../journal/2026/10/2026-10-22-phase116-cache-simplification-handoff.md).
 
+## Phase 116.1 local CAR retirement design
+
+The cache owner is the sole writer of an opt-in validation-alias claim and its
+relinquishment. The trusted validation owner supplies an explicit run identity,
+alias and expiry when selecting the archive, and later supplies an explicit
+obsolete-run relinquishment. The owner must be authenticated by the existing
+authorized calling boundary; data found in an archive or a caller-writable path
+is not authority. Bind both records to the exact owner, run, alias, selection
+revision, source generation and CAR extraction profile. Publish selection and
+claim so that an interrupted or incomplete registration fails closed: no claim
+means the pointer remains protective. Do not migrate or classify old path keys
+from their spelling. Standard selections and unclassified paths remain protected.
+
+Under the coordinate lock, compare the complete claim and relinquishment with
+the current pointer and expiry before unpublishing that alias. Reusing a key or
+switching its selection invalidates earlier evidence. Coordinate-to-generation
+locking and complete reference rechecks remain those of Phase 116; an exclusive
+extraction lock also excludes leases held by another JVM. Alias relinquishment
+does not itself authorize source deletion. A distinct extraction-only selection
+and deletion path is required; the existing general `_collect_retired` and
+`collectC` paths can also select sources and must not be used unfiltered.
+
+Persist targeted pending retirement and a bounded continuation sufficient to
+resume after an owner closes or a process exits. Advance the continuation fairly
+past blocked entries while keeping those entries retryable; a stream of blocked
+entries must not starve later candidates. Enforce the specification's entry and
+byte limits before unbounded materialization. Release-triggered retry is scoped
+to the released generation, after the usage pin closes. Preserve separate
+publication and reclamation outcomes, including durable failure/deferred reasons,
+without reporting a failed cleanup as a failed committed selection. A later
+checkpoint revalidates all authority and protection, not a saved eligibility bit.
+
+Fixtures must cover interruption between claim, pointer, retirement and deletion,
+as well as concurrent reference creation and cross-JVM lease release. They must
+measure actual retained and reclaimed bytes, preserve the original CAR and prove
+offline re-expansion. Installed-runtime qualification uses disposable fixtures;
+the specification grants no authority to sweep a developer cache. The claim and
+relinquishment entry points described here are a required contract, not a claim
+that an existing caller already supplies them. If the authorized validation owner
+cannot provide trustworthy lifecycle events, those aliases stay protected and
+that integration must be reported as a dependency rather than inferred.
+
 ## 2026-11-07 logical CAR selection and legacy handoff
 
 A resolved CAR carries its repository identity and resolved component/release
