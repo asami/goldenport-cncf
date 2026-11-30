@@ -4,6 +4,7 @@ import java.time.Instant
 import org.goldenport.{Conclusion, Consequence}
 import org.goldenport.cncf.context.ExecutionContext
 import org.goldenport.datatype.Identifier
+import org.goldenport.id.UniversalId
 import org.goldenport.observation.{Cause, Descriptor, Taxonomy}
 import org.goldenport.record.Record
 import org.simplemodeling.model.datatype.{EntityId, EntityRevision}
@@ -11,7 +12,8 @@ import org.simplemodeling.model.directive.Update
 
 /*
  * @since   Jul. 24, 2026
- * @version Sep. 29, 2026
+ *  version Sep. 29, 2026
+ * @version Nov. 30, 2026
  * @author  ASAMI, Tomoharu
  */
 final case class DataStoreComponentOwner private (
@@ -110,6 +112,7 @@ object DataStoreConditionalValue {
       stored: Any
     ): Consequence[Boolean] =
       stored match {
+        case value: UniversalId => Consequence.success(value.value == this.value)
         case value: Identifier => Consequence.success(value.value == this.value)
         case value: String => Consequence.success(value == this.value)
         case other => _stored_type_failure(kind, other)
@@ -143,6 +146,12 @@ object DataStoreConditionalValue {
           "entityId",
           value.print,
           EntityIdValue.apply
+        )
+      case value: UniversalId =>
+        _bounded(
+          "identifier",
+          value.value,
+          IdentifierValue.apply
         )
       case value: Identifier =>
         _bounded(

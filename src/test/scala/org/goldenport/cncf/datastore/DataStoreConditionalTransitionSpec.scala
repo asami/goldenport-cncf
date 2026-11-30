@@ -5,6 +5,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.goldenport.Consequence
 import org.goldenport.cncf.context.ExecutionContext
 import org.goldenport.datatype.Identifier
+import org.goldenport.id.UniversalId
 import org.goldenport.observation.{Cause, Descriptor}
 import org.goldenport.record.Record
 import org.scalatest.GivenWhenThen
@@ -20,7 +21,8 @@ import org.simplemodeling.model.datatype.{
  * @since   Jul. 24, 2026
  *  version Jul. 25, 2026
  *  version Sep. 17, 2026
- * @version Oct. 18, 2026
+ *  version Oct. 18, 2026
+ * @version Nov. 30, 2026
  * @author  ASAMI, Tomoharu
  */
 final class DataStoreConditionalTransitionSpec
@@ -38,6 +40,23 @@ final class DataStoreConditionalTransitionSpec
     )
 
   "Conditional transition provider model" should {
+    "preserve UniversalId as a bounded identifier predicate" must _model_metadata {
+      "when an identifier guard compares ordinary UniversalId values" in {
+        Given("two non-entity UniversalId values")
+        val selected = new UniversalId("test", "test", "guard") {}
+        val other = new UniversalId("test", "other", "guard") {}
+
+        When("the selected identifier is normalized as an exact guard")
+        val guard = DataStoreConditionalValue.from(selected).toOption.get
+
+        Then("the guard uses the persisted identifier value in both directions")
+        guard shouldBe DataStoreConditionalValue.IdentifierValue(selected.value)
+        guard.matches(selected).toOption shouldBe Some(true)
+        guard.matches(selected.value).toOption shouldBe Some(true)
+        guard.matches(other).toOption shouldBe Some(false)
+      }
+    }
+
     "admit only the closed bounded exact-value algebra" must _model_metadata {
       "when ordinary storage values and unsafe values are normalized" in {
         Given(

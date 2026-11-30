@@ -50,7 +50,8 @@ import org.simplemodeling.model.value.NominalScalar
 /*
  * @since   Sep. 28, 2026
  *  version Sep. 29, 2026
- * @version Oct. 18, 2026
+ *  version Oct. 18, 2026
+ * @version Nov. 30, 2026
  * @author  ASAMI, Tomoharu
  */
 private[entity] trait StandardEntityConditionalPart extends EntityStore { self: StandardEntityStore =>
@@ -313,6 +314,7 @@ private[entity] trait StandardEntityConditionalPart extends EntityStore { self: 
   ): Any =
     value match {
       case id: EntityId => id.print
+      case identifier: UniversalId => identifier.value
       case identifier: Identifier => identifier.value
       case scalar: NominalScalar =>
         _conditional_storage_value(scalar.value)

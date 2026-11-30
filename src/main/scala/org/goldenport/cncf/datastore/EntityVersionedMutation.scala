@@ -3,6 +3,7 @@ package org.goldenport.cncf.datastore
 import org.goldenport.Consequence
 import org.goldenport.Conclusion
 import org.goldenport.datatype.Identifier
+import org.goldenport.id.UniversalId
 import org.goldenport.text.Presentable
 import org.goldenport.cncf.context.ExecutionContext
 import org.goldenport.cncf.entity.{
@@ -20,7 +21,8 @@ import org.simplemodeling.model.value.NominalScalar
  * @since   Jul. 24, 2026
  *  version Jul. 26, 2026
  *  version Sep. 29, 2026
- * @version Oct. 17, 2026
+ *  version Oct. 17, 2026
+ * @version Nov. 30, 2026
  * @author  ASAMI, Tomoharu
  */
 sealed abstract class EntityVersionedRootMutation
@@ -581,6 +583,8 @@ private[datastore] object EntityVersionedMutationSupport {
 
   private def _comparison_value(value: Any): Any =
     value match {
+      case identifier: UniversalId =>
+        identifier.value
       case identifier: Identifier =>
         identifier.value
       case scalar: NominalScalar =>
