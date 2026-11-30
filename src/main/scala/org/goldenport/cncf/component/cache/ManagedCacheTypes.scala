@@ -8,7 +8,8 @@ import org.goldenport.cncf.component.repository.ComponentRepository
 
 /** Managed payload identity is independent of a mutable repository filename.
   * @since   Oct. 21, 2026
-  * @version Oct. 22, 2026
+  *  version Oct. 22, 2026
+  * @version Nov. 30, 2026
   */
 enum ArchiveKind(val directory: String, val suffix: String, val profile: String) {
   case Car extends ArchiveKind("car", ".car", "car-v1")
@@ -24,6 +25,25 @@ final case class ExtractionGeneration(source: SourceGeneration) {
   def profile: String = source.kind.profile
   private[cache] def key: String = s"extracted-${source.kind.directory}-${source.digest}-$profile"
 }
+
+/** Supplied only by the trusted validation lifecycle owner, never inferred from
+  * archive contents or a path. The local selection key scopes later checkpoints.
+  */
+final case class ValidationAliasClaim(
+  owner: String,
+  run: String,
+  localSelectionKey: String,
+  expiresAtMillis: Long,
+  expected: SourceGeneration
+) {
+  require(owner.nonEmpty && run.nonEmpty && owner.length <= 512 && run.length <= 512,
+    "bounded validation owner and run required")
+  require(localSelectionKey.matches("[0-9a-f]{64}") && expiresAtMillis >= 0L && expected.kind == ArchiveKind.Car,
+    "invalid local CAR validation claim")
+}
+
+/** Exact compare-and-relinquish token; a reused alias cannot accept an old token. */
+final case class ValidationAliasSelection(aliasKey: String, revision: String, claim: ValidationAliasClaim)
 
 final class SourceLease private[cache] (
   val generation: SourceGeneration,

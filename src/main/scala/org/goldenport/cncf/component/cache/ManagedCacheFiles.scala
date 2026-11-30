@@ -9,7 +9,7 @@ import scala.util.Using
 
 /** Ordinary filesystem boundary and focused deterministic I/O observation.
   * @since   Oct. 22, 2026
-  * @version Oct. 22, 2026
+  * @version Nov. 30, 2026
   */
 private[cache] trait ManagedCacheFiles {
   def openInput(path: Path): InputStream = Files.newInputStream(path)
@@ -28,6 +28,20 @@ private[cache] trait ManagedCacheFiles {
 }
 
 private[cache] object ManagedCacheFiles extends ManagedCacheFiles {
+  def atomicJson(files: ManagedCacheFiles, path: Path, value: io.circe.Json): Unit = {
+    if (Files.isRegularFile(path) && Files.readString(path) == value.noSpaces) return
+    Files.createDirectories(path.getParent)
+    val temporary = path.resolveSibling(path.getFileName.toString + "." + java.util.UUID.randomUUID().toString + ".tmp")
+    try {
+      files.writeMetadata(temporary, value.noSpaces)
+      try Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+      catch {
+        case error: java.nio.file.AtomicMoveNotSupportedException => throw CacheFailure(
+          CacheFailure.Reason.UnsupportedFilesystem, "publish-metadata", path.toString, detail = error.toString)
+      }
+    } finally Files.deleteIfExists(temporary)
+  }
+
   def deleteTree(path: Path): Unit = if (Files.exists(path)) {
     val paths = Using.resource(Files.walk(path))(_.iterator().asScala.toVector.sortBy(_.getNameCount).reverse)
     paths.foreach(Files.deleteIfExists(_))

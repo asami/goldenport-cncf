@@ -18,7 +18,8 @@ import org.goldenport.cncf.component.{CarExtracted, CarExtractor, SarExtracted, 
 /** Cache storage and usage protection for the existing repository/extractor route.
   * This owns neither repository resolution nor runtime shutdown.
   * @since   Oct. 21, 2026
-  * @version Oct. 22, 2026
+  *  version Oct. 22, 2026
+  * @version Nov. 30, 2026
   */
 final class ManagedArchiveCache private[cache] (
   val policy: ManagedCachePolicy,
@@ -29,6 +30,8 @@ final class ManagedArchiveCache private[cache] (
   val root: Path = policy.root.toRealPath()
 
   private val _selection = new ManagedGenerationSelection(root, policy, files)
+  private val _car_retirements = new ManagedCarRetirementQueue(root, policy, files)
+  @volatile private var _last_car_retirement: Option[CacheCollectionResult] = None
   private var _collection_cursor: Option[ManagedCacheInventory] = None
   private var _collection_pending = Vector.empty[ManagedCacheInventory.Entry]
 
@@ -239,6 +242,49 @@ final class ManagedArchiveCache private[cache] (
 
   def acquireCarC(archive: Path): Consequence[ExtractionLease[CarExtracted]] = acquireCarC(archive, None)
 
+  /** The most recent automatic checkpoint/release report on this owner. Durable
+    * reports also live beside the corresponding queue or generation metadata.
+    */
+  def lastCarRetirement: Option[CacheCollectionResult] = _last_car_retirement
+
+  /** Read the durable outcome for one known local selection, without inventory. */
+  def carRetirementStatusC(selectionKey: String): Consequence[Option[CacheCollectionResult]] = Consequence {
+    require(selectionKey.matches("[0-9a-f]{64}"), "invalid local CAR selection key")
+    _read_car_report(root.resolve("metadata/car-retirements").resolve(selectionKey).resolve("last-result.json"))
+  }
+
+  /** A released-generation retry has its own outcome, independent of publication. */
+  def carRetirementStatusC(generation: ExtractionGeneration): Consequence[Option[CacheCollectionResult]] = Consequence {
+    require(generation.source.kind == ArchiveKind.Car, "CAR generation required")
+    _read_car_report(root.resolve("metadata/generations").resolve(generation.key).resolve("automatic-result.json"))
+  }
+
+  private[cncf] def carSelectionKey(archive: Path, identity: Option[(String, String)] = None): String =
+    identity.map { case (repository, resolved) => _selection.repositoryCoordinate(repository, resolved, ArchiveKind.Car) }
+      .getOrElse(_selection.coordinate(archive, ArchiveKind.Car))
+
+  /** Only an existing trusted CNCF validation lifecycle boundary may register a
+    * claim. General repository resolution deliberately supplies no claim.
+    */
+  private[cncf] def acquireValidationCarC(archive: Path, claim: ValidationAliasClaim
+  ): Consequence[(ExtractionLease[CarExtracted], ValidationAliasSelection)] =
+    _acquire_selected(archive, ArchiveKind.Car, None, CarExtractor.resolveDirectory,
+      (source, tree, reserve) => CarExtractor.extractToC(source, tree, reserve), Some(claim)).flatMap { lease =>
+      Consequence {
+        try {
+          val key = _selection.coordinate(archive, ArchiveKind.Car)
+          val current = _selection.observe(key).filter(value => value.source == claim.expected && value.claim.contains(claim))
+            .getOrElse(throw CacheFailure(CacheFailure.Reason.SourceChanged, "register-validation-alias", key))
+          lease -> ValidationAliasSelection(key, current.revision, claim)
+        } catch { case error: Throwable => lease.close(); throw error }
+      }
+    }
+
+  private[cncf] def relinquishValidationCarC(selection: ValidationAliasSelection, authenticatedOwner: String
+  ): Consequence[Boolean] = Consequence {
+    _selection.relinquishValidation(selection, authenticatedOwner, _car_retirements.enqueue)
+  }
+
   private[cncf] def acquireCarC(archive: Path, identity: Option[(String, String)]): Consequence[ExtractionLease[CarExtracted]] =
     _acquire_selected(archive, ArchiveKind.Car, identity, CarExtractor.resolveDirectory,
       (source, tree, reserve) => CarExtractor.extractToC(source, tree, reserve))
@@ -248,7 +294,8 @@ final class ManagedArchiveCache private[cache] (
       (source, tree, reserve) => SarExtractor.extractToC(source, tree, reserve))
 
   private def _acquire_selected[A](archive: Path, kind: ArchiveKind, identity: Option[(String, String)],
-    resolve: Path => Consequence[A], extract: (Path, Path, Long => Unit) => Consequence[A]
+    resolve: Path => Consequence[A], extract: (Path, Path, Long => Unit) => Consequence[A],
+    claim: Option[ValidationAliasClaim] = None
   ): Consequence[ExtractionLease[A]] = Consequence {
     val coordinate = identity.map { case (repository, resolved) =>
       _selection.repositoryCoordinate(repository, resolved, kind)
@@ -274,15 +321,23 @@ final class ManagedArchiveCache private[cache] (
           cleanup.retain(source)
           // Also records unselected prepared work if preparation or switching fails.
           if (!expected.exists(_.source == source.generation)) _selection.markRetired(source.generation)
-          val prepared = cleanup.retain(_acquire_extracted(source, resolve, extract))
+          var published = false
+          val prepared = cleanup.retain(_acquire_extracted(source, resolve, extract, () => published = true))
           if (!expected.exists(_.source == source.generation)) _selection.markRetired(source.generation)
-          val committed = _selection.commit(coordinate, expected, source.generation)
+          // Only local CAR publication selects this extraction-only lifecycle.
+          val local = kind == ArchiveKind.Car && identity.forall { case (repository, _) =>
+            scala.util.Try(new java.net.URI(repository)).toOption.exists(uri =>
+              Option(uri.getScheme).forall(_.equalsIgnoreCase("file")))
+          }
+          val automatic = local && published && claim.isEmpty
+          val committed = _selection.commit(coordinate, expected, source.generation, claim,
+            previous => if (automatic) _car_retirements.enqueue(coordinate, previous))
           if (!committed) {
             reselect = true
             prepared.close()
           }
           source.close()
-          expected.filterNot(_.source == source.generation).foreach { value =>
+          expected.filterNot(_.source == source.generation).filter(_ => !local).foreach { value =>
             _collect_retired(value.source)
             _selection.dependentSources(value.source).foreach(_collect_retired)
           }
@@ -290,6 +345,7 @@ final class ManagedArchiveCache private[cache] (
             // Transfer only after every operation that can fail acquisition has ended.
             cleanup.transfer(prepared)
             result = Some(prepared)
+            if (automatic) _car_checkpoint(coordinate)
           }
         }
       }
@@ -298,7 +354,8 @@ final class ManagedArchiveCache private[cache] (
   }
 
   private def _acquire_extracted[A](source: SourceLease,
-    resolve: Path => Consequence[A], extract: (Path, Path, Long => Unit) => Consequence[A]
+    resolve: Path => Consequence[A], extract: (Path, Path, Long => Unit) => Consequence[A],
+    published: () => Unit = () => ()
   ): ExtractionLease[A] = {
     source.checkOpen()
     val generation = ExtractionGeneration(source.generation)
@@ -340,6 +397,7 @@ final class ManagedArchiveCache private[cache] (
                 resolve(tree).TAKE
                 _write_json(stage.payload.resolve("entry.json"), _metadata(source.generation, generation.profile, bytes))
                 stage.publish(destination)
+                published()
               }
             }
           } finally writer.close()
@@ -412,6 +470,14 @@ final class ManagedArchiveCache private[cache] (
     }
 
   private def _collect_retired(source: SourceGeneration): Unit = {
+    if (source.kind == ArchiveKind.Car && _car_retirements.hasRecord(source)) {
+      // This callback runs after dropping the native shared pin and touches only
+      // its exact generation. Never scan queues, delete sources or run collectC.
+      _car_report(
+        root.resolve("metadata/generations").resolve(ExtractionGeneration(source).key).resolve("automatic-result.json"),
+        () => CacheCollectionResult(Vector(_retire_car_extraction(source)), byteLimit = policy.collectionMaxBytes))
+      return
+    }
     _selection.collectRetired(source, false, () => {
       val directory = _source(source)
       Files.deleteIfExists(directory.resolve("entry.json"))
@@ -422,6 +488,100 @@ final class ManagedArchiveCache private[cache] (
       Files.deleteIfExists(directory.resolve("entry.json"))
       _remove_payload(directory)
     })
+  }
+
+  private def _retire_car_extraction(source: SourceGeneration): CacheCollectionEntry = {
+    val generation = ExtractionGeneration(source)
+    val directory = _extraction(generation)
+    var bytes = _recorded_bytes(directory)
+    var known = _recorded_size(directory).nonEmpty
+    var disposition = CacheCollectionDisposition.InUse
+    var reason = "native usage or coordinate protection held"
+    try {
+      _selection.collectProtected(source, true, false) { (current, _) =>
+        if (current) {
+          disposition = CacheCollectionDisposition.Retained
+          reason = "independently current selection"
+          false
+        } else if (!_car_retirements.pending(source)) {
+          disposition = CacheCollectionDisposition.Retained
+          reason = "no local extraction retirement record"
+          false
+        } else {
+          if (!Files.exists(directory)) { bytes = 0L; known = true }
+          else {
+            if (!known) { bytes = _bytes(directory); known = true }
+            Files.deleteIfExists(directory.resolve("entry.json"))
+            _remove_payload(directory)
+          }
+          disposition = CacheCollectionDisposition.Reclaimed
+          reason = "superseded or explicitly relinquished local CAR expansion"
+          true
+        }
+      }
+    } catch { case NonFatal(error) => disposition = CacheCollectionDisposition.Failed; reason = error.toString }
+    CacheCollectionEntry(generation, bytes, disposition, Some(reason), bytesKnown = known)
+  }
+
+  private def _car_checkpoint(key: String): Unit = _car_report(
+    root.resolve("metadata/car-retirements").resolve(key).resolve("last-result.json"),
+    () => _car_retirements.checkpoint(key)(_retire_car_extraction))
+
+  /** Publication is already committed. Reporting/deletion failure stays visible
+    * without turning its produced lease into a failed acquisition.
+    */
+  private def _car_report(path: Path, operation: () => CacheCollectionResult): Unit = {
+    val result = try operation() catch {
+      case NonFatal(error) => CacheCollectionResult(operations = Vector(CacheOperationEntry("extracted",
+        path.toString, 0L, CacheCollectionDisposition.Failed, error.toString, bytesKnown = false)),
+        byteLimit = policy.collectionMaxBytes, truncated = true)
+    }
+    _last_car_retirement = Some(result)
+    try ManagedCacheFiles.atomicJson(files, path, Json.obj(
+      "schema" -> Json.fromString("cncf.car-retirement-result.v1"),
+      "byte_limit" -> Json.fromLong(result.byteLimit), "overshoot" -> Json.fromLong(result.byteLimitOvershoot),
+      "truncated" -> Json.fromBoolean(result.truncated), "considered" -> Json.fromInt(result.consideredCount),
+      "visited_paths" -> Json.fromInt(result.visitedPaths),
+      "entries" -> Json.arr(result.entries.map(entry => Json.obj(
+        "digest" -> Json.fromString(entry.generation.source.digest), "bytes" -> Json.fromLong(entry.bytes),
+        "bytes_known" -> Json.fromBoolean(entry.bytesKnown), "disposition" -> Json.fromString(entry.disposition.toString),
+        "reason" -> Json.fromString(entry.reason.getOrElse(""))))*),
+      "operations" -> Json.arr(result.operations.map(entry => Json.obj(
+        "pool" -> Json.fromString(entry.pool), "entry" -> Json.fromString(entry.entry),
+        "bytes" -> Json.fromLong(entry.bytes), "bytes_known" -> Json.fromBoolean(entry.bytesKnown),
+        "disposition" -> Json.fromString(entry.disposition.toString), "reason" -> Json.fromString(entry.reason)))*)))
+    catch {
+      case NonFatal(error) => _last_car_retirement = Some(result.copy(operations = result.operations :+
+        CacheOperationEntry("extracted", path.toString, 0L, CacheCollectionDisposition.Failed,
+          "retirement reporting failed: " + error.toString, bytesKnown = false), truncated = true))
+    }
+  }
+
+  private def _read_car_report(path: Path): Option[CacheCollectionResult] = {
+    if (!Files.exists(path)) None
+    else {
+      require(Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS) && Files.size(path) <= 1048576L,
+        "invalid CAR retirement report")
+      val cursor = parse(Files.readString(path)).fold(throw _, identity).hcursor
+      require(cursor.get[String]("schema").contains("cncf.car-retirement-result.v1"), "invalid CAR retirement report schema")
+      val entries = cursor.get[Vector[Json]]("entries").fold(throw _, identity).map { value =>
+        val fields = value.hcursor
+        CacheCollectionEntry(ExtractionGeneration(SourceGeneration(ArchiveKind.Car,
+          fields.get[String]("digest").fold(throw _, identity))), fields.get[Long]("bytes").fold(throw _, identity),
+          CacheCollectionDisposition.valueOf(fields.get[String]("disposition").fold(throw _, identity)),
+          Some(fields.get[String]("reason").fold(throw _, identity)),
+          bytesKnown = fields.get[Boolean]("bytes_known").fold(throw _, identity))
+      }
+      val operations = cursor.get[Vector[Json]]("operations").fold(throw _, identity).map { value =>
+        val fields = value.hcursor
+        CacheOperationEntry(fields.get[String]("pool").fold(throw _, identity), fields.get[String]("entry").fold(throw _, identity),
+          fields.get[Long]("bytes").fold(throw _, identity),
+          CacheCollectionDisposition.valueOf(fields.get[String]("disposition").fold(throw _, identity)),
+          fields.get[String]("reason").fold(throw _, identity), bytesKnown = fields.get[Boolean]("bytes_known").fold(throw _, identity))
+      }
+      Some(CacheCollectionResult(entries, operations, cursor.get[Long]("byte_limit").fold(throw _, identity),
+        cursor.get[Boolean]("truncated").fold(throw _, identity), cursor.get[Int]("visited_paths").fold(throw _, identity)))
+    }
   }
 
   /** Inspect one known old input path, without scanning or changing the cache. */

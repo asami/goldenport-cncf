@@ -23,10 +23,239 @@ import org.goldenport.cncf.testutil.TestComponentFactory
 
 /** Local archive, real repository/owner/ClassLoader and native cross-JVM locks.
   * @since   Oct. 21, 2026
-  * @version Oct. 22, 2026
+  *  version Oct. 22, 2026
+  * @version Nov. 30, 2026
   */
 class ManagedCarCacheSpec extends AnyWordSpec with Matchers with GivenWhenThen {
   import ManagedCarCacheFixture.*
+
+  "Bounded local CAR expansion retirement" should {
+    "reclaim only the replaced expansion after successful publication and rebuild it offline" in withCacheFixture { root =>
+      Given("C2.2: a completed local selection, retained source CAR and an unrelated caller file")
+      val car = archive(root.resolve("current.car"), root, "old")
+      val untouched = Files.writeString(root.resolve("caller-record.txt"), "validation evidence")
+      val files = new ManagedCacheRecoveryFixture.ObservedFiles
+      val cache = new ManagedArchiveCache(ManagedCachePolicy(root.resolve("cache")), files)
+      val old = cache.acquireCarC(car).TAKE
+      val oldtree = old.value.root
+      val oldgeneration = old.generation.source
+      val sourcepath = cache.root.resolve("sources/car").resolve(oldgeneration.digest).resolve("archive.car")
+      val sourcebytes = Files.readAllBytes(sourcepath).toVector
+      old.close()
+      When("a changed CAR successfully publishes and commits a new expansion")
+      archive(car, root, "new")
+      val current = cache.acquireCarC(car).TAKE
+      try {
+        Then("only the previous expansion is reclaimed and all source inputs survive")
+        Files.exists(oldtree) shouldBe false
+        Files.isDirectory(current.value.root) shouldBe true
+        Files.readAllBytes(sourcepath).toVector shouldBe sourcebytes
+        Files.isRegularFile(car) shouldBe true
+        Files.readString(untouched) shouldBe "validation evidence"
+        cache.lastCarRetirement.get.reclaimedCount shouldBe 1
+        cache.lastCarRetirement.get.reclaimedBytes should be > 0L
+        cache.lastCarRetirement.get.operations shouldBe empty
+        val observer = new ManagedArchiveCache(cache.policy)
+        try observer.carRetirementStatusC(cache.carSelectionKey(car)).TAKE shouldBe cache.lastCarRetirement
+        finally observer.close()
+        When("the immutable retained source is used offline")
+        val rebuilt = cache.acquireCarC(sourcepath).TAKE
+        try rebuilt.generation.source shouldBe oldgeneration finally rebuilt.close()
+        When("the completed current selection is acquired again")
+        val observed = cache.lastCarRetirement
+        files.reset()
+        val hit = cache.acquireCarC(car).TAKE
+        try {
+          files.visits shouldBe 0
+          cache.lastCarRetirement shouldBe observed
+          hit.generation shouldBe current.generation
+        } finally hit.close()
+      } finally { current.close(); cache.close() }
+    }
+
+    "require exact trusted validation relinquishment and preserve independent and unknown aliases" in withCacheFixture { root =>
+      Given("C2.2: owned validation aliases, an independent alternate and an unclassified legacy alias")
+      val cache = new ManagedArchiveCache(ManagedCachePolicy(root.resolve("cache")))
+      val trigger = root.resolve("current.car")
+      val scope = cache.carSelectionKey(trigger)
+      val firstpath = archive(root.resolve("validation-1.car"), root, "first")
+      val first = validation(cache, firstpath, scope)
+      val firsttree = first._1.value.root
+      first._1.close()
+      val secondpath = archive(root.resolve("validation-2.car"), root, "second")
+      val second = validation(cache, secondpath, scope)
+      val secondtree = second._1.value.root
+      val alternatepath = root.resolve("alternate.car")
+      Files.copy(secondpath, alternatepath)
+      val alternate = cache.acquireCarC(alternatepath).TAKE
+      alternate.close()
+      second._1.close()
+      val unknownpath = archive(root.resolve("legacy.car"), root, "unknown")
+      val unknown = cache.acquireCarC(unknownpath).TAKE
+      val unknowntree = unknown.value.root
+      unknown.close()
+      val expired = validation(cache, archive(root.resolve("expired.car"), root, "expired"), scope)
+      val expiredtree = expired._1.value.root
+      expired._1.close()
+      When("the owner supplies exact obsolete-run attestations after expiry")
+      cache.relinquishValidationCarC(first._2, "wrong-owner").TAKE shouldBe false
+      cache.relinquishValidationCarC(first._2, "validation-owner").TAKE shouldBe true
+      cache.relinquishValidationCarC(first._2, "validation-owner").TAKE shouldBe false
+      cache.relinquishValidationCarC(second._2, "validation-owner").TAKE shouldBe true
+      val current = cache.acquireCarC(archive(trigger, root, "new")).TAKE
+      try {
+        Then("the relinquished unreferenced tree disappears while every legitimate selection survives")
+        Files.exists(firsttree) shouldBe false
+        Files.isDirectory(secondtree) shouldBe true
+        Files.isDirectory(unknowntree) shouldBe true
+        Files.isDirectory(expiredtree) shouldBe true
+        cache.lastCarRetirement.get.entries.exists(entry => entry.generation == second._1.generation &&
+          entry.disposition == CacheCollectionDisposition.Retained) shouldBe true
+        Vector(firstpath, secondpath, alternatepath, unknownpath).forall(Files.isRegularFile(_)) shouldBe true
+      } finally { current.close(); cache.close() }
+    }
+
+    "reject old-run replay, changed generations, malformed claims and expiry without an owner attestation" in withCacheFixture { root =>
+      Given("C2.2: an alias that is reused by another validation run")
+      val cache = new ManagedArchiveCache(ManagedCachePolicy(root.resolve("cache")))
+      val path = archive(root.resolve("validation.car"), root, "same")
+      val scope = cache.carSelectionKey(root.resolve("current.car"))
+      val first = validation(cache, path, scope)
+      first._1.close()
+      val nextclaim = first._2.claim.copy(run = "next-run")
+      val next = cache.acquireValidationCarC(path, nextclaim).TAKE
+      next._1.close()
+      When("an earlier owner token or a mismatched new claim is presented")
+      cache.relinquishValidationCarC(first._2, "validation-owner").TAKE shouldBe false
+      val wrong = nextclaim.copy(expected = SourceGeneration(ArchiveKind.Car, "0" * 64))
+      cache.acquireValidationCarC(path, wrong).isSuccess shouldBe false
+      val future = nextclaim.copy(run = "future", expiresAtMillis = Long.MaxValue)
+      val futureselection = cache.acquireValidationCarC(path, future).TAKE
+      futureselection._1.close()
+      cache.relinquishValidationCarC(futureselection._2, "validation-owner").TAKE shouldBe false
+      When("the stored claim is malformed or the alias has been deliberately reselected")
+      val pointer = cache.root.resolve("metadata/coordinates").resolve(next._2.aliasKey).resolve("current.json")
+      val json = io.circe.parser.parse(Files.readString(pointer)).toOption.get
+      Files.writeString(pointer, json.mapObject(_.add("validation", io.circe.Json.obj("owner" -> io.circe.Json.fromString("broken")))).noSpaces)
+      cache.relinquishValidationCarC(futureselection._2, "validation-owner").TAKE shouldBe false
+      val normal = cache.acquireCarC(path).TAKE
+      val tree = normal.value.root
+      normal.close()
+      cache.relinquishValidationCarC(next._2, "validation-owner").TAKE shouldBe false
+      Then("the current pointer and its complete payload remain protective")
+      cache.inspectLegacyCurrentC(path, ArchiveKind.Car).TAKE should not be empty
+      Files.isDirectory(tree) shouldBe true
+      cache.close()
+    }
+
+    "protect live readers in another JVM and retry their exact extraction after release" in withCacheFixture { root =>
+      Given("C2.2: a separate JVM holds an old repository selection and has not loaded a resource yet")
+      val repository = Files.createDirectory(root.resolve("repository"))
+      val car = archive(repository.resolve("current.car"), root, "old")
+      val cache = new ManagedArchiveCache(ManagedCachePolicy(root.resolve("cache")))
+      val child = new Holder(repository, cache.root, root.resolve("holder.stderr"))
+      val oldtree = child.tree
+      val key = cache.carSelectionKey(car, Some(repository.toAbsolutePath.normalize.toUri.toString ->
+        "org.goldenport.fixture.CanonicalArchiveFixture:0.1.0"))
+      val oldgeneration = new ManagedGenerationSelection(cache.root, cache.policy).observe(key).get.source
+      try {
+        When("the local repository publishes a replacement while the child retains its lease")
+        archive(car, root, "new")
+        val current = runtime(repository, cache.root)
+        try {
+          child.load() shouldBe "old"
+          Files.isDirectory(oldtree) shouldBe true
+          cache.carRetirementStatusC(key).TAKE.get.inUseCount should be >= 1
+          When("the child closes its lazy resources and native lease")
+          child.close()
+          Then("its release retries only that generation, retaining the current tree and source CAR")
+          Files.exists(oldtree) shouldBe false
+          cache.carRetirementStatusC(ExtractionGeneration(oldgeneration)).TAKE.get.reclaimedCount shouldBe 1
+          Files.isDirectory(current.tree) shouldBe true
+          Files.isRegularFile(car) shouldBe true
+        } finally current.close()
+      } finally { child.close(); cache.close() }
+    }
+
+    "leave the old selection usable on publication failure and report retryable deletion failures after success" in withCacheFixture { root =>
+      Given("C2.2: a complete old selection and deterministic filesystem failures")
+      val files = new ManagedCacheRecoveryFixture.ObservedFiles
+      val cache = new ManagedArchiveCache(ManagedCachePolicy(root.resolve("cache")), files)
+      val car = archive(root.resolve("current.car"), root, "old")
+      val old = cache.acquireCarC(car).TAKE
+      val oldtree = old.value.root
+      val oldgeneration = old.generation.source
+      old.close()
+      val selection = cache.inspectLegacyCurrentC(car, ArchiveKind.Car).TAKE
+      archive(car, root, "new")
+      files.failBeforeRename = true
+      When("new publication fails before rename")
+      cache.acquireCarC(car).isSuccess shouldBe false
+      Then("the old pointer, payload and prior report are preserved")
+      cache.inspectLegacyCurrentC(car, ArchiveKind.Car).TAKE shouldBe selection
+      Files.isDirectory(oldtree) shouldBe true
+      val retainedreport = cache.lastCarRetirement
+      val oldentry = oldtree.getParent
+      files.failAt = Some(oldentry)
+      When("the retry commits successfully but deleting the retired expansion fails")
+      val current = cache.acquireCarC(car).TAKE
+      try {
+        cache.lastCarRetirement.get.failedCount shouldBe 1
+        Files.exists(oldentry.resolve("entry.json")) shouldBe false
+        Files.isDirectory(current.value.root) shouldBe true
+        Files.isRegularFile(cache.root.resolve("sources/car").resolve(oldgeneration.digest).resolve("archive.car")) shouldBe true
+        retainedreport should not be cache.lastCarRetirement
+        When("a later successful publication retries the durable queue")
+        archive(car, root, "newer")
+        val newer = cache.acquireCarC(car).TAKE
+        try {
+          Files.exists(oldentry) shouldBe false
+          cache.lastCarRetirement.get.reclaimedCount should be >= 1
+        } finally newer.close()
+      } finally { current.close(); cache.close() }
+    }
+
+    "preserve the old pointer when a selection switch fails and expose reporting failure without failing the new lease" in withCacheFixture { root =>
+      Given("C2.2: injected failures at pointer replacement and automatic reporting")
+      var failpointer = false
+      var failreport = false
+      val files = new ManagedCacheFiles {
+        override def writeMetadata(path: Path, text: String): Unit = {
+          if (failpointer && path.getFileName.toString.startsWith("current.json"))
+            throw new java.io.IOException("selection switch failed")
+          if (failreport && path.getFileName.toString.startsWith("last-result.json"))
+            throw new java.io.IOException("report write failed")
+          super.writeMetadata(path, text)
+        }
+        def deleteTree(path: Path): Unit = ManagedCacheFiles.deleteTree(path)
+      }
+      val cache = new ManagedArchiveCache(ManagedCachePolicy(root.resolve("cache")), files)
+      val car = archive(root.resolve("current.car"), root, "old")
+      val old = cache.acquireCarC(car).TAKE
+      val oldtree = old.value.root
+      old.close()
+      val before = cache.inspectLegacyCurrentC(car, ArchiveKind.Car).TAKE
+      archive(car, root, "new")
+      failpointer = true
+      When("the complete replacement cannot switch its current pointer")
+      cache.acquireCarC(car).isSuccess shouldBe false
+      cache.inspectLegacyCurrentC(car, ArchiveKind.Car).TAKE shouldBe before
+      Files.isDirectory(oldtree) shouldBe true
+      failpointer = false
+      // A failed selection leaves its prepared extraction reusable; only a new
+      // publication is a checkpoint, so choose a further distinct generation.
+      archive(car, root, "newer")
+      failreport = true
+      When("publication commits but writing its retirement report fails")
+      val current = cache.acquireCarC(car).TAKE
+      try {
+        Then("the returned lease remains usable and the reporting failure is observable")
+        Files.isDirectory(current.value.root) shouldBe true
+        cache.lastCarRetirement.get.failedCount should be >= 1
+        cache.lastCarRetirement.get.operations.exists(_.reason.contains("reporting failed")) shouldBe true
+      } finally { current.close(); cache.close() }
+    }
+  }
 
   "Repository coordinate selection" should {
     "switch across archive paths while preserving separate repositories and explicit files" in withCacheFixture { root =>
@@ -514,6 +743,14 @@ class ManagedCarCacheSpec extends AnyWordSpec with Matchers with GivenWhenThen {
 }
 
 private[cache] object ManagedCarCacheFixture {
+  def validation(cache: ManagedArchiveCache, car: Path, scope: String
+  ): (ExtractionLease[org.goldenport.cncf.component.CarExtracted], ValidationAliasSelection) = {
+    val source = cache.acquireSourceC(car).TAKE
+    val generation = try source.generation finally source.close()
+    cache.acquireValidationCarC(car, ValidationAliasClaim("validation-owner", "run-" + car.getFileName,
+      scope, 0L, generation)).TAKE
+  }
+
   def withCacheFixture[A](body: Path => A): A = {
     val parent = Files.createDirectories(Path.of("target/managed-car-cache-spec").toAbsolutePath.normalize)
     val root = Files.createTempDirectory(parent, "case-")

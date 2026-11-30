@@ -152,6 +152,39 @@ expiry without relinquishment, bounded continuation beyond one batch, publicatio
 and deletion failures, source preservation and offline re-expansion. Fixtures must
 show that a hit and a failed publication do not trigger unrelated discovery.
 
+#### CNCF producer lifecycle boundary
+
+The managed cache's trusted CNCF-internal lifecycle entry points are
+`carSelectionKey`, `acquireValidationCarC` and `relinquishValidationCarC`.
+`ValidationAliasClaim` fixes the authenticated owner, validation run, associated
+local selection key, expiry and expected CAR source generation. Acquisition
+returns the leased expansion and a `ValidationAliasSelection` fixing the exact
+pointer revision. The cache stores the claim in the same atomic selection
+record. Relinquishment compares that token, the current pointer, the supplied
+authenticated owner and the current clock before recording the obsolete-run
+attestation and removing the pointer. A caller must retain the token for that
+run; reconstructing authority from an archive or alias spelling is unsupported.
+
+These entry points are package-restricted to CNCF's trusted calling boundary.
+Ordinary `ComponentRepository` discovery registers no validation claim. A
+validation consumer still needs an authorized lifecycle integration that supplies
+the owner/run/expiry at selection and explicitly relinquishes the exact token
+when obsolete. Until that integration exists, its aliases remain independently
+current. The producer does not automatically enroll existing validation paths.
+
+`ManagedArchiveCache.lastCarRetirement` exposes that owner's latest automatic
+checkpoint or generation-release result. Results distinguish retained current
+references, native-lock contention, failed deletion and actual reclamation;
+`bytesKnown`, `truncated` and `byteLimitOvershoot` retain their existing meanings.
+The cache also records checkpoint results beside the local-selection FIFO and
+targeted release results beside generation metadata. A report-write failure is
+included in the owner result, while the durable FIFO/pending generation remains
+available for retry. Read these reports through the same cache owner; metadata
+filenames are internal storage, not a consumer selection or deletion API.
+`carRetirementStatusC(selectionKey)` and
+`carRetirementStatusC(extractionGeneration)` read the corresponding retained
+checkpoint/release outcome after an owner is reopened, without inventory.
+
 ## C3 Usage protection
 
 Returning an extracted path requires an acquired typed lease. The lease must

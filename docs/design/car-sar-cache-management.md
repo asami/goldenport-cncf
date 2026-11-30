@@ -458,6 +458,53 @@ that an existing caller already supplies them. If the authorized validation owne
 cannot provide trustworthy lifecycle events, those aliases stay protected and
 that integration must be reported as a dependency rather than inferred.
 
+### Targeted automatic retirement storage
+
+Each local selection has a FIFO under `metadata/car-retirements/<selection>/`.
+An atomic `state.json` contains monotonic head/tail positions; each directly
+addressed node contains one CAR source digest. A checkpoint reads at most
+`min(32, collectionMaxEntries)` candidate nodes and stops at the byte bound,
+allowing the existing single selected-entry overshoot. It never lists the node
+directory or loads a whole backlog. Retained, contended and failed candidates
+are appended to the tail before head advancement. One interrupted append is
+recoverable at the exact tail address. Missing or invalid state/node data stops
+the checkpoint with an observable failure and preserves protected payloads.
+Reopening the owner continues from durable positions; a protected prefix cannot
+starve candidates further along the queue. The queue lock is per selection;
+coordinate/generation protection during deletion remains nonblocking and follows
+the existing deterministic order.
+
+Before a local switch removes the old selection's protection, it durably queues
+that old CAR expansion. The new extraction must actually have been published by
+this acquisition; a completed hit never starts a checkpoint. Validation aliases
+enqueue their exact source before relinquishment removes their pointer. Both
+transitions leave the old pointer current if their prerequisite writes fail.
+The ordinary successful local CAR route then checkpoints only its own FIFO.
+The path never invokes the general source/extraction collector.
+
+An extraction-specific generation record also enables a direct retry after that
+generation's native shared lease closes. This retry reads no selection queues
+and attempts at most one extraction, applying the same complete reference and
+exclusive-lock recheck. A current source pointer or independently selected alias
+still protects the tree. The automatic record keeps these source generations
+outside the automatic source-release collector; explicit collection remains an
+independently selected operation. Invalid automatic records fail closed. SAR
+and the existing general lifecycle retain their own rules.
+
+The validation claim is embedded in the atomic current pointer and binds its
+source/profile. A later selection or new run produces a different revision,
+invalidating an earlier relinquishment token. Incomplete or malformed claims
+remain ordinary protective pointers. The producer boundary is CNCF-internal;
+external validation owners require a separately authorized integration and
+cannot establish trust by supplying an owner string through archive data.
+
+The executable examples in `ManagedCarCacheSpec` cover ordinary publication,
+independent/legacy aliases, claim replay, cross-JVM release and injected failure.
+`ManagedCacheRecoverySpec` covers bounded FIFO continuation across reopened
+owners, interrupted append, invalid linkage, byte-bound properties and real
+multi-alias reclamation. Execution and installed-runtime qualification are
+separate acceptance evidence; the source examples alone do not assert success.
+
 ## 2026-11-07 logical CAR selection and legacy handoff
 
 A resolved CAR carries its repository identity and resolved component/release

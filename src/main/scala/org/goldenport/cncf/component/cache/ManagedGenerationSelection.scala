@@ -12,7 +12,8 @@ import io.circe.parser.parse
 /** Short coordinate transactions; payload use remains protected by native generation locks.
   * References are conservative: only a protected current pointer proves liveness.
   * @since   Oct. 21, 2026
-  * @version Oct. 22, 2026
+  *  version Oct. 22, 2026
+  * @version Nov. 30, 2026
   */
 private[cache] final class ManagedGenerationSelection(root: Path, policy: ManagedCachePolicy, files: ManagedCacheFiles = ManagedCacheFiles) {
   import ManagedGenerationSelection.Selection
@@ -70,7 +71,20 @@ private[cache] final class ManagedGenerationSelection(root: Path, policy: Manage
       val source = SourceGeneration(ArchiveKind.values.find(_.directory == kind).getOrElse(throw new IllegalArgumentException(kind)),
         cursor.get[String]("digest").fold(throw _, identity))
       require(cursor.get[String]("profile").contains(source.kind.profile), "invalid selection profile")
-      Some(Selection(cursor.get[String]("revision").fold(throw _, identity), source))
+      val claim = cursor.downField("validation").as[io.circe.Json].toOption.flatMap { value =>
+        val fields = value.hcursor
+        (for {
+          owner <- fields.get[String]("owner").toOption
+          run <- fields.get[String]("run").toOption
+          local <- fields.get[String]("local_selection").toOption
+          expiry <- fields.get[Long]("expires_at_millis").toOption
+          digest <- fields.get[String]("digest").toOption
+          profile <- fields.get[String]("profile").toOption
+          if digest == source.digest && profile == source.kind.profile
+          result <- scala.util.Try(ValidationAliasClaim(owner, run, local, expiry, source)).toOption
+        } yield result)
+      }
+      Some(Selection(cursor.get[String]("revision").fold(throw _, identity), source, claim))
     }
   }
 
@@ -103,7 +117,12 @@ private[cache] final class ManagedGenerationSelection(root: Path, policy: Manage
   }
 
   /** Caller already holds source and extraction shared pins throughout this transaction. */
-  def commit(key: String, expected: Option[Selection], source: SourceGeneration): Boolean = {
+  def commit(key: String, expected: Option[Selection], source: SourceGeneration,
+    claim: Option[ValidationAliasClaim] = None,
+    beforeSwitch: SourceGeneration => Unit = _ => ()
+  ): Boolean = {
+    if (!claim.forall(_.expected == source)) throw CacheFailure(CacheFailure.Reason.SourceChanged,
+      "select-validation-alias", key, detail = "claim does not match captured generation")
     val pin = ManagedCacheLocks.acquire(_coordinate_lock(key), false, policy)
     try {
       val current = _read(key)
@@ -112,20 +131,56 @@ private[cache] final class ManagedGenerationSelection(root: Path, policy: Manage
         _keys(source).foreach { generation =>
           _add_reference(key, generation, source)
         }
-        if (!current.exists(_.source == source)) {
+        if (!current.exists(value => value.source == source && value.claim == claim)) {
           // Record candidates before switching: either side of a failed switch
           // can be reconciled from its references and the authoritative pointer.
-          current.foreach(value => markRetired(value.source))
+          current.filterNot(_.source == source).foreach { value =>
+            markRetired(value.source)
+            beforeSwitch(value.source)
+          }
           _atomic_json(_current(key), Json.obj(
             "schema" -> Json.fromString("cncf.managed-cache-selection.v1"),
             "revision" -> Json.fromString(UUID.randomUUID().toString),
             "kind" -> Json.fromString(source.kind.directory),
             "digest" -> Json.fromString(source.digest),
-            "profile" -> Json.fromString(source.kind.profile)))
+            "profile" -> Json.fromString(source.kind.profile),
+            "validation" -> claim.map(_claim_json).getOrElse(Json.Null)))
         }
         true
       }
     } finally pin.close()
+  }
+
+  private def _claim_json(claim: ValidationAliasClaim): Json = Json.obj(
+    "owner" -> Json.fromString(claim.owner), "run" -> Json.fromString(claim.run),
+    "local_selection" -> Json.fromString(claim.localSelectionKey),
+    "expires_at_millis" -> Json.fromLong(claim.expiresAtMillis),
+    "digest" -> Json.fromString(claim.expected.digest),
+    "profile" -> Json.fromString(claim.expected.kind.profile))
+
+  /** The authenticated CNCF lifecycle owner supplies its own identity. Expiry
+    * permits this exact attestation; it never removes a pointer by itself.
+    */
+  def relinquishValidation(selection: ValidationAliasSelection, owner: String,
+    enqueue: (String, SourceGeneration) => Unit
+  ): Boolean = {
+    require(selection.aliasKey.matches("[0-9a-f]{64}"), "invalid validation alias key")
+    val pin = ManagedCacheLocks.tryAcquire(_coordinate_lock(selection.aliasKey), false)
+    if (pin.isEmpty) false
+    else try {
+      val expected = Selection(selection.revision, selection.claim.expected, Some(selection.claim))
+      if (owner != selection.claim.owner || System.currentTimeMillis() < selection.claim.expiresAtMillis ||
+          !_read(selection.aliasKey).contains(expected)) false
+      else {
+        // Queue and attestation precede pointer removal. Interruption therefore
+        // either retains the pointer or leaves boundedly discoverable work.
+        enqueue(selection.claim.localSelectionKey, selection.claim.expected)
+        _atomic_json(_current(selection.aliasKey).resolveSibling("relinquishment.json"), Json.obj(
+          "revision" -> Json.fromString(selection.revision), "validation" -> _claim_json(selection.claim)))
+        Files.delete(_current(selection.aliasKey))
+        true
+      }
+    } finally pin.get.close()
   }
 
   private def _add_reference(coordinate: String, target: String, expected: SourceGeneration): Unit = {
@@ -246,5 +301,5 @@ private[cache] final class ManagedGenerationSelection(root: Path, policy: Manage
 }
 
 private[cache] object ManagedGenerationSelection {
-  final case class Selection(revision: String, source: SourceGeneration)
+  final case class Selection(revision: String, source: SourceGeneration, claim: Option[ValidationAliasClaim] = None)
 }

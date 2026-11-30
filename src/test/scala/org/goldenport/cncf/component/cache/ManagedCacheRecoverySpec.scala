@@ -20,11 +20,198 @@ import org.goldenport.cncf.subsystem.GenericSubsystemDescriptor
 /** Ordinary I/O, cheap reuse and explicitly bounded managed collection.
   * Quota-only examples are superseded; prior native receipts retain their old scope.
   * @since   Oct. 22, 2026
-  * @version Oct. 22, 2026
+  * @version Nov. 30, 2026
   */
 class ManagedCacheRecoverySpec extends AnyWordSpec with Matchers with GivenWhenThen {
   import ManagedCarCacheFixture.{withCacheFixture, archive, Holder, fileIdentity}
   import ManagedCacheRecoveryFixture.*
+
+  "The extraction-only retirement FIFO" should {
+    "continue beyond 32 candidates across owners without starving a protected prefix" in withCacheFixture { root =>
+      Given("C2.2: seventy durable candidates, with the first thirty-three still independently current")
+      val policy = ManagedCachePolicy(root.resolve("cache"))
+      val key = "a" * 64
+      val queue = new ManagedCarRetirementQueue(policy.root, policy, ManagedCacheFiles)
+      val sources = (1 to 70).map(index => SourceGeneration(ArchiveKind.Car, f"$index%064x")).toVector
+      sources.foreach(source => queue.enqueue(key, source))
+      var seen = Vector.empty[SourceGeneration]
+      def _evaluate_(source: SourceGeneration): CacheCollectionEntry = {
+        seen :+= source
+        val protectedentry = sources.take(33).contains(source)
+        CacheCollectionEntry(ExtractionGeneration(source), 10L,
+          if (protectedentry) CacheCollectionDisposition.Retained else CacheCollectionDisposition.Reclaimed,
+          Some(if (protectedentry) "independently current" else "fixture reclamation"))
+      }
+      When("a checkpoint is bounded and the owner is then reopened")
+      val first = queue.checkpoint(key)(_evaluate_)
+      first.consideredCount shouldBe 32
+      first.reclaimedCount shouldBe 0
+      first.truncated shouldBe true
+      val reopened = new ManagedCarRetirementQueue(policy.root, policy, ManagedCacheFiles)
+      val second = reopened.checkpoint(key)(_evaluate_)
+      val third = reopened.checkpoint(key)(_evaluate_)
+      Then("later candidates are reached through direct FIFO addresses before retrying the protected prefix")
+      seen.take(70) shouldBe sources
+      second.reclaimedCount + third.reclaimedCount shouldBe 37
+      Vector(first, second, third).forall(_.visitedPaths <= 32) shouldBe true
+      third.truncated shouldBe true
+      val fourth = reopened.checkpoint(key)(source => CacheCollectionEntry(ExtractionGeneration(source), 10L,
+        CacheCollectionDisposition.Reclaimed, Some("protection ended")))
+      fourth.consideredCount shouldBe 32
+      val finalpage = reopened.checkpoint(key)(source => CacheCollectionEntry(ExtractionGeneration(source), 10L,
+        CacheCollectionDisposition.Reclaimed, Some("protection ended")))
+      finalpage.consideredCount shouldBe 1
+      finalpage.truncated shouldBe false
+    }
+
+    "recover an interrupted append and fail closed on a missing live node" in withCacheFixture { root =>
+      Given("C2.2: a durable node written before its queue-state rename")
+      val policy = ManagedCachePolicy(root.resolve("cache"))
+      val key = "b" * 64
+      val source = SourceGeneration(ArchiveKind.Car, "1" * 64)
+      var fail = true
+      val files = new ManagedCacheFiles {
+        override def writeMetadata(path: Path, text: String): Unit = {
+          if (fail && path.getFileName.toString.startsWith("state.json")) throw new java.io.IOException("state interruption")
+          super.writeMetadata(path, text)
+        }
+        def deleteTree(path: Path): Unit = ManagedCacheFiles.deleteTree(path)
+      }
+      val interrupted = new ManagedCarRetirementQueue(policy.root, policy, files)
+      intercept[java.io.IOException] { interrupted.enqueue(key, source) }
+      fail = false
+      When("a new owner opens the same targeted queue")
+      val reopened = new ManagedCarRetirementQueue(policy.root, policy, files)
+      val recovered = reopened.checkpoint(key)(value => CacheCollectionEntry(ExtractionGeneration(value), 5L,
+        CacheCollectionDisposition.Reclaimed, Some("recovered fixture")))
+      Then("the exact orphan tail is recovered without listing the backlog")
+      recovered.entries.map(_.generation.source) shouldBe Vector(source)
+      recovered.truncated shouldBe false
+      reopened.enqueue(key, source)
+      val statepath = policy.root.resolve("metadata/car-retirements").resolve(key).resolve("state.json")
+      val head = io.circe.parser.parse(Files.readString(statepath)).toOption.get.hcursor.get[Long]("head").toOption.get
+      Files.delete(statepath.getParent.resolve("nodes").resolve(f"$head%020d.json"))
+      var called = false
+      val missing = reopened.checkpoint(key) { value =>
+        called = true
+        CacheCollectionEntry(ExtractionGeneration(value), 5L, CacheCollectionDisposition.Reclaimed)
+      }
+      called shouldBe false
+      missing.failedCount shouldBe 1
+      missing.truncated shouldBe true
+      When("a copied node from a different selection is substituted at that live address")
+      val otherkey = "d" * 64
+      reopened.enqueue(otherkey, source)
+      val othernode = policy.root.resolve("metadata/car-retirements").resolve(otherkey).resolve("nodes/00000000000000000000.json")
+      Files.copy(othernode, statepath.getParent.resolve("nodes").resolve(f"$head%020d.json"))
+      val mismatched = reopened.checkpoint(key) { value =>
+        called = true
+        CacheCollectionEntry(ExtractionGeneration(value), 5L, CacheCollectionDisposition.Reclaimed)
+      }
+      called shouldBe false
+      mismatched.failedCount shouldBe 1
+      mismatched.truncated shouldBe true
+    }
+
+    "retry a node left after durable head advancement before continuing FIFO" in withCacheFixture { root =>
+      Given("C2.2: a stop immediately after the head rename, with another live entry")
+      val policy = ManagedCachePolicy(root.resolve("cache"), collectionMaxEntries = 1)
+      val key = "e" * 64
+      val first = SourceGeneration(ArchiveKind.Car, "1" * 64)
+      val second = SourceGeneration(ArchiveKind.Car, "2" * 64)
+      val queue = new ManagedCarRetirementQueue(policy.root, policy, ManagedCacheFiles)
+      queue.enqueue(key, first)
+      queue.enqueue(key, second)
+      val base = policy.root.resolve("metadata/car-retirements").resolve(key)
+      val state = base.resolve("state.json")
+      val oldNode = base.resolve("nodes/00000000000000000000.json")
+      val oldBytes = Files.readAllBytes(oldNode)
+      Files.writeString(state, """{"schema":"cncf.car-retirement-queue.v1","head":1,"tail":2}""")
+      // A nonempty directory at the pending address makes deletion fail deterministically.
+      Files.delete(oldNode)
+      Files.createDirectory(oldNode)
+      Files.writeString(oldNode.resolve("blocker"), "x")
+      val reopened = new ManagedCarRetirementQueue(policy.root, policy, ManagedCacheFiles)
+      var seen = Vector.empty[SourceGeneration]
+      def evaluate(source: SourceGeneration): CacheCollectionEntry = {
+        seen :+= source
+        CacheCollectionEntry(ExtractionGeneration(source), 1L, CacheCollectionDisposition.Reclaimed)
+      }
+      When("cleanup fails and then a later owner retries it")
+      val failed = reopened.checkpoint(key)(evaluate)
+      failed.failedCount shouldBe 1
+      failed.truncated shouldBe true
+      seen shouldBe empty
+      Files.delete(oldNode.resolve("blocker"))
+      Files.delete(oldNode)
+      Files.write(oldNode, oldBytes)
+      val recovered = new ManagedCarRetirementQueue(policy.root, policy, ManagedCacheFiles).checkpoint(key)(evaluate)
+      Then("the orphan is removed and the live entry progresses exactly once")
+      Files.exists(oldNode) shouldBe false
+      seen shouldBe Vector(second)
+      recovered.entries.map(_.generation.source) shouldBe Vector(second)
+      recovered.truncated shouldBe false
+    }
+
+    "bound selected bytes with at most one entry of overshoot across arbitrary bounded pages" in {
+      Given("C2.2: positive soft byte bounds and directly addressed extraction candidates")
+      val property = Prop.forAll(Gen.choose(1, 8), Gen.choose(1L, 40L), Gen.choose(1L, 30L)) { (count, limit, bytes) =>
+        withCacheFixture { root =>
+          val policy = ManagedCachePolicy(root.resolve("cache"), collectionMaxBytes = limit)
+          val queue = new ManagedCarRetirementQueue(policy.root, policy, ManagedCacheFiles)
+          val key = "c" * 64
+          (1 to count).foreach(index => queue.enqueue(key, SourceGeneration(ArchiveKind.Car, f"$index%064x")))
+          When("one automatic checkpoint evaluates its byte-bounded page")
+          val result = queue.checkpoint(key)(source => CacheCollectionEntry(ExtractionGeneration(source), bytes,
+            CacheCollectionDisposition.Reclaimed))
+          Then("actual selection and overshoot are reported within one already-selected entry")
+          result.consideredCount > 0 && result.consideredCount <= count &&
+            result.selectedBytes <= limit + bytes - 1L && result.byteLimitOvershoot < bytes &&
+            result.truncated == (result.consideredCount < count)
+        }
+      }
+      Test.check(Test.Parameters.default.withMinSuccessfulTests(8).withWorkers(1), property).passed shouldBe true
+    }
+
+    "resume real relinquished expansions on later publications with entry bounds and preserved source archives" in withCacheFixture { root =>
+      Given("C2.2: seven explicitly relinquished validation paths and a two-entry automatic bound")
+      val files = new ObservedFiles
+      val policy = ManagedCachePolicy(root.resolve("cache"), collectionMaxEntries = 2)
+      val firstowner = new ManagedArchiveCache(policy, files)
+      val trigger = root.resolve("current.car")
+      val scope = firstowner.carSelectionKey(trigger)
+      val retired = (1 to 7).map { index =>
+        val car = archive(root.resolve(s"validation-$index.car"), root, s"validation-$index")
+        val selected = ManagedCarCacheFixture.validation(firstowner, car, scope)
+        val tree = selected._1.value.root
+        val source = firstowner.root.resolve("sources/car").resolve(selected._1.generation.source.digest).resolve("archive.car")
+        selected._1.close()
+        firstowner.relinquishValidationCarC(selected._2, "validation-owner").TAKE shouldBe true
+        (car, tree, source, Files.readAllBytes(source).toVector)
+      }.toVector
+      files.reset()
+      val first = firstowner.acquireCarC(archive(trigger, root, "first")).TAKE
+      first.close()
+      firstowner.lastCarRetirement.get.consideredCount shouldBe 2
+      firstowner.lastCarRetirement.get.truncated shouldBe true
+      retired.count(value => !Files.exists(value._2)) shouldBe 2
+      firstowner.close()
+      When("a different owner publishes further generations at the same local selection")
+      val nextowner = new ManagedArchiveCache(policy, files)
+      (1 to 4).foreach { index =>
+        val lease = nextowner.acquireCarC(archive(trigger, root, s"next-$index")).TAKE
+        try nextowner.lastCarRetirement.get.consideredCount should be <= 2 finally lease.close()
+      }
+      Then("all old validation expansions are reached without scanning source or payload inventories")
+      retired.foreach { case (car, tree, source, bytes) =>
+        Files.exists(tree) shouldBe false
+        Files.isRegularFile(car) shouldBe true
+        Files.readAllBytes(source).toVector shouldBe bytes
+      }
+      files.visits shouldBe 0
+      nextowner.close()
+    }
+  }
 
   "Managed cache recovery and operations" should {
     "eager repository metadata source protection" which {
