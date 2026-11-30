@@ -10,7 +10,8 @@ import org.scalatest.wordspec.AnyWordSpec
 /*
  * @since   Oct. 15, 2026
  *  version Oct. 30, 2026
- * @version Nov. 28, 2026
+ *  version Nov. 28, 2026
+ * @version Nov. 30, 2026
  * @author  ASAMI, Tomoharu
  */
 final class SbtTestSelectionSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -548,6 +549,49 @@ logback diagnostic
   }
 
   "Retained ADMISSION ScalaTest reports" should {
+    "recognize a selected success identity joined to ordinary ScalaTest narrative" in {
+      Given("a canonical success event immediately followed by the ScalaTest narrative on the same line")
+      val selected = Vector((_classes.head, "selected case"))
+      val event = _admission_success(selected.head)
+      val narrative = "[info]   + Then selection succeeds with no rows"
+      val summary = _full_summary(1L, 1L)
+      val raw = _admission_process(selected, Vector(event + narrative + "\n" + summary))
+
+      When("the retained process is reassessed")
+      val admission = SbtExecutionResult(_target.copy(testScope = SbtTestScope.Admission), SbtOperation.Test, raw, None)
+
+      Then("the selection and summary still establish the exact successful case")
+      admission.admissionTestReport shouldBe Some(SbtAdmissionTestReport(selected, None))
+      admission.outcome shouldBe SbtExecutionOutcome.Succeeded
+      admission.processResult shouldBe raw
+    }
+
+    "reject ambiguous joined markers and retain failures found in the joined line" in {
+      Given("a selected identity and variations of the joined line")
+      import SbtTestSelectionFailure.*
+      val selected = Vector((_classes.head, "selected case"))
+      val event = _admission_success(selected.head)
+      val narrative = "[info]   + Then selection succeeds"
+      val summary = _full_summary(1L, 1L)
+      val cases = Vector(
+        (event + "[info] Total number of tests run: 1") -> InvalidReport,
+        (event + "[warn]   + Then selection succeeds") -> InvalidReport,
+        (event + narrative + " " + event) -> InvalidReport,
+        (event + narrative + "[info] All tests passed.") -> InvalidReport,
+        (event + "=" + narrative) -> InvalidReport,
+        (_admission_success((_classes.head, "another case")) + narrative) -> InventoryMismatch,
+        (event + narrative + " *** FAILED ***") -> FailedTests
+      )
+
+      When("ADMISSION inspects the actual captured lines")
+      val reports = cases.map { case (line, reason) =>
+        SbtAdmissionTestReport.assess(_admission_process(selected, Vector(line + "\n" + summary))).disposition -> reason
+      }
+
+      Then("joining lines cannot substitute evidence or hide a failure")
+      reports.foreach { case (disposition, reason) => disposition shouldBe Some(reason) }
+    }
+
     "attribute anonymous summaries with identical counts to their own successful suites" in {
       Given("two distinct selected suites with equal passing counts and no suite headings")
       val first = Vector((_classes.head, "first"), (_classes.head, "second"))

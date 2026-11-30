@@ -16,7 +16,8 @@ enum SbtTestScope {
 /*
  * @since   Oct. 15, 2026
  *  version Oct. 24, 2026
- * @version Nov. 28, 2026
+ *  version Nov. 28, 2026
+ * @version Nov. 30, 2026
  * @author  ASAMI, Tomoharu
  */
 final case class SbtTarget(workspaceId: WorkspaceId, scenario: Option[SbtScenarioSelection] = None,
@@ -112,6 +113,16 @@ object SbtAdmissionTestReport {
   private val prefix = "CNCF-ADMISSION-V1 selected "
   private val completed = "CNCF-ADMISSION-V1 completed"
   private val succeeded = "CNCF-ADMISSION-V1 succeeded "
+  // ScalaTest's informational narrative can start before the success reporter writes its newline.
+  private val _joined_success = "([A-Za-z0-9_-]+:[A-Za-z0-9_-]+)\\[info\\] +\\+ ([^\\s\\p{Cntrl}][^\\p{Cntrl}]*)".r
+
+  private def _success_identity(payload: String): String = payload match {
+    case _joined_success(identity, narrative) if !narrative.contains("CNCF-ADMISSION-V1") &&
+        !narrative.contains("[info]") && !narrative.contains("[warn]") && !narrative.contains("[error]") =>
+      identity
+    case other => other
+  }
+
   def assess(result: ProcessExecutionResult): SbtAdmissionTestReport = {
     def rejected(rows: Vector[(String, String)], reason: SbtTestSelectionFailure) = SbtAdmissionTestReport(rows, Some(reason))
     try {
@@ -141,7 +152,7 @@ object SbtAdmissionTestReport {
         } else Vector.empty
         val eventLines = lines.zipWithIndex.filter(_._1.startsWith(succeeded))
         val events = eventLines.map { case (line, index) =>
-          val pair = line.stripPrefix(succeeded).split(":", -1)
+          val pair = _success_identity(line.stripPrefix(succeeded)).split(":", -1)
           require(pair.length == 2)
           index -> (token(pair(0)), token(pair(1)))
         }
