@@ -5,13 +5,14 @@ import java.nio.file.{Files, Path, Paths}
 import java.util.Comparator
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
-import org.goldenport.Consequence
+import cats.free.Free
+import org.goldenport.{Consequence, ConsequenceT}
 import org.goldenport.configuration.{Configuration, ConfigurationValue}
 import org.goldenport.cncf.action.Behavior
 import org.goldenport.cncf.component.{Component, ComponentId, ComponentInstanceId, ComponentOrigin}
 import org.goldenport.cncf.context.{ExecutionContext, GlobalContext, ScopeContext, ScopeKind}
 import org.goldenport.cncf.config.ResolvedParameters
-import org.goldenport.cncf.unitofwork.{ExecUowM, UnitOfWork, UnitOfWorkInterpreter}
+import org.goldenport.cncf.unitofwork.{ExecUowM, UnitOfWork, UnitOfWorkInterpreter, UnitOfWorkOp}
 import org.goldenport.cncf.workarea.{FileWorkArea, WorkArea, WorkAreaGroup, WorkAreaId, WorkAreaSpace}
 import org.goldenport.cncf.workspace.*
 import org.goldenport.protocol.Protocol
@@ -2395,6 +2396,9 @@ private[cncf] final class GitSpecBehavior(val behaviorCore: Behavior.Core) exten
     case GitOperation.TreeChanges(before, after) => git_tree_changes(target, before, after)
     case GitOperation.TreeEntries(tree, selectionid) => git_tree_entries(target, tree, selectionid)
     case GitOperation.CheckIgnore(selectionid) => git_check_ignore(target, selectionid)
+    case GitOperation.RepositoryDirectories | GitOperation.CandidateIndexLinks | GitOperation.CandidateIndexChanges(_) |
+        GitOperation.CandidateFilters | GitOperation.CandidateStatus =>
+      ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.GitExec(target, operation)))
     case GitOperation.PreparePurposeCandidate(id, request) => git_prepare_purpose_candidate(target, id, request)
     case GitOperation.MaterializePurposeCandidate(id, candidate, workspace) => git_materialize_purpose_candidate(target, id, candidate, workspace)
     case GitOperation.CommitPurposeCandidate(id, candidate) => git_commit_purpose_candidate(target, id, candidate)

@@ -55,3 +55,49 @@ state, a mismatched selection, an occupied supposedly empty directory, or failed
 Git evidence is refused. The record is data, not authentication or proof that an
 effect occurred: the trusted owning runtime is responsible for the canonical
 association and truthful retained effect history. No directory is removed or reset.
+
+## Recovery from observation
+
+When the original materialization result is unavailable, the owning runtime may
+pass its admitted reference and independently retained expected record, commit
+and tree to `observeMaterializedC`. It receives a
+`SessionCandidateWorkspaceObservation(record, commit, tree)` only if the
+checkout matches. This observation describes the checkout at the time of the
+read. It does not establish the outcome of the original materialization.
+
+The host explicitly grants `root`, `repository-directories`, and `worktrees`
+on the source. On the alias it grants `root`, `repository-directories`, `head`,
+`tree`, `candidate-index-links`, `candidate-index-changes`, `candidate-filters`,
+and `candidate-status`. `repository-directories` and the four `candidate-*`
+operations use individual `gitPrograms` declarations and grants. Their captures
+must fit the host's configured limits, including an index entry for each
+tracked path. Existing repository-family grants keep their original operations.
+
+The read-only observation checks that the candidate is a registered detached
+worktree sharing the admitted source's Git common directory. The checkout's
+`.git` marker and the individual Git directory's backlink must agree. It checks
+HEAD and tree and compares the index to the retained tree with optional locks
+and lazy object fetching disabled. It rejects split-index backing files before
+reading the index, assume-unchanged and skip-worktree flags, and configured
+external clean/process filters. The checkout must have no
+tracked, untracked or ignored changes. Gitlink paths must be missing or real,
+empty directories, so the status command can avoid entering submodules.
+The observation scope has no SBT or mutating Git operations.
+
+`reacquireObservedC` takes the same inputs and runs the observations again.
+It returns the candidate alias context with existing SBT validation grants and
+read-only Git capabilities for the selected bindings. It does not admit Git
+mutation or publication. A saved observation cannot waive a fresh check. The
+runtime retains the original materialization outcome and its observed recovery
+separately. The legacy receipt-based path continues to require its original
+success result.
+
+After a strict observation and a retained validation execution for the same
+candidate, the owning workflow may use `reacquireObservedAfterValidationC`.
+It supplies the exact SBT output roots for that execution, for example `target`
+and `project/target`. Each root is a candidate-relative directory named
+`target`. The check admits Git-ignored entries inside those roots. It still
+rejects staged and tracked changes, unignored untracked files, and ignored
+entries elsewhere. A listed root may not be a symlink or a regular file. The
+owning workflow must preserve the association with its retained validation
+record. Merely naming a directory does not establish that validation ran.

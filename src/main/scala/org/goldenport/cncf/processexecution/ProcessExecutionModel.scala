@@ -3,7 +3,7 @@ package org.goldenport.cncf.processexecution
 import org.goldenport.Consequence
 import org.goldenport.cncf.context.ScopeContext
 import org.goldenport.cncf.resource.{ResourceTreeLimits, ResourceTreeReference, ResourceTreeSnapshot}
-import org.goldenport.cncf.workspace.{WorkspaceBinding, WorkspaceExecutionAdmission}
+import org.goldenport.cncf.workspace.{WorkspaceBinding, WorkspaceExecutionAdmission, WorkspacePermission}
 
 /*
  * @since   Jul. 17, 2026
@@ -593,6 +593,14 @@ object ProcessProgramDefinition {
       definition._environment, sbt, git, definition._git_purpose_input, definition._validation_check_metadata)
   }
 
+  private[processexecution] def withoutGitLazyFetch(definition: ProcessProgramDefinition): ProcessProgramDefinition =
+    new ProcessProgramDefinition(definition.capability, definition.safeProgramIdentity,
+      definition._executable_location, definition.fixedArguments, definition.argumentPolicy,
+      definition.maximumLimits, definition.allowedArtifacts, definition.allowsWorkingDirectory,
+      definition.allowedInputFiles, definition.allowedInputFilePaths, definition.allowedResourceTrees,
+      new ProcessEnvironment(definition._environment.values.updated("GIT_NO_LAZY_FETCH", "1")),
+      definition._sbt_metadata, definition._git_metadata, definition._git_purpose_input, definition._validation_check_metadata)
+
   /** Closed preparation available only after CommitSelected admission. */
   private[processexecution] def gitSelectionProbeC(
     definition: ProcessProgramDefinition
@@ -892,6 +900,16 @@ final class ProcessExecutionAdmission private (
     }
   } yield result
 
+  private[cncf] def candidateRecoveryC(source: WorkspaceBinding, original: WorkspaceBinding,
+    replacement: WorkspaceBinding, validation: Boolean): Consequence[ProcessExecutionAdmission] = for {
+    selected <- policy.candidateRecoveryC(source, original, replacement, validation)
+    result <- componentadmissions match {
+      case Some(values) => ProcessExecutionAdmission.forComponentsC(selected,
+        values.map { case (owner, admission) => owner -> admission.grants.values.toVector })
+      case None => ProcessExecutionAdmission.createC(selected, grants.values.toVector)
+    }
+  } yield result
+
   private[cncf] def admitValidationCheckForScopeC(
     scope: ScopeContext,
     binding: WorkspaceBinding,
@@ -1159,6 +1177,27 @@ final class ProcessExecutionPolicy private (
       Consequence.serviceUnavailable("Candidate Git root and head observation capabilities are not configured")
     else ProcessExecutionPolicy.createC(definitions.map(
       ProcessProgramDefinition.rebindWorkspace(_, original, replacement)))
+  }
+
+  private[processexecution] def candidateRecoveryC(source: WorkspaceBinding, original: WorkspaceBinding,
+    replacement: WorkspaceBinding, validation: Boolean): Consequence[ProcessExecutionPolicy] = {
+    val sourceprobes = Set(GitOperationKind.Root, GitOperationKind.RepositoryDirectories, GitOperationKind.Worktrees)
+    val candidateprobes = Set(GitOperationKind.Root, GitOperationKind.RepositoryDirectories, GitOperationKind.Head,
+      GitOperationKind.Tree, GitOperationKind.CandidateIndexLinks, GitOperationKind.CandidateIndexChanges,
+      GitOperationKind.CandidateFilters, GitOperationKind.CandidateStatus)
+    val definitions = _definitions.values.filter { definition =>
+      definition._git_metadata.exists { git =>
+        ((git.binding eq source) && sourceprobes.contains(git.kind)) ||
+          ((git.binding eq original) && (candidateprobes.contains(git.kind) ||
+            (validation && git.kind.permission == WorkspacePermission.ReadOnly)))
+      } || (validation && definition._sbt_metadata.exists { sbt =>
+        (sbt.binding eq original) && sbt.operation != SbtOperation.PublishLocal && sbt.operation != SbtOperation.ScopedPublish
+      })
+    }.toVector
+    ProcessExecutionPolicy.createC(definitions.map { definition =>
+      val rebound = ProcessProgramDefinition.rebindWorkspace(definition, original, replacement)
+      if (rebound._git_metadata.nonEmpty) ProcessProgramDefinition.withoutGitLazyFetch(rebound) else rebound
+    })
   }
 
   def resolveC(

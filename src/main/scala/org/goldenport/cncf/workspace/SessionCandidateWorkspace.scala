@@ -2,15 +2,17 @@ package org.goldenport.cncf.workspace
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, LinkOption, Path}
+import scala.util.Using
 import scala.util.control.NonFatal
 import org.goldenport.Consequence
 import org.goldenport.cncf.component.ComponentId
 import org.goldenport.cncf.context.{ExecutionContext, ScopeContext}
-import org.goldenport.cncf.processexecution.{GitExecutionOutcome, GitExecutionResult, GitObjectId, GitOperation, ProcessExecutionTermination}
+import org.goldenport.cncf.processexecution.{GitExecutionOutcome, GitExecutionResult, GitObjectId, GitOperation, GitPath, GitRepositoryDirectories, GitTarget, ProcessExecutionTermination}
+import org.goldenport.cncf.unitofwork.UnitOfWorkOp
 
 /*
  * @since   Nov. 12, 2026
- * @version Nov. 12, 2026
+ * @version Dec.  2, 2026
  * @author  ASAMI, Tomoharu
  */
 /** Pure logical record retained by the workflow runtime, without host paths. */
@@ -47,6 +49,13 @@ final case class SessionCandidateWorkspaceSelection(
   reference: SessionCandidateWorkspaceReference,
   context: ExecutionContext,
   alias: WorkspaceId
+)
+
+/** An observed checkout, independent of any prior materialization process result. */
+final case class SessionCandidateWorkspaceObservation(
+  record: SessionCandidateWorkspaceRecord,
+  commit: GitObjectId,
+  tree: GitObjectId
 )
 
 object SessionCandidateWorkspace {
@@ -88,6 +97,154 @@ object SessionCandidateWorkspace {
     _ <- _expected_c(reference, expected)
     scoped <- _scoped_c(context, reference, true)
   } yield scoped
+
+  /** Check an already-materialized checkout without creating or modifying it. */
+  def observeMaterializedC(context: ExecutionContext, reference: SessionCandidateWorkspaceReference,
+    expected: SessionCandidateWorkspaceRecord, commit: GitObjectId, tree: GitObjectId):
+      Consequence[SessionCandidateWorkspaceObservation] =
+    _observe_materialized_c(context, reference, expected, commit, tree, Vector.empty).map(_._1)
+
+  /** Repeat observation against retained intent before granting candidate validation. */
+  def reacquireObservedC(context: ExecutionContext, reference: SessionCandidateWorkspaceReference,
+    expected: SessionCandidateWorkspaceRecord, commit: GitObjectId, tree: GitObjectId):
+      Consequence[SessionCandidateWorkspaceSelection] =
+    _reacquire_observed_c(context, reference, expected, commit, tree, Vector.empty)
+
+  /** The trusted workflow supplies exact ignored SBT output roots for this
+    * candidate from its retained validation, after a strict initial observation.
+    */
+  def reacquireObservedAfterValidationC(context: ExecutionContext, reference: SessionCandidateWorkspaceReference,
+    expected: SessionCandidateWorkspaceRecord, commit: GitObjectId, tree: GitObjectId,
+    outputRoots: Vector[WorkspaceRelativePath]): Consequence[SessionCandidateWorkspaceSelection] =
+    if (outputRoots == null || outputRoots.size > 64 || outputRoots.distinct != outputRoots ||
+        !outputRoots.forall(p => p.value != null && WorkspaceRelativePath.parseC(p.value).isSuccess &&
+          p.value.split('/').last == "target")) _invalid_c
+    else _reacquire_observed_c(context, reference, expected, commit, tree, outputRoots)
+
+  private def _reacquire_observed_c(context: ExecutionContext, reference: SessionCandidateWorkspaceReference,
+    expected: SessionCandidateWorkspaceRecord, commit: GitObjectId, tree: GitObjectId,
+    outputs: Vector[WorkspaceRelativePath]): Consequence[SessionCandidateWorkspaceSelection] = for {
+    verified <- _observe_materialized_c(context, reference, expected, commit, tree, outputs)
+    (_, policy, source, binding) = verified
+    scoped <- _recovery_scope_c(context, policy, source, binding, validation = true)
+  } yield SessionCandidateWorkspaceSelection(reference, scoped, policy.alias)
+
+  private def _observe_materialized_c(context: ExecutionContext, reference: SessionCandidateWorkspaceReference,
+    expected: SessionCandidateWorkspaceRecord, commit: GitObjectId, tree: GitObjectId, outputs: Vector[WorkspaceRelativePath]):
+      Consequence[(SessionCandidateWorkspaceObservation, SessionCandidateWorkspacePolicy, WorkspaceBinding, WorkspaceBinding)] = for {
+    _ <- _expected_c(reference, expected)
+    _ <- if (commit != null && tree != null) Consequence.unit else _invalid_c
+    _ <- GitObjectId.parseC(commit.value)
+    _ <- GitObjectId.parseC(tree.value)
+    id <- WorkspaceId.parseC(expected.source)
+    admission <- _admission_c(context)
+    source <- admission.admitC(context.cncfCore.scope, id, WorkspacePermission.Manage)
+    selected <- _binding_c(context, reference)
+    (policy, binding) = selected
+    path <- binding.workingDirectoryC
+    _ <- _observed_c(Files.isRegularFile(path.resolve(".git"), LinkOption.NOFOLLOW_LINKS))
+    scoped <- _recovery_scope_c(context, policy, source, binding, validation = false)
+    input = GitTarget(id)
+    output = GitTarget(policy.alias)
+    _ <- _read_git_c(scoped, input, GitOperation.Root)
+    sourcegit <- _read_git_c(scoped, input, GitOperation.RepositoryDirectories)
+    root <- _read_git_c(scoped, output, GitOperation.Root)
+    linked <- _read_git_c(scoped, output, GitOperation.RepositoryDirectories)
+    _ <- _observed_c(root == path.toString && linked.common == sourcegit.common)
+    _ <- _linked_worktree_c(path, linked)
+    originalhead <- _read_git_c(scoped, output, GitOperation.Head)
+    _ <- _observed_c(originalhead == commit)
+    filters <- _read_git_c(scoped, output, GitOperation.CandidateFilters)
+    _ <- _observed_c(!filters)
+    links <- _read_git_c(scoped, output, GitOperation.CandidateIndexLinks)
+    indexchanges <- _read_git_c(scoped, output, GitOperation.CandidateIndexChanges(tree))
+    _ <- _output_roots_c(binding, outputs)
+    changes <- _read_git_c(scoped, output, GitOperation.CandidateStatus)
+    _ <- _observed_c(indexchanges.isEmpty && changes.forall(change => change.indexCode == '!' &&
+      change.worktreeCode == '!' && outputs.exists(p => change.path.value == p.value ||
+        change.path.value.startsWith(p.value + "/"))))
+    actualhead <- _read_git_c(scoped, output, GitOperation.Head)
+    actualtree <- _read_git_c(scoped, output, GitOperation.Tree)
+    worktrees <- _read_git_c(scoped, input, GitOperation.Worktrees)
+    lastlink <- _read_git_c(scoped, output, GitOperation.RepositoryDirectories)
+    _ <- _observed_c(actualhead == commit && actualtree == tree && lastlink == linked &&
+      worktrees.exists(x => x.path == root && x.detached && !x.bare && !x.prunable && x.head.contains(commit)))
+    _ <- _uninitialized_gitlinks_c(binding, links)
+    _ <- _linked_worktree_c(path, linked)
+    _ <- _output_roots_c(binding, outputs)
+    _ <- binding.workingDirectoryC
+    _ <- source.workingDirectoryC
+  } yield (SessionCandidateWorkspaceObservation(expected, commit, tree), policy, source, binding)
+
+  private def _read_git_c[A](context: ExecutionContext, target: GitTarget, operation: GitOperation[A]): Consequence[A] =
+    context.runtime.unitOfWorkInterpreter(UnitOfWorkOp.GitExec(target, operation)).flatMap { result =>
+      val stderr = result.processResult.stderr
+      val exited = result.processResult.termination == ProcessExecutionTermination.Exited(0) ||
+        (operation == GitOperation.CandidateFilters && result.processResult.termination == ProcessExecutionTermination.Exited(1))
+      _observed_c(exited &&
+        !stderr.truncated && stderr.byteCount == 0L && stderr.content.isEmpty).flatMap(_ => result.valueC)
+    }
+
+  private def _linked_worktree_c(root: Path, git: GitRepositoryDirectories): Consequence[Unit] = try {
+    val metadata = git.worktree
+    val marker = root.resolve(".git")
+    val parent = git.common.resolve("worktrees")
+    if (metadata.getParent != parent || !Files.isRegularFile(metadata.resolve("index"), LinkOption.NOFOLLOW_LINKS)) _observed_c(false)
+    else for {
+      gitdir <- _read_link_c(marker, "gitdir: ")
+      back <- _read_link_c(metadata.resolve("gitdir"), "")
+      _ <- _observed_c(gitdir == metadata && back == marker)
+      _ <- Using.resource(Files.newDirectoryStream(metadata, "sharedindex.*")) { backing =>
+        _observed_c(!backing.iterator().hasNext)
+      }
+    } yield ()
+  } catch { case NonFatal(_) => _observed_c(false) }
+
+  private def _read_link_c(path: Path, prefix: String): Consequence[Path] = try {
+    if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) _invalid_c
+    else {
+      val bytes = Using.resource(Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS))(_.readNBytes(4097))
+      val text = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString.stripSuffix("\n")
+      if (bytes.length > 4096 || !text.startsWith(prefix) || text.exists(_.isControl)) _invalid_c
+      else Consequence.success(path.getParent.resolve(text.drop(prefix.length)).normalize())
+    }
+  } catch { case NonFatal(_) => _invalid_c }
+
+  private def _uninitialized_gitlinks_c(binding: WorkspaceBinding, links: Vector[GitPath]): Consequence[Unit] =
+    links.foldLeft(Consequence.unit) { (prior, link) => for {
+      _ <- prior
+      relative <- WorkspaceRelativePath.parseC(link.value)
+      path <- binding.resolveRelativeC(relative)
+      _ <- try {
+        val empty = Files.notExists(path, LinkOption.NOFOLLOW_LINKS) ||
+          (path == path.toRealPath() && Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS) &&
+            Using.resource(Files.list(path))(!_.findAny().isPresent))
+        _observed_c(empty)
+      } catch { case NonFatal(_) => _observed_c(false) }
+    } yield () }
+
+  private def _output_roots_c(binding: WorkspaceBinding, outputs: Vector[WorkspaceRelativePath]): Consequence[Unit] =
+    outputs.foldLeft(Consequence.unit) { (prior, output) => for {
+      _ <- prior
+      path <- binding.resolveRelativeC(output)
+      _ <- _observed_c(Files.notExists(path, LinkOption.NOFOLLOW_LINKS) || Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS))
+    } yield () }
+
+  private def _observed_c(matches: Boolean): Consequence[Unit] =
+    if (matches) Consequence.unit else Consequence.stateConflict("Observed candidate does not match the retained Git selection")
+
+  private def _recovery_scope_c(context: ExecutionContext, policy: SessionCandidateWorkspacePolicy,
+    source: WorkspaceBinding, binding: WorkspaceBinding, validation: Boolean): Consequence[ExecutionContext] = for {
+    admission <- _admission_c(context)
+    scope = context.cncfCore.scope
+    original <- admission.admitC(scope, policy.alias, WorkspacePermission.Manage)
+    workspace <- admission.candidateBindingC(scope, policy, binding, observation = !validation)
+    process <- scope.processExecutionAdmissionOption.map(Consequence.success)
+      .getOrElse(Consequence.serviceUnavailable("Candidate process admission is not configured"))
+    selected <- process.candidateRecoveryC(source, original, binding, validation)
+    scoped = ScopeContext.Instance(scope.core.copy(parent = Some(scope),
+      workspaceExecutionAdmissionOption = Some(workspace), processExecutionAdmissionOption = Some(selected)))
+  } yield ExecutionContext.withActionScope(context, scoped)
 
   private def _expected_c(reference: SessionCandidateWorkspaceReference,
     expected: SessionCandidateWorkspaceRecord): Consequence[Unit] =

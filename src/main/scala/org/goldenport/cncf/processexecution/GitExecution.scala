@@ -121,6 +121,11 @@ enum GitOperationKind(val wireName: String) {
   case CommitPurposeCandidate extends GitOperationKind("commit-purpose-candidate")
   case Worktrees extends GitOperationKind("worktrees")
   case CheckIgnore extends GitOperationKind("check-ignore")
+  case RepositoryDirectories extends GitOperationKind("repository-directories")
+  case CandidateIndexLinks extends GitOperationKind("candidate-index-links")
+  case CandidateIndexChanges extends GitOperationKind("candidate-index-changes")
+  case CandidateFilters extends GitOperationKind("candidate-filters")
+  case CandidateStatus extends GitOperationKind("candidate-status")
 
   private[cncf] def permission: WorkspacePermission = this match {
     case StageFullState | IndexTree | Fetch | FastForward | PendingMerge | CommitPending | Push |
@@ -183,10 +188,20 @@ enum GitOperation[A] {
   case CommitPurposeCandidate(selectionId: GitSelectionId, candidate: GitPurposeCandidate) extends GitOperation[Unit]
   case Worktrees extends GitOperation[Vector[GitWorktree]]
   case CheckIgnore(selectionId: GitSelectionId) extends GitOperation[Vector[GitIgnoreObservation]]
+  case RepositoryDirectories extends GitOperation[GitRepositoryDirectories]
+  case CandidateIndexLinks extends GitOperation[Vector[GitPath]]
+  case CandidateIndexChanges(tree: GitObjectId) extends GitOperation[Vector[GitPath]]
+  case CandidateFilters extends GitOperation[Boolean]
+  case CandidateStatus extends GitOperation[Vector[GitStatusEntry]]
 
   def kind: GitOperationKind = this match {
     case Branch => GitOperationKind.Branch
     case Root => GitOperationKind.Root
+    case RepositoryDirectories => GitOperationKind.RepositoryDirectories
+    case CandidateIndexLinks => GitOperationKind.CandidateIndexLinks
+    case CandidateIndexChanges(_) => GitOperationKind.CandidateIndexChanges
+    case CandidateFilters => GitOperationKind.CandidateFilters
+    case CandidateStatus => GitOperationKind.CandidateStatus
     case Worktrees => GitOperationKind.Worktrees
     case RemoteTip => GitOperationKind.RemoteTip
     case Head => GitOperationKind.Head
@@ -310,6 +325,8 @@ enum GitIndexStage {
 /** Native Git worktree observation; prunable entries may refer to unavailable paths. */
 final case class GitWorktree(path: String, head: Option[GitObjectId], branch: Option[GitBranchName],
   bare: Boolean, detached: Boolean, locked: Boolean, prunable: Boolean)
+
+final case class GitRepositoryDirectories(common: Path, worktree: Path)
 
 final case class GitIndexEntry(mode: String, blob: GitObjectId, stage: GitIndexStage, path: GitPath)
 final case class GitBlobContent(bytes: Vector[Byte], text: Option[String])
@@ -623,6 +640,14 @@ private[cncf] object GitProgramDefinition {
       case GitOperationKind.PreparePurposeCandidate | GitOperationKind.MaterializePurposeCandidate | GitOperationKind.CommitPurposeCandidate => _l_("rev-parse", "--verify", "HEAD")
       case GitOperationKind.Branch => _l_("symbolic-ref", "--quiet", "--short", "HEAD")
       case GitOperationKind.Root => _l_("rev-parse", "--show-toplevel")
+      case GitOperationKind.RepositoryDirectories => _l_("rev-parse", "--path-format=absolute", "--git-common-dir", "--absolute-git-dir")
+      case GitOperationKind.CandidateIndexLinks => _l_("ls-files", "-v", "--stage", "-z")
+      case GitOperationKind.CandidateIndexChanges => _l_("diff", "--cached", "--no-ext-diff", "--no-textconv",
+        "--ignore-submodules=none", "--ita-visible-in-index", "--no-renames", "--name-only", "-z") ++ Vector(oid, Literal("--"))
+      case GitOperationKind.CandidateFilters => _l_("config", "--includes", "--name-only", "--null", "--get-regexp",
+        "^filter\\..*\\.(clean|process)$")
+      case GitOperationKind.CandidateStatus => _l_("-c", "core.fileMode=true", "status", "--porcelain=v1", "-z",
+        "--untracked-files=all", "--ignored=matching", "--ignore-submodules=all")
       case GitOperationKind.Worktrees => _l_("worktree", "list", "--porcelain", "-z")
       case GitOperationKind.RemoteTip => _l_("ls-remote", "--exit-code", "--heads", "--", metadata.endpoint, s"refs/heads/${metadata.remotebranch.value}")
       case GitOperationKind.Head => _l_("rev-parse", "--verify", "HEAD^{commit}")
@@ -697,6 +722,7 @@ private[cncf] object GitProgramDefinition {
       case GitOperation.CheckPendingIndex(parent) => _oid_(parent).map(x => Vector(x, "--"))
       case GitOperation.PendingDiff(parent) => _oid_(parent).map(x => Vector(x, "--"))
       case GitOperation.PendingPaths(parent) => _oid_(parent).map(x => Vector(x, "--"))
+      case GitOperation.CandidateIndexChanges(tree) => _oid_(tree).map(x => Vector(x, "--"))
       case GitOperation.CheckSelectedIndex(_, parent) => _oid_(parent).map(x => Vector(x, "--") ++ metadata.selectedPaths.map(_.value))
       case GitOperation.SelectedIndexChanges(_, parent) => _oid_(parent).map(x => Vector(x, "--") ++ metadata.selectedPaths.map(_.value))
       case GitOperation.TreeChanges(before, after) => for { b <- _oid_(before); a <- _oid_(after) } yield Vector(b, a, "--")
@@ -761,7 +787,8 @@ private[cncf] object GitExecutionAdmission {
           }
         else if (code == 1 && operation.kind == GitOperationKind.PendingMerge)
           GitExecutionOutcome.ConflictObservationRequired -> None
-        else if (code != 0 && !(code == 1 && Set(GitOperationKind.MergeHead, GitOperationKind.TrackingTip, GitOperationKind.MergeBase).contains(operation.kind)))
+        else if (code != 0 && !(code == 1 && Set(GitOperationKind.MergeHead, GitOperationKind.TrackingTip, GitOperationKind.MergeBase,
+          GitOperationKind.CandidateFilters).contains(operation.kind)))
           GitExecutionOutcome.Failed(code) -> None
         else GitOutputParser.parse(operation, metadata, result.stdout, code) match {
           case Right(value) => GitExecutionOutcome.Succeeded -> Some(value)
@@ -791,7 +818,10 @@ private[cncf] object GitOutputParser {
         val text = utf8(capture.content).filterNot(_.contains('\u0000'))
         Right(GitBlobContent(capture.content, text))
       } else utf8(capture.content).toRight("Invalid UTF-8 Git stdout").flatMap { text =>
-        if (exitCode == 1) Either.cond(text.isEmpty, None, "Unexpected optional Git output")
+        if (operation.kind == GitOperationKind.CandidateFilters)
+          Either.cond((exitCode == 0 && text.endsWith("\u0000")) || (exitCode == 1 && text.isEmpty), exitCode == 0,
+            "Invalid Git filter observation")
+        else if (exitCode == 1) Either.cond(text.isEmpty, None, "Unexpected optional Git output")
         else operation match {
           case GitOperation.TreeEntries(tree, _) => _tree_entries(text, metadata.selectedPaths, tree.value.length)
           case _ => _parse_text(operation.kind, metadata, text)
@@ -915,6 +945,13 @@ private[cncf] object GitOutputParser {
       _ <- try Either.cond(root.nonEmpty && Paths.get(root).isAbsolute && Paths.get(root) == admitted, (), "Git root mismatch")
         catch { case NonFatal(_) => Left("Invalid Git root") }
     } yield root
+    case GitOperationKind.RepositoryDirectories => for {
+      paths <- _lines(text)
+      _ <- Either.cond(paths.size == 2, (), "Invalid Git directory observation")
+      common <- _git_directory(paths(0))
+      worktree <- _git_directory(paths(1))
+    } yield GitRepositoryDirectories(common, worktree)
+    case GitOperationKind.CandidateIndexLinks => _candidate_index_links(text)
     case GitOperationKind.Worktrees => _worktrees(text, metadata)
     case GitOperationKind.Head | GitOperationKind.Tree | GitOperationKind.IndexTree | GitOperationKind.CreateCheckpoint => _line(text).flatMap(_oid)
     case GitOperationKind.RemoteTip => for {
@@ -939,6 +976,7 @@ private[cncf] object GitOutputParser {
       } catch { case NonFatal(_) => Left("History count overflow") }
     } yield counts
     case GitOperationKind.Status => _status(text)
+    case GitOperationKind.CandidateStatus => _status(text, ignoredDirectories = true)
     case GitOperationKind.UnmergedIndex => _index(text)
     case GitOperationKind.SelectedIndexChanges | GitOperationKind.TreeChanges => _tree_changes(text)
     case GitOperationKind.CommitMetadata => for {
@@ -948,12 +986,33 @@ private[cncf] object GitOutputParser {
       tree <- _oid(lines(1))
       parents <- if (lines(2).isEmpty) Right(Vector.empty) else _sequence(lines(2).split(" ", -1).toVector.map(_oid))
     } yield GitCommitMetadata(commit, tree, parents)
-    case GitOperationKind.PendingPaths => _paths(text)
+    case GitOperationKind.PendingPaths | GitOperationKind.CandidateIndexChanges => _paths(text)
     case GitOperationKind.PendingDiff => Right(GitDiff(text, text.linesIterator.exists(x => x.startsWith("Binary files ") || x == "GIT binary patch")))
     case GitOperationKind.BlobContent => Left("Unexpected blob decoder")
     case GitOperationKind.TreeEntries => Left("Unexpected tree-entry decoder")
     case _ => Right(())
   }
+
+  private def _git_directory(value: String): Either[String, Path] = try {
+    val path = Paths.get(value)
+    Either.cond(path.isAbsolute && Files.isDirectory(path) && path.toRealPath() == path, path,
+      "Noncanonical Git directory")
+  } catch { case NonFatal(_) => Left("Invalid Git directory") }
+
+  private def _candidate_index_links(text: String): Either[String, Vector[GitPath]] = for {
+    rows <- _nul_fields(text)
+    entries <- _sequence(rows.map { row =>
+      val tab = row.indexOf('\t')
+      val fields = row.take(tab.max(0)).split(" ", -1)
+      for {
+        _ <- Either.cond(tab >= 0 && fields.length == 4 && fields(0) == "H" && fields(3) == "0" &&
+          Set("100644", "100755", "120000", "160000").contains(fields(1)), (), "Unsupported candidate Git index entry")
+        _ <- _oid(fields(2))
+        path <- _path(row.drop(tab + 1))
+      } yield (fields(1), path)
+    })
+    _ <- Either.cond(entries.map(_._2).distinct.size == entries.size, (), "Duplicate candidate Git index path")
+  } yield entries.collect { case ("160000", path) => path }
 
   private def _tree_entries(text: String, paths: Vector[GitPath], oidlength: Int): Either[String, Vector[GitSelectedTreeEntry]] = for {
     fields <- _nul_fields(text)
@@ -977,7 +1036,7 @@ private[cncf] object GitOutputParser {
     present = entries.toMap
   } yield paths.map(path => GitSelectedTreeEntry(path, present.get(path)))
 
-  private def _status(text: String): Either[String, Vector[GitStatusEntry]] = _nul_fields(text).flatMap { fields =>
+  private def _status(text: String, ignoredDirectories: Boolean = false): Either[String, Vector[GitStatusEntry]] = _nul_fields(text).flatMap { fields =>
     @scala.annotation.tailrec
     def _loop_(remaining: Vector[String], entries: Vector[GitStatusEntry]): Either[String, Vector[GitStatusEntry]] =
       if (remaining.isEmpty) Right(entries)
@@ -992,7 +1051,8 @@ private[cncf] object GitOutputParser {
           val renamed = pair.exists(c => c == 'R' || c == 'C')
           val entry = for {
             _ <- Either.cond(valid && (!renamed || remaining.size >= 2), (), "Invalid porcelain status pair")
-            path <- _path(header.drop(3))
+            raw = header.drop(3)
+            path <- _path(if (ignoredDirectories && pair == "!!") raw.stripSuffix("/") else raw)
             source <- if (renamed) _path(remaining(1)).map(Some(_)) else Right(None)
           } yield GitStatusEntry(pair(0), pair(1), path, source)
           entry match {
