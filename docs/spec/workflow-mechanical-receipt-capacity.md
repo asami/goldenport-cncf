@@ -62,12 +62,12 @@ reader counts the supplied JSON's UTF-8 bytes before parsing. The exact limit
 is inclusive. Public default encode/decode overloads retain 1 MiB; explicit
 overloads and the internal unchecked writer use the supplied limits.
 
-The count includes every schema field, owner/operation/reference, typed payload,
-both complete current and next instance histories, JSON syntax and escaping.
-Repeated history therefore contributes twice, and quotes, backslashes and
-multibyte text affect the actual encoded size. Aggregate receipt capacity must
-accommodate all of these together. Neither 16 MiB nor the ceiling guarantees
-space for arbitrary history or several maximum-sized captures.
+The count includes every field of the actual schema, the typed payload, JSON
+syntax and escaping. V1 receipts include both full instance histories. V2
+receipts use an instance identity and two adjacent instance revisions, so the
+length of the instance history no longer affects the receipt capacity. Quotes,
+backslashes and multibyte text still affect the actual size, and several large
+captures can still exceed the selected limit.
 
 Process output capture behavior and its own bounds remain unchanged. Physical
 storage text prefixes and database framing are outside the JSON byte count.
@@ -76,13 +76,14 @@ allocations.
 
 ## R4 — Preserve schema and fail without data loss
 
-The receipt schema remains `cncf.workflow-mechanical-transition.v1`, with the
-same required keys, owner, type and instance/history checks. Exceeding the
-selected policy is a typed failure. No truncation, compression, history
-backfill, stored-policy inference or automatic policy relaxation occurs.
-Lower settings and older 1 MiB readers reject larger retained rows, even if a
-writer previously admitted them with a larger policy. Reopen must select a
-policy sufficient for those rows through normal configuration.
+Existing `cncf.workflow-mechanical-transition.v1` rows remain readable with
+the same owner, type and instance/history checks. The native writer stores new
+receipts as `cncf.workflow-mechanical-transition.v2` with the same reference,
+owner, operation and payload and the fields `instance`, `previousRevision`,
+and `nextRevision`. Existing V1-only runtimes cannot read new V2 rows.
+Exceeding the selected capacity is a typed failure. Reopen must select a
+policy large enough for the actual retained rows. The writer leaves V1 rows
+in their original format.
 
 ## R5 — Use one policy for preparation and retained readback
 
@@ -93,6 +94,22 @@ encoding before conditional-root preparation, postcommit decoding and `loadRetai
 Managed/ComponentStorage wiring supplies that same Configuration. Existing
 atomic root/checkpoint guards and ownership remain unchanged. Capacity refusal
 before preparation changes neither the native root nor its checkpoint.
+
+V2 resolves the exact revisions from the authoritative instance's append-only
+history. It takes the history prefix through each requested revision and uses
+that revision's final entry for lifecycle, progression, correlation, causation,
+derived occurrence, predecessor and suspension. The adapter still returns the
+latest instance separately for callers that need it. Missing or discontinuous
+history fails readback. The instance row and the checkpoint are advanced in
+the same conditional datastore transition under the existing expected revision
+and unique checkpoint guards. No separate history row is written or committed.
+
+The retained instance history must remain available while V2 checkpoints refer
+to it. The existing instance writer stores one full authoritative history vector
+and writes its append through the same native compare-and-set. This revision bounds
+the checkpoint size, while the instance row itself still grows with history.
+Any future compaction or retention migration must preserve exact referenced
+revisions and their history prefixes before it can retire that history.
 
 ## Executable specifications
 

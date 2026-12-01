@@ -134,6 +134,9 @@ final class WorkflowMechanicalTransitionSpec extends AnyWordSpec with Matchers w
       def decode(value: Json) = if (refuseDecode) Left("Injected postcommit receipt observation refusal")
         else value.asString.toRight("Expected planning text")
     }
+    def legacyReceiptC: Consequence[String] =
+      completed.map(value => WorkflowMechanicalTransitionJsonV1.encodeC(value.receipt, codec))
+        .getOrElse(Consequence.stateConflict("No completed mechanical fixture"))
     protected def create_Component(params: ComponentCreate): Component = new Component() {}
     protected def create_Core(params: ComponentCreate, comp: Component): Component.Core = {
       val storage = take(WorkflowComponentStorage.bindC(params, owner, configuration,
@@ -466,18 +469,23 @@ final class WorkflowMechanicalTransitionSpec extends AnyWordSpec with Matchers w
       } finally take(first.shutdownC())
     }
 
-    "observe divergent historical facts without an unchanged-prefix certificate or rewrite" in {
-      Given("a genuine managed checkpoint followed by a valid but different stored history prefix")
+    "observe a legacy full receipt independently of divergent current history" in {
+      Given("a retained V1 checkpoint and a current instance with a different history prefix")
       val first = host(Files.createTempDirectory("public-mechanical-prefix-").resolve("host.sqlite"))
       try {
         val wired = factory(first)
         seed(first, wired)
         take(invoke(first, "advance"))
+        val legacy = take(wired.legacyReceiptC)
         val divergent = expected.copy(history = expected.history.updated(0,
           expected.history.head.copy(causation = CausationReference("different-start"))))
         val changed = take(WorkflowInstanceRecordJsonV1.encodeC(divergent))
-        wired.task = call => call.writeC(instancesCollection, initial.identity.value,
-          Record.dataAuto("recordPayload" -> ("cncf.workflow-json.v1:" + changed)), true)
+        wired.task = call => for {
+          _ <- call.writeC(checkpoints, take(keyC(reference)),
+            Record.dataAuto("mechanicalPayload" -> ("cncf.workflow-json.v1:" + legacy)), true)
+          _ <- call.writeC(instancesCollection, initial.identity.value,
+            Record.dataAuto("recordPayload" -> ("cncf.workflow-json.v1:" + changed)), true)
+        } yield ()
         take(invoke(first, "probe"))
         When("public recovery reads retained data and the actual current native instance")
         val recovered = invoke(first, "recover")

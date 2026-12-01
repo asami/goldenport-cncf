@@ -460,18 +460,88 @@ final class WorkflowMechanicalTransitionSpec extends AnyWordSpec with Matchers w
           _payload_row_(receiptjson.deepMerge(Json.obj("reference" -> Json.obj("revision" -> Json.fromString("foreign"))))),
           _payload_row_(receiptjson.deepMerge(Json.obj("operation" -> Json.obj("operation" -> Json.fromString("foreign"))))),
           _payload_row_(receiptjson.deepMerge(Json.obj("payload" -> Json.obj("typeIdentity" -> Json.fromString("foreign"))))),
-          _payload_row_(receiptjson.deepMerge(Json.obj("current" -> Json.obj("definition" ->
-            Json.obj("revision" -> Json.fromString("unresolved")))))))
+          _payload_row_(receiptjson.mapObject(_.add("instance", Json.fromString("unresolved")))),
+          _payload_row_(receiptjson.mapObject(_.add("nextRevision", Json.fromLong(100L)))),
+          _payload_row_(receiptjson.deepMerge(Json.obj("previousRevision" -> Json.fromLong(99L), "nextRevision" -> Json.fromLong(100L)))))
         When("unused native configuration and annotation fields are duplicated")
         val annotated = _read_row_(Record(physical.fields ++ Record.dataAuto("configurationPayload" -> "other unused",
           "annotation" -> "second diagnostic").fields))
         Then("unused physical metadata remains inert and cannot alter the consumed receipt")
         _take(annotated).get shouldBe recovered
+        val legacy = parse(_take(WorkflowMechanicalTransitionJsonV1.encodeC(recovered._1, _codec))).toOption.get
+        _take(_read_row_(_payload_row_(legacy))).get shouldBe recovered
         When("native retained readers consume ambiguous or malformed required envelope fields")
         val rejected = variants.map(row => _read_row_(row).toOption)
         Then("consumed ambiguity, native revision/payload corruption and foreign owner reject")
         rejected.foreach(_ shouldBe None)
       } finally _take(reopened.closeC())
+    }
+
+    "retain compact revision references and reconstruct the exact revisions after later appends" in {
+      Given("a long authoritative history under an identity accepted by the instance codec, with two prepared transitions at the same revision")
+      val instances = DataStore.CollectionId.EntityStore(EntityCollectionId("test", "mechanicalreferences", "instances"))
+      val checkpoints = DataStore.CollectionId.EntityStore(EntityCollectionId("test", "mechanicalreferences", "checkpoints"))
+      val owner = _take(DataStoreComponentOwner.create(_component.name))
+      val config = _config.copy(mechanicalReceiptMaxBytes = Some(4096))
+      val path = Files.createTempDirectory("mechanical-revisions-").resolve("workflow.sqlite")
+      val store = SqlDataStore.sqlite(path.toString)
+      try {
+        val current = (2L to 250L).foldLeft(_active.copy(identity = InstanceIdentity(" instance "))) { (prior, value) =>
+          _take(prior.appendC(prior.revision, _entry.copy(sequence = HistorySequence(value), revision = InstanceRevision(value),
+            causation = CausationReference("history " + value + " " + "x" * 800))))
+        }
+        val id = DataStore.StringEntryId(current.identity.value)
+        val revisionfield = WorkflowInstanceDataStorePersistence.revisionField
+        val recordfield = WorkflowInstanceDataStorePersistence.recordField
+        val payloadfield = WorkflowMechanicalTransitionDataStorePersistence.payloadField
+        _take(store.create(instances, id, Record.dataAuto(revisionfield -> (current.revision.value + 1L),
+          recordfield -> WorkflowInstanceDataStorePersistence.storageText(_take(WorkflowInstanceRecordJsonV1.encodeC(current))))))
+        val roots = _take(WorkflowInstanceDataStorePersistence.bindC(store, config, Vector(_definition), instances))
+        val adapter = _take(WorkflowMechanicalTransitionDataStorePersistence.bindC(store, config, _component,
+          _operation, Vector(_definition), instances, checkpoints, _codec, owner))
+        val capture = "terminal=Exited(0)\nstdout=compiled\n"
+        val nextentry = _entry.copy(sequence = HistorySequence(251L), revision = InstanceRevision(251L),
+          causation = CausationReference("actual process report"))
+        val intent = _intent.copy(configuration = config, current = current, expectedRevision = current.revision,
+          entry = nextentry, payload = TypedValue(_codec.typeIdentity, capture))
+        val rival = intent.copy(reference = Reference("rival", "1"))
+        val winner = _take(adapter.prepareC(intent))
+        val loser = _take(adapter.prepareC(rival))
+        val duplicate = _take(adapter.prepareC(intent))
+
+        When("one native CAS commits and the other prepared writes lose their expected revision")
+        val committed = _take(winner.commitC())
+        loser.commitC().isSuccess shouldBe false
+        duplicate.commitC().isSuccess shouldBe false
+        _take(store.load(checkpoints, DataStore.StringEntryId(_take(keyC(rival.reference))))) shouldBe None
+        val checkpoint = _take(store.load(checkpoints, DataStore.StringEntryId(_take(keyC(intent.reference))))).get
+        val text = _take(WorkflowInstanceDataStorePersistence.storageJsonC(checkpoint.getString(payloadfield).get))
+        val wire = parse(text).toOption.get
+        val limits = _take(config.mechanicalReceiptLimitsC)
+
+        Then("the retained payload size is independent of the prior history and its capture is unchanged")
+        wire.hcursor.get[String]("schemaVersion").toOption.get shouldBe WorkflowMechanicalTransitionJsonV2.schemaVersion
+        wire.hcursor.get[String]("instance").toOption.get shouldBe " instance "
+        wire.asObject.get.keys.toSet shouldBe Set("schemaVersion", "reference", "component", "operation", "instance",
+          "previousRevision", "nextRevision", "payload")
+        text.getBytes(UTF_8).length should be < 512
+        WorkflowMechanicalTransitionJsonV1.encodeC(committed, _codec, limits).isSuccess shouldBe false
+        WorkflowMechanicalTransitionJsonV1.decodeC(text, _catalog, _codec).isSuccess shouldBe false
+
+        When("the same instance advances again through the normal append operation")
+        val later = _take(roots.append(config, current.identity, nextentry.revision,
+          nextentry.copy(sequence = HistorySequence(252L), revision = InstanceRevision(252L),
+            causation = CausationReference("later progress"), currentProgression = Some(ProgressionReference("later")))))
+        val (retained, latest) = _take(adapter.loadRetainedC(intent.reference)).get
+
+        Then("both receipt projections come from their exact revisions, and the second result is the latest authoritative row")
+        retained shouldBe committed
+        retained.current shouldBe current
+        retained.next.history shouldBe current.history :+ nextentry
+        retained.payload.value shouldBe capture
+        latest shouldBe later
+        _take(store.load(checkpoints, DataStore.StringEntryId(_take(keyC(intent.reference))))).get shouldBe checkpoint
+      } finally _take(store.closeC())
     }
 
     "read historical records as inert data without reproducing or proving their transition" in {

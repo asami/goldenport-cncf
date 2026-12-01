@@ -41,7 +41,14 @@ object WorkflowMechanicalTransitionJsonV1 {
     }
 
   private def _format_c[A](receipt: Receipt[A], codec: PayloadCodec[A], current: String,
-    next: String, limits: WorkflowMechanicalReceiptLimits): Consequence[String] = {
+    next: String, limits: WorkflowMechanicalReceiptLimits): Consequence[String] = for {
+    currentjson <- _json_c(current)
+    nextjson <- _json_c(next)
+    text <- _encode_envelope_c(receipt, codec, schemaVersion, Vector("current" -> currentjson, "next" -> nextjson), limits)
+  } yield text
+
+  private[workflow] def _encode_envelope_c[A](receipt: Receipt[A], codec: PayloadCodec[A], version: String,
+    instancefields: Vector[(String, Json)], limits: WorkflowMechanicalReceiptLimits): Consequence[String] = _guarded {
     if (!_valid_codec(codec) || receipt == null || receipt.reference == null ||
         receipt.component == null || !canonical(receipt.component.name) || receipt.operation == null ||
         !canonical(receipt.operation.service) || !canonical(receipt.operation.operation) || receipt.payload == null ||
@@ -50,17 +57,15 @@ object WorkflowMechanicalTransitionJsonV1 {
     else for {
       _ <- keyC(receipt.reference)
       accepted = receipt
-      currentjson <- _json_c(current)
-      nextjson <- _json_c(next)
-      text = Json.obj("schemaVersion" -> Json.fromString(schemaVersion),
+      prefix = Vector("schemaVersion" -> Json.fromString(version),
         "reference" -> Json.obj("identity" -> Json.fromString(accepted.reference.identity),
           "revision" -> Json.fromString(accepted.reference.revision)),
         "component" -> Json.fromString(accepted.component.name),
         "operation" -> Json.obj("service" -> Json.fromString(accepted.operation.service),
-          "operation" -> Json.fromString(accepted.operation.operation)),
-        "current" -> currentjson, "next" -> nextjson,
-        "payload" -> Json.obj("typeIdentity" -> Json.fromString(codec.typeIdentity),
-          "value" -> codec.encode(accepted.payload.value))).noSpaces
+          "operation" -> Json.fromString(accepted.operation.operation)))
+      payload = "payload" -> Json.obj("typeIdentity" -> Json.fromString(codec.typeIdentity),
+        "value" -> codec.encode(accepted.payload.value))
+      text = Json.obj((prefix ++ instancefields :+ payload)*).noSpaces
       _ <- _bounded_c(text, limits)
     } yield text
   }
@@ -70,15 +75,31 @@ object WorkflowMechanicalTransitionJsonV1 {
     decodeC(text, catalog, codec, WorkflowMechanicalReceiptLimits.default)
 
   def decodeC[A](text: String, catalog: WorkflowInstanceRecordJsonV1.Catalog,
-    codec: PayloadCodec[A], limits: WorkflowMechanicalReceiptLimits): Consequence[Receipt[A]] = _guarded {
-    if (catalog == null || !_valid_codec(codec))
-      Consequence.stateConflict("Mechanical receipt catalog or codec is missing")
-    else _bounded_c(text, limits).flatMap { _ =>
+    codec: PayloadCodec[A], limits: WorkflowMechanicalReceiptLimits): Consequence[Receipt[A]] =
+    _parse_bounded_c(text, limits).flatMap(_decode_json_c(_, catalog, codec))
+
+  private[workflow] def _parse_bounded_c(text: String, limits: WorkflowMechanicalReceiptLimits): Consequence[Json] =
+    _guarded(_bounded_c(text, limits).flatMap(_ => _json_c(text)))
+
+  private[workflow] def _decode_json_c[A](json: Json, catalog: WorkflowInstanceRecordJsonV1.Catalog,
+    codec: PayloadCodec[A]): Consequence[Receipt[A]] = _guarded {
+    if (catalog == null) Consequence.stateConflict("Mechanical receipt catalog is missing")
+    else for {
+      fields <- _envelope_c(json, schemaVersion, Set("current", "next"), codec)
+      (root, reference, component, operation, payload) = fields
+      current <- WorkflowInstanceRecordJsonV1.decodeC(root("current").noSpaces, catalog)
+      next <- WorkflowInstanceRecordJsonV1.decodeC(root("next").noSpaces, catalog)
+    } yield Receipt(reference, component, operation, current, next, payload)
+  }
+
+  private[workflow] def _envelope_c[A](json: Json, schema: String, instancefields: Set[String], codec: PayloadCodec[A]):
+      Consequence[(Map[String, Json], Reference, ComponentId, StateMachineOperationIdentity, TypedValue[A])] = _guarded {
+    if (!_valid_codec(codec)) Consequence.stateConflict("Mechanical receipt codec is missing")
+    else {
       val fields = for {
-        json <- parse(text).left.map(_ => "Invalid mechanical receipt JSON")
-        root <- _required_fields(json, Set("schemaVersion", "reference", "component", "operation", "current", "next", "payload"))
+        root <- _required_fields(json, instancefields ++ Set("schemaVersion", "reference", "component", "operation", "payload"))
         version <- _string(root, "schemaVersion")
-        _ <- _expect(version == schemaVersion, "Unsupported mechanical receipt schema")
+        _ <- _expect(version == schema, "Unsupported mechanical receipt schema")
         ref <- _required_fields(root("reference"), Set("identity", "revision"))
         id <- _string(ref, "identity")
         revision <- _string(ref, "revision")
@@ -86,6 +107,7 @@ object WorkflowMechanicalTransitionJsonV1 {
         op <- _required_fields(root("operation"), Set("service", "operation"))
         service <- _string(op, "service")
         operation <- _string(op, "operation")
+        _ <- _expect(Vector(component, service, operation).forall(canonical), "Mechanical receipt owner or operation is noncanonical")
         payload <- _required_fields(root("payload"), Set("typeIdentity", "value"))
         kind <- _string(payload, "typeIdentity")
         _ <- _expect(kind == codec.typeIdentity, "Incompatible mechanical receipt payload type")
@@ -93,13 +115,7 @@ object WorkflowMechanicalTransitionJsonV1 {
         _ <- _expect(value != null, "Null mechanical receipt payload")
       } yield (root, Reference(id, revision), ComponentId(component),
         StateMachineOperationIdentity(service, operation), TypedValue(kind, value))
-      fields.fold(Consequence.stateConflict(_), data => for {
-        current <- WorkflowInstanceRecordJsonV1.decodeC(data._1("current").noSpaces, catalog)
-        next <- WorkflowInstanceRecordJsonV1.decodeC(data._1("next").noSpaces, catalog)
-        _ <- keyC(data._2)
-        _ <- if (canonical(data._3.name) && canonical(data._4.service) && canonical(data._4.operation))
-          Consequence.unit else Consequence.stateConflict("Mechanical receipt owner or operation is noncanonical")
-      } yield Receipt(data._2, data._3, data._4, current, next, data._5))
+      fields.fold(Consequence.stateConflict(_), result => keyC(result._2).map(_ => result))
     }
   }
 

@@ -184,6 +184,30 @@ object WorkflowInstancePersistence {
         Consequence.stateConflict("Dedicated terminal continuation requires its Completed source and provenance")
       else _append_entry_c(expectedrevision, entry)
 
+    /** The native reader has already validated this contiguous, append-only history. */
+    private[workflow] def _at_revision_c(wanted: InstanceRevision): Consequence[InstanceRecord] =
+      if (wanted == null || wanted.value <= 0L || wanted.value > history.size.toLong)
+        Consequence.stateConflict("Exact Workflow history revision is unavailable")
+      else {
+        val entries = history.take(wanted.value.toInt)
+        val entry = entries.last
+        if (entry.revision != wanted) Consequence.stateConflict("Exact Workflow history revision differs")
+        else Consequence.success(_project(entry, entries))
+      }
+
+    private def _project(entry: HistoryEntry, entries: Vector[HistoryEntry]): InstanceRecord =
+      copy(
+        revision = entry.revision,
+        lifecycle = entry.lifecycle,
+        currentProgression = entry.currentProgression,
+        correlation = entry.correlation,
+        causation = entry.causation,
+        derivedCompositeOccurrence = entry.derivedCompositeOccurrence,
+        committedPredecessor = entry.committedPredecessor,
+        suspension = entry.suspension,
+        history = entries
+      )
+
     private def _append_entry_c(expectedrevision: InstanceRevision, entry: HistoryEntry): Consequence[InstanceRecord] = {
       val current = this
         if (expectedrevision == null || expectedrevision != current.revision)
@@ -208,18 +232,7 @@ object WorkflowInstancePersistence {
         else _entry_diagnostic(current.identity, entry, current.history.size,
           current.history.lastOption) match {
           case Some(diagnostic) => _failure_c(diagnostic)
-          case None =>
-            Consequence.success(current.copy(
-              revision = entry.revision,
-              lifecycle = entry.lifecycle,
-              currentProgression = entry.currentProgression,
-              correlation = entry.correlation,
-              causation = entry.causation,
-              derivedCompositeOccurrence = entry.derivedCompositeOccurrence,
-              committedPredecessor = entry.committedPredecessor,
-              suspension = entry.suspension,
-              history = current.history :+ entry
-            ))
+          case None => Consequence.success(_project(entry, history :+ entry))
         }
     }
   }
