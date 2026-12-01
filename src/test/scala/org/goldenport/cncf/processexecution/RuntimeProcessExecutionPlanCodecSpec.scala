@@ -671,6 +671,43 @@ final class RuntimeProcessExecutionPlanCodecSpec extends AnyWordSpec with Matche
       results.foreach(_.isFaillure shouldBe true)
     }
 
+    "require separate grants for candidate recovery source observations alongside the existing family" in {
+      Given("an ordinary repository family on the source workspace and two additional read-only programs")
+      val fixture = GitExecutionSpecSupport.create()
+      try {
+        val family = _v5_root(fixture.checkout)
+        val operations = Vector(GitOperationKind.RepositoryDirectories, GitOperationKind.CandidateIndexChanges)
+        val explicit = _v3_root(fixture.checkout).hcursor.get[Vector[Json]]("gitPrograms").toOption.get
+          .filter(entry => entry.hcursor.get[String]("operation").toOption.exists(name => operations.exists(_.wireName == name)))
+        val capabilities = explicit.map(_.hcursor.get[String]("capability").toOption.get)
+        val existing = family.hcursor.get[Vector[Json]]("gitPrograms").toOption.get
+        val declared = family.mapObject(_.add("gitPrograms", Json.fromValues(existing ++ explicit)))
+        val granted = _changed_entry(declared, "grants", grant => grant.mapObject(_.add("capabilities",
+          _json_strings(grant.hcursor.get[Vector[String]]("capabilities").toOption.get ++ capabilities))))
+
+        When("runtime admission binds the existing family with and without the two distinct grants")
+        val noextras = _take(_decode(declared))
+        val extras = _take(_decode(granted))
+        val reads: Vector[GitOperation[?]] = Vector(GitOperation.RepositoryDirectories,
+          GitOperation.CandidateIndexChanges(GitExecutionSpecSupport.objectId))
+        def _context_(plan: RuntimeProcessExecutionPlan) = GitExecutionSpecSupport.contextFor(fixture.root,
+          plan.workspaceAdmissionOption, Some(plan.admission), fixture.profile.driver, _owner)
+        val before = _context_(noextras)
+        val after = _context_(extras)
+
+        Then("the family keeps Root and Worktrees, and each new operation consumes only its explicit capability")
+        GitExecutionAdmission.resolveC(before, fixture.target, GitOperation.Root).isSuccess shouldBe true
+        GitExecutionAdmission.resolveC(after, fixture.target, GitOperation.Worktrees).isSuccess shouldBe true
+        reads.foreach { operation =>
+          GitExecutionAdmission.resolveC(before, fixture.target, operation).isFaillure shouldBe true
+          _take(GitExecutionAdmission.resolveC(after, fixture.target, operation)).request.capability.value shouldBe
+            ("git-" + operation.kind.wireName)
+        }
+        _decode(granted.mapObject(_.add("gitPrograms", Json.fromValues(existing ++ explicit :+ explicit.head))))
+          .isFaillure shouldBe true
+      } finally fixture.close()
+    }
+
     "bound safe family names and retain strict executable, identity, environment and limit validation" in {
       Given("R5: safe family bases of at most 32 characters and existing closed Git host validators")
       val wire = _v5_root(_directory())

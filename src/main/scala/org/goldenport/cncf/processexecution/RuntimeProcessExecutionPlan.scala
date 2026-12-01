@@ -111,6 +111,10 @@ private[cncf] object RuntimeProcessExecutionPlan {
     GitOperationKind.BlobContent, GitOperationKind.CheckPendingIndex, GitOperationKind.PendingDiff,
     GitOperationKind.PendingPaths, GitOperationKind.TreeChanges)
 
+  // Recovery may add these exact source observations without granting them to the family.
+  private val _repository_recovery_observations = Set(GitOperationKind.RepositoryDirectories,
+    GitOperationKind.CandidateIndexChanges)
+
   def createC(
     programs: Vector[ProcessProgramDefinition],
     grants: Map[ComponentId, Vector[ProcessExecutionGrant]]
@@ -358,7 +362,8 @@ private[cncf] object RuntimeProcessExecutionPlan {
         x.capability.print.matches("[a-z][a-z0-9-]{0,31}") && x.identity != null &&
         x.identity.matches("[a-z][a-z0-9-]{0,31}") && x.commitIdentity != null) &&
         repositories.map(_.target).distinct.size == repositories.size &&
-        !repositories.exists(x => gitdeclarations.exists(g => g.target == x.target && !g.operation.selected)))
+        !repositories.exists(x => gitdeclarations.exists(g => g.target == x.target && !g.operation.selected &&
+          !_repository_recovery_observations.contains(g.operation))))
       Consequence.unit else Consequence.configurationInvalid("Invalid, duplicate or overlapping Git repository declaration")
     expanded <- repositories.foldLeft(Consequence.success(Vector.empty[GitRuntimeDeclaration])) { (prior, repository) => for {
       previous <- prior

@@ -72,6 +72,10 @@ and `candidate-status`. `repository-directories` and the four `candidate-*`
 operations use individual `gitPrograms` declarations and grants. Their captures
 must fit the host's configured limits, including an index entry for each
 tracked path. Existing repository-family grants keep their original operations.
+An existing source `gitRepositories` family can coexist with separately
+declared and granted `repository-directories` and `candidate-index-changes`
+on the same logical workspace. The family still supplies only its original
+operations, including `root` and `worktrees`.
 
 The read-only observation checks that the candidate is a registered detached
 worktree sharing the admitted source's Git common directory. The checkout's
