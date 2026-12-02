@@ -43,7 +43,7 @@ import org.goldenport.cncf.processexecution.{
   SbtExecutionResult,
   ValidationCheckExecutionAdmission,
   ValidationCheckExecutionAttempt,
-  GitExecutionAdmission
+  GitExecutionAdmission, GitTarget, GitManagedWorktreeSelection, GitObjectId, GitManagedWorktreeAttempt, GitOperation
 }
 import org.goldenport.configuration.ConfigurationValue
 import org.goldenport.record.Record
@@ -138,6 +138,10 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
 
   def interpret[A](op: UnitOfWorkOp[A]): Consequence[A] =
     _execute(op)
+
+  def createManagedWorktree(target: GitTarget, selection: GitManagedWorktreeSelection,
+    expected: GitObjectId): GitManagedWorktreeAttempt =
+    GitManagedWorktreeAttempt.fromC(interpret(UnitOfWorkOp.GitExec(target, GitOperation.CreateManagedWorktree(selection, expected))))
 
   /** Stage a Provided Operation for a caller that owns the UnitOfWork commit.
     * The returned outcome must not be exposed externally before that commit succeeds.

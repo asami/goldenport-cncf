@@ -2,7 +2,9 @@ package org.goldenport.cncf.processexecution
 
 import java.nio.file.{Files, Path, Paths}
 import org.goldenport.Consequence
+import org.goldenport.cncf.action.Behavior
 import org.goldenport.cncf.component.ComponentId
+import org.goldenport.cncf.unitofwork.UnitOfWork
 import org.goldenport.cncf.workspace.*
 import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
@@ -40,6 +42,19 @@ final class GitRepositoryExecutionSpec extends AnyWordSpec with Matchers with Gi
     fixture.copy(workspace = plan.workspaceAdmissionOption.get, admission = plan.admission,
       context = contextFor(fixture.root, plan.workspaceAdmissionOption, Some(plan.admission), driver, component))
 
+  private def _managed_plan(fixture: GitSpecFixture, parent: Path, selection: GitManagedWorktreeSelection): RuntimeProcessExecutionPlan = {
+    val declarations = Vector(GitOperationKind.CreateManagedWorktree, GitOperationKind.ObserveManagedWorktree)
+      .map(kind => declaration(kind, fixture.endpoint).copy(managedWorktree = Some(selection)))
+    RuntimeProcessExecutionPlan.createV5C(Vector.empty,
+      Map(owner -> (Vector(ProcessExecutionGrant(_capability)) ++ declarations.map(x => ProcessExecutionGrant(x.capability)))),
+      Vector(WorkspaceRuntimeDeclaration(workspaceId, fixture.checkout), WorkspaceRuntimeDeclaration(selection.destination, parent)),
+      Vector(WorkspaceGrant(owner, workspaceId, WorkspacePermission.Manage),
+        WorkspaceGrant(owner, selection.destination, WorkspacePermission.Manage)), Vector.empty, declarations,
+      Vector(GitRepositoryRuntimeDeclaration(workspaceId, _capability, "repository", None, branchName, "origin",
+        branchName, fixture.endpoint, GitCommitIdentity("Fixture", "fixture@example.invalid"), limits, Map("PATH" -> "/usr/bin:/bin"))))
+      .toOption.get
+  }
+
   private def _value[A](fixture: GitSpecFixture, operation: GitOperation[A]): A = {
     val typed = GitExecutionSpecSupport.execute(fixture, operation).toOption.get
     typed.outcome shouldBe GitExecutionOutcome.Succeeded
@@ -49,6 +64,104 @@ final class GitRepositoryExecutionSpec extends AnyWordSpec with Matchers with Gi
   }
 
   "Worktree metadata" should {
+    "create only the bound branch and reconnect by observation through the typed UoW" in {
+      val driver = new LocalProcessExecutionDriver()
+      val original = create(driver = Some(driver), baseOverride = Some(Paths.get(System.getProperty("java.io.tmpdir")).toRealPath()))
+      try {
+        initialize(original, Map("tracked.txt" -> "fixture\n"))
+        setup(original.root, "init", "--bare", original.endpoint)
+        setup(original.checkout, "remote", "add", "origin", original.endpoint)
+        setup(original.checkout, "push", original.endpoint, "main:refs/heads/main")
+        val parent = Files.createDirectory(original.root.resolve("destinations"))
+        val selection = GitManagedWorktreeSelection(WorkspaceId.parseC("managed-parent").toOption.get,
+          WorkspaceRelativePath.parseC("selected").toOption.get, GitBranchName.parseC("feature").toOption.get)
+        val fixture = _configured(original, _managed_plan(original, parent, selection), driver)
+        val head = _value(fixture, GitOperation.Head)
+        val linked = original.root.resolve("existing-linked")
+        setup(original.checkout, "worktree", "add", "-b", "existing", linked.toString)
+        val nested = selection.copy(destination = WorkspaceId.parseC("linked-parent").toOption.get)
+        val nestedfixture = _configured(original, _managed_plan(original, linked, nested), driver)
+        GitExecutionSpecSupport.execute(nestedfixture, GitOperation.CreateManagedWorktree(nested, head)).isSuccess shouldBe false
+        Files.exists(linked.resolve("selected")) shouldBe false
+        val createop = GitOperation.CreateManagedWorktree(selection, head)
+        GitExecutionSpecSupport.execute(fixture, GitOperation.CreateManagedWorktree(selection, objectId)).isSuccess shouldBe false
+        val different = selection.copy(relativePath = WorkspaceRelativePath.parseC("other").toOption.get)
+        GitExecutionPreflight.validateC(fixture.context, fixture.target, GitOperation.CreateManagedWorktree(different, head)).isSuccess shouldBe false
+        Files.createDirectory(parent.resolve("selected"))
+        GitExecutionSpecSupport.execute(fixture, createop).isSuccess shouldBe false
+        Files.delete(parent.resolve("selected"))
+        setup(original.checkout, "branch", "feature")
+        GitExecutionSpecSupport.execute(fixture, createop).isSuccess shouldBe false
+        setup(original.checkout, "branch", "-D", "feature")
+        val created = GitExecutionSpecSupport.execute(fixture, createop).toOption.get
+        created.outcome shouldBe GitExecutionOutcome.Succeeded
+        created.valueC.toOption.get shouldBe GitManagedWorktreeObservation(selection, head)
+        val observed = GitExecutionSpecSupport.execute(fixture, GitOperation.ObserveManagedWorktree(selection, head)).toOption.get
+        observed.valueC.toOption.get shouldBe GitManagedWorktreeObservation(selection, head)
+        GitExecutionSpecSupport.execute(fixture, createop).isSuccess shouldBe false
+        Files.readString(parent.resolve("selected/tracked.txt")) shouldBe "fixture\n"
+      } finally { driver.close(); original.close() }
+    }
+
+    "distinguish a missing creation receipt from rejection before launch" in {
+      val driver = new LocalProcessExecutionDriver()
+      val original = create(driver = Some(driver), baseOverride = Some(Paths.get(System.getProperty("java.io.tmpdir")).toRealPath()))
+      try {
+        initialize(original, Map("tracked.txt" -> "fixture\n"))
+        val parent = Files.createDirectory(original.root.resolve("destinations"))
+        val selection = GitManagedWorktreeSelection(WorkspaceId.parseC("managed-parent").toOption.get,
+          WorkspaceRelativePath.parseC("selected").toOption.get, GitBranchName.parseC("feature").toOption.get)
+        val plan = _managed_plan(original, parent, selection)
+        val head = _value(_configured(original, plan, driver), GitOperation.Head)
+        val listing = result(s"worktree ${original.checkout.toRealPath()}\u0000HEAD ${head.value}\u0000branch refs/heads/main\u0000\u0000")
+        // The eighth invocation reaches worktree add but returns no driver receipt.
+        val simulated = new GitSelectedCommitSpecDriver(Vector(result(original.checkout.toRealPath().toString + "\n"),
+          result(original.endpoint + "\n"), result(head.value + "\trefs/heads/main\n"), result("commit\n"),
+          result("", ProcessExecutionTermination.Exited(1)), listing, listing))
+        val fixture = _configured(original, plan, simulated)
+        val behavior = new GitSpecBehavior(Behavior.Core(fixture.context, None, None))
+        given UnitOfWork = new UnitOfWork(fixture.context)
+        val attempt = behavior.createManagedWorktreeC(fixture.target, selection, head).toOption.get
+        attempt match {
+          case GitManagedWorktreeAttempt.Uncertain(target, selected, expected, conclusion) =>
+            target shouldBe fixture.target
+            selected shouldBe selection
+            expected shouldBe head
+            conclusion.display should include ("Unexpected selected-commit subprocess")
+          case other => fail(s"Expected missing-receipt uncertainty, got $other")
+        }
+        simulated.executions should have size 8
+        simulated.executions.count(_.effectiveArguments.takeRight(7).take(2) == Vector("worktree", "add")) shouldBe 1
+        val other = selection.copy(relativePath = WorkspaceRelativePath.parseC("other").toOption.get)
+        val rejected = behavior.createManagedWorktreeC(fixture.target, other, head).toOption.get
+        rejected shouldBe a[GitManagedWorktreeAttempt.Rejected]
+        simulated.executions should have size 8
+      } finally { driver.close(); original.close() }
+    }
+
+    "require observation after an unconfirmed creation process" in {
+      val driver = new LocalProcessExecutionDriver()
+      val original = create(driver = Some(driver), baseOverride = Some(Paths.get(System.getProperty("java.io.tmpdir")).toRealPath()))
+      try {
+        initialize(original, Map("tracked.txt" -> "fixture\n"))
+        val parent = Files.createDirectory(original.root.resolve("destinations"))
+        val selection = GitManagedWorktreeSelection(WorkspaceId.parseC("managed-parent").toOption.get,
+          WorkspaceRelativePath.parseC("selected").toOption.get, GitBranchName.parseC("feature").toOption.get)
+        val plan = _managed_plan(original, parent, selection)
+        val real = _configured(original, plan, driver)
+        val head = _value(real, GitOperation.Head)
+        val interrupted = result("", ProcessExecutionTermination.TerminationUnconfirmed)
+        val listing = result(s"worktree ${original.checkout.toRealPath()}\u0000HEAD ${head.value}\u0000branch refs/heads/main\u0000\u0000")
+        val simulated = new GitSelectedCommitSpecDriver(Vector(result(original.checkout.toRealPath().toString + "\n"), result(original.endpoint + "\n"),
+          result(head.value + "\trefs/heads/main\n"), result("commit\n"),
+          result("", ProcessExecutionTermination.Exited(1)), listing, listing, interrupted))
+        val fixture = _configured(original, plan, simulated)
+        val answer = GitExecutionSpecSupport.execute(fixture, GitOperation.CreateManagedWorktree(selection, head)).toOption.get
+        answer.outcome shouldBe GitExecutionOutcome.ConflictObservationRequired
+        answer.processResult shouldBe interrupted
+        simulated.executions should have size 8
+      } finally { driver.close(); original.close() }
+    }
     "observe linked checkouts without changing their refs, index or contents" in {
       Given("a main checkout and a linked branch with spaces in its path")
       val driver = new LocalProcessExecutionDriver()
@@ -195,7 +308,8 @@ final class GitRepositoryExecutionSpec extends AnyWordSpec with Matchers with Gi
         val directOnlyNames = Set("repository-directories", "candidate-index-links", "candidate-index-changes",
           "candidate-filters", "candidate-status")
         directOnly.map(_.kind.wireName).toSet shouldBe directOnlyNames
-        GitOperationKind.values.toVector.filterNot(_.selected).map(_.wireName).toSet shouldBe (expected ++ directOnlyNames)
+        GitOperationKind.values.toVector.filterNot(_.selected).map(_.wireName).toSet shouldBe
+          (expected ++ directOnlyNames ++ Set("create-managed-worktree", "observe-managed-worktree"))
         directOnly.foreach { operation =>
           GitExecutionAdmission.resolveC(configured.context, GitTarget(workspaceId, None), operation).isFaillure shouldBe true
         }

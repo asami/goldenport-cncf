@@ -134,7 +134,7 @@ import org.goldenport.cncf.config.{
   ComponentConfigurationSources
 }
 import org.goldenport.cncf.processexecution.{
-  GitTarget, GitOperation, GitPurposeRequest, GitPurposeCandidate, GitExecutionResult, GitObjectId, GitPath, GitBranchName, GitSelectionId,
+  GitTarget, GitOperation, GitPurposeRequest, GitPurposeCandidate, GitExecutionResult, GitObjectId, GitPath, GitBranchName, GitSelectionId, GitManagedWorktreeSelection, GitManagedWorktreeObservation, GitManagedWorktreeAttempt,
   GitIgnoreObservation, GitWorktree, GitRemoteTip, GitHistoryCounts, GitCommitMetadata, GitStatusEntry, GitIndexEntry, GitBlobContent, GitDiff, GitIndexCheck, GitTreeChange, GitSelectedTreeEntry,
   ProcessExecutionAdmission,
   ProcessExecutionRequest,
@@ -177,6 +177,14 @@ trait BehaviorProcessExecutionPart extends BehaviorFeaturePart { self: Behavior.
 
   protected final def git_worktrees(target: GitTarget): ExecUowM[GitExecutionResult[Vector[GitWorktree]]] =
     _git_exec(target, GitOperation.Worktrees)
+
+  protected final def git_create_managed_worktree_c(target: GitTarget, selection: GitManagedWorktreeSelection,
+    expected: GitObjectId)(using uow: UnitOfWork): Consequence[GitManagedWorktreeAttempt] =
+    Consequence.success(new UnitOfWorkInterpreter(uow).createManagedWorktree(target, selection, expected))
+
+  protected final def git_observe_managed_worktree(target: GitTarget, selection: GitManagedWorktreeSelection,
+    expected: GitObjectId): ExecUowM[GitExecutionResult[GitManagedWorktreeObservation]] =
+    _git_exec(target, GitOperation.ObserveManagedWorktree(selection, expected))
 
   protected final def git_root(target: GitTarget): ExecUowM[GitExecutionResult[String]] =
     _git_exec(target, GitOperation.Root)

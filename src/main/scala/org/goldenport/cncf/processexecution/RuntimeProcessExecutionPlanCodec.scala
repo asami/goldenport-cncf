@@ -8,6 +8,7 @@ import org.goldenport.Consequence
 import org.goldenport.cncf.component.ComponentId
 import org.goldenport.cncf.config.IoDefaultParameters
 import org.goldenport.cncf.workspace.*
+import org.goldenport.cncf.workspace.WorkspaceRelativePath.*
 import org.goldenport.configuration.{ConfigurationValue, ConfigurationValueCodec}
 
 /** Host wire contract: complete literal/lower-hex vectors only, never arbitrary shell text. */
@@ -362,7 +363,8 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
     bounded = Set(GitOperationKind.CommitSelected, GitOperationKind.CheckSelectedIndex, GitOperationKind.SelectedIndexChanges, GitOperationKind.TreeEntries, GitOperationKind.CheckIgnore, GitOperationKind.PreparePurposeCandidate, GitOperationKind.MaterializePurposeCandidate, GitOperationKind.CommitPurposeCandidate).contains(operation)
     names = Set("target", "operation", "capability", "identity", "gitExecutable", "localBranch",
       "remote", "remoteBranch", "endpoint", "commitIdentity", "selectionId", "selectedPath", "commitMessage", "limits", "environment") ++
-      (if (bounded) Set("selectedPaths") else Set.empty[String])
+      (if (bounded) Set("selectedPaths") else Set.empty[String]) ++
+      (if (json.asObject.exists(_.contains("managedWorktree"))) Set("managedWorktree") else Set.empty[String])
     obj <- _fields(json, names)
     targettext <- _string(obj, "target")
     target <- _valid(WorkspaceId.parseC(targettext))
@@ -386,8 +388,20 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
     environment <- _string_map(obj("environment").get)
     pathtexts <- if (bounded) _string_array(obj, "selectedPaths") else Right(Vector.empty[String])
     paths <- _sequence(pathtexts.map(x => _valid(GitPath.parseC(x))))
+    managed <- obj("managedWorktree") match {
+      case None => Right(None)
+      case Some(value) => for {
+        fields <- _fields(value, Set("destination", "relativePath", "branch"))
+        destinationtext <- _string(fields, "destination")
+        destination <- _valid(WorkspaceId.parseC(destinationtext))
+        relativetext <- _string(fields, "relativePath")
+        relative <- _valid(WorkspaceRelativePath.parseC(relativetext))
+        branchtext <- _string(fields, "branch")
+        branch <- _valid(GitBranchName.parseC(branchtext))
+      } yield Some(GitManagedWorktreeSelection(destination, relative, branch))
+    }
   } yield GitRuntimeDeclaration(target, operation, capability, identity, executable, localbranch, remote,
-    remotebranch, endpoint, commitidentity, selection, path, message, limits, environment, paths)
+    remotebranch, endpoint, commitidentity, selection, path, message, limits, environment, paths, managed)
 
   private def _optional[A](json: Json, decode: Json => Either[String, A]): Either[String, Option[A]] =
     if (json.isNull) Right(None) else decode(json).map(Some(_))
@@ -448,8 +462,11 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
     "selectedPath" -> value.selectedPath.fold(Json.Null)(x => Json.fromString(x.value)),
     "commitMessage" -> value.commitMessage.fold(Json.Null)(Json.fromString),
     "limits" -> _limits_json(value.limits), "environment" -> Json.obj(value.environment.toVector.map { case (k, v) => k -> Json.fromString(v) }*))
-    if (Set(GitOperationKind.CommitSelected, GitOperationKind.CheckSelectedIndex, GitOperationKind.SelectedIndexChanges, GitOperationKind.TreeEntries, GitOperationKind.CheckIgnore, GitOperationKind.PreparePurposeCandidate, GitOperationKind.MaterializePurposeCandidate, GitOperationKind.CommitPurposeCandidate).contains(value.operation))
+    val selected = if (Set(GitOperationKind.CommitSelected, GitOperationKind.CheckSelectedIndex, GitOperationKind.SelectedIndexChanges, GitOperationKind.TreeEntries, GitOperationKind.CheckIgnore, GitOperationKind.PreparePurposeCandidate, GitOperationKind.MaterializePurposeCandidate, GitOperationKind.CommitPurposeCandidate).contains(value.operation))
       base.mapObject(_.add("selectedPaths", _strings(value.selectedPaths.map(_.value)))) else base
+    value.managedWorktree.fold(selected)(x => selected.mapObject(_.add("managedWorktree", Json.obj(
+      "destination" -> Json.fromString(x.destination.print), "relativePath" -> Json.fromString(x.relativePath.value),
+      "branch" -> Json.fromString(x.branch.value)))))
   }
 
   private def _absolute_path(text: String): Either[String, java.nio.file.Path] =

@@ -58,7 +58,8 @@ private[cncf] final case class GitRuntimeDeclaration(
   commitMessage: Option[String],
   limits: ProcessExecutionLimits,
   environment: Map[String, String],
-  selectedPaths: Vector[GitPath] = Vector.empty
+  selectedPaths: Vector[GitPath] = Vector.empty,
+  managedWorktree: Option[GitManagedWorktreeSelection] = None
 )
 
 private[cncf] final case class GitRepositoryRuntimeDeclaration(
@@ -290,7 +291,8 @@ private[cncf] object RuntimeProcessExecutionPlan {
       definition <- GitProgramDefinition.prepareC(declaration.operation, declaration.capability,
         declaration.identity, declaration.gitExecutable, declaration.localBranch, declaration.remote,
         declaration.remoteBranch, declaration.endpoint, declaration.commitIdentity, declaration.selectionId,
-        declaration.selectedPath, declaration.commitMessage, declaration.limits, declaration.environment, declaration.selectedPaths)
+        declaration.selectedPath, declaration.commitMessage, declaration.limits, declaration.environment, declaration.selectedPaths,
+        declaration.managedWorktree)
     } yield values :+ (declaration.target -> definition) }
     checktagged <- validationchecks.foldLeft(Consequence.success(Vector.empty[(WorkspaceId, PreparedValidationCheckProgram)])) { (prior, declaration) => for {
       values <- prior
@@ -363,7 +365,8 @@ private[cncf] object RuntimeProcessExecutionPlan {
         x.identity.matches("[a-z][a-z0-9-]{0,31}") && x.commitIdentity != null) &&
         repositories.map(_.target).distinct.size == repositories.size &&
         !repositories.exists(x => gitdeclarations.exists(g => g.target == x.target && !g.operation.selected &&
-          !_repository_recovery_observations.contains(g.operation))))
+          !_repository_recovery_observations.contains(g.operation) &&
+          g.operation != GitOperationKind.CreateManagedWorktree && g.operation != GitOperationKind.ObserveManagedWorktree)))
       Consequence.unit else Consequence.configurationInvalid("Invalid, duplicate or overlapping Git repository declaration")
     expanded <- repositories.foldLeft(Consequence.success(Vector.empty[GitRuntimeDeclaration])) { (prior, repository) => for {
       previous <- prior

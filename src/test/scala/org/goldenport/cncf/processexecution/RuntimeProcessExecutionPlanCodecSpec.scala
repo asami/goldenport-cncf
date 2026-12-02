@@ -115,7 +115,12 @@ final class RuntimeProcessExecutionPlanCodecSpec extends AnyWordSpec with Matche
   private def _v3_root(root: Path): Json = {
     val id = GitExecutionSpecSupport.workspaceId
     val sbtcapability = _take(ProcessCapabilityId.parseC("v3-test"))
-    val git = GitOperationKind.values.toVector.map(kind => GitExecutionSpecSupport.declaration(kind, root.resolve("fixed-remote.git").toString))
+    val managed = GitManagedWorktreeSelection(id, WorkspaceRelativePath.parseC("managed").toOption.get,
+      GitBranchName.parseC("managed-branch").toOption.get)
+    val git = GitOperationKind.values.toVector.map { kind =>
+      val declaration = GitExecutionSpecSupport.declaration(kind, root.resolve("fixed-remote.git").toString)
+      if (GitManagedWorktreeExecution.isManaged(kind)) declaration.copy(managedWorktree = Some(managed)) else declaration
+    }
     val plan = _take(RuntimeProcessExecutionPlan.createV3C(Vector(_definition),
       Map(_owner -> (Vector(ProcessExecutionGrant(_capability), ProcessExecutionGrant(sbtcapability)) ++ git.map(x => ProcessExecutionGrant(x.capability)))),
       Vector(WorkspaceRuntimeDeclaration(id, root)), Vector(WorkspaceGrant(_owner, id, WorkspacePermission.Manage)),
@@ -1081,6 +1086,7 @@ final class RuntimeProcessExecutionPlanCodecSpec extends AnyWordSpec with Matche
       val wire = _v3_root(_directory())
       val kinds = Set(GitOperationKind.CommitSelected, GitOperationKind.CheckSelectedIndex, GitOperationKind.SelectedIndexChanges, GitOperationKind.TreeEntries, GitOperationKind.CheckIgnore,
         GitOperationKind.PreparePurposeCandidate, GitOperationKind.MaterializePurposeCandidate, GitOperationKind.CommitPurposeCandidate)
+      val managedKinds = Set(GitOperationKind.CreateManagedWorktree, GitOperationKind.ObserveManagedWorktree)
       val paths = Vector("selected.txt", "C:literal\\name\n.txt")
       val selected = kinds.foldLeft(wire)((root, kind) => _changed_git(root, kind,
         _.mapObject(_.add("selectedPaths", Json.fromValues(paths.map(Json.fromString))))))
@@ -1096,7 +1102,9 @@ final class RuntimeProcessExecutionPlanCodecSpec extends AnyWordSpec with Matche
         declaration.selectedPaths.map(_.value) shouldBe (if (kinds.contains(declaration.operation)) paths else Vector.empty)
         val entry = entries.find(_.hcursor.get[String]("operation").toOption.contains(declaration.operation.wireName)).get
         entry.asObject.get.contains("selectedPaths") shouldBe kinds.contains(declaration.operation)
-        entry.asObject.get.size shouldBe (if (kinds.contains(declaration.operation)) 16 else 15)
+        entry.asObject.get.contains("managedWorktree") shouldBe managedKinds.contains(declaration.operation)
+        entry.asObject.get.size shouldBe (15 + (if (kinds.contains(declaration.operation)) 1 else 0) +
+          (if (managedKinds.contains(declaration.operation)) 1 else 0))
       }
     }
 

@@ -654,7 +654,9 @@ object ProcessProgramDefinition {
   /** Only the admitted purpose owner can lower these closed finite Git steps. */
   private[processexecution] def gitPurposeStepC(definition: ProcessProgramDefinition,
     arguments: Vector[String], index: Option[String] = None): Consequence[ProcessProgramDefinition] = for {
-    metadata <- definition._git_metadata.filter(value => GitPurposeCandidateExecution.isPurpose(value.kind))
+    metadata <- definition._git_metadata.filter(value => GitPurposeCandidateExecution.isPurpose(value.kind) ||
+      (GitManagedWorktreeExecution.isManaged(value.kind) &&
+        GitManagedWorktreeExecution.admissibleStep(value.kind, arguments) && index.isEmpty))
       .map(Consequence.success).getOrElse(GitProgramDefinition.invalidC)
     environment <- ProcessEnvironment.fixedC(definition._environment.values ++ index.map("GIT_INDEX_FILE" -> _))
   } yield new ProcessProgramDefinition(definition.capability, definition.safeProgramIdentity,

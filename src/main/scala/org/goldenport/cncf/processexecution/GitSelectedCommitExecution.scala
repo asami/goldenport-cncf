@@ -13,7 +13,9 @@ private[cncf] object GitSelectedCommitExecution {
   def executeC[A](context: ExecutionContext, target: GitTarget, operation: GitOperation[A],
     run: ResolvedProcessExecution => Consequence[ProcessExecutionResult]): Consequence[GitExecutionResult[A]] =
     GitExecutionAdmission.resolveC(context, target, operation).flatMap { execution =>
-      if (GitPurposeCandidateExecution.isPurpose(operation.kind))
+      if (GitManagedWorktreeExecution.isManaged(operation.kind))
+        GitManagedWorktreeExecution.executeC(context, target, operation, execution, run)
+      else if (GitPurposeCandidateExecution.isPurpose(operation.kind))
         GitPurposeCandidateExecution.executeC(context, target, operation, execution, run)
       else if (operation.kind == GitOperationKind.CheckIgnore) {
         val request = execution.request.copy(input = ProcessExecutionInput.Bytes(
@@ -90,6 +92,191 @@ private[cncf] object GitSelectedCommitExecution {
         else Right(())
       case termination => Left(GitExecutionOutcome.Incomplete(termination))
     }
+}
+
+/** A fixed host-declared destination; retries after a mutation require observation. */
+private[cncf] object GitManagedWorktreeExecution {
+  import java.nio.file.{Files, LinkOption, Path, Paths}
+  import org.goldenport.cncf.workspace.WorkspacePermission
+  import org.goldenport.cncf.workspace.WorkspaceRelativePath.*
+
+  def isManaged(kind: GitOperationKind): Boolean =
+    kind == GitOperationKind.CreateManagedWorktree || kind == GitOperationKind.ObserveManagedWorktree
+
+  def admissibleStep(kind: GitOperationKind, args: Vector[String]): Boolean = {
+    val read = args match {
+      case Vector("rev-parse", "--show-toplevel") | Vector("worktree", "list", "--porcelain", "-z") |
+          Vector("rev-parse", "--path-format=absolute", "--git-common-dir") => true
+      case Vector("-C", _, "rev-parse", "--show-toplevel") |
+          Vector("-C", _, "rev-parse", "--path-format=absolute", "--git-common-dir") |
+          Vector("-C", _, "symbolic-ref", "--quiet", "HEAD") |
+          Vector("-C", _, "rev-parse", "--verify", "HEAD^{commit}") => true
+      case _ => false
+    }
+    val create = args match {
+      case Vector("remote", "get-url", "--all", _) | Vector("ls-remote", "--exit-code", "--heads", "--", _, _) |
+          Vector("cat-file", "-t", _) | Vector("show-ref", "--verify", "--quiet", _) |
+          Vector("worktree", "add", "-b", _, "--", _, _) => true
+      case _ => false
+    }
+    isManaged(kind) && (read || (kind == GitOperationKind.CreateManagedWorktree && create))
+  }
+
+  def executeC[A](context: ExecutionContext, target: GitTarget, operation: GitOperation[A],
+    execution: ResolvedProcessExecution,
+    run: ResolvedProcessExecution => Consequence[ProcessExecutionResult]): Consequence[GitExecutionResult[A]] = {
+    val (selection, expected, create) = operation match {
+      case GitOperation.CreateManagedWorktree(s, oid) => (s, oid, true)
+      case GitOperation.ObserveManagedWorktree(s, oid) => (s, oid, false)
+      case _ => return GitProgramDefinition.invalidC
+    }
+    val metadata = execution.definition._git_metadata.get
+    for {
+      admission <- context.workspaceExecutionAdmissionOption.map(Consequence.success)
+        .getOrElse(Consequence.serviceUnavailable("Managed worktree workspace admission unavailable"))
+      parent <- admission.admitC(context.cncfCore.scope, selection.destination,
+        if (create) WorkspacePermission.Manage else WorkspacePermission.ReadOnly)
+      source <- metadata.binding.workingDirectoryC
+      root <- parent.workingDirectoryC
+      destination <- parent.resolveRelativeC(selection.relativePath)
+      _ <- _admit_path_c(source, root, destination, selection)
+      rootreceipt <- _good_c(execution, run, Vector("rev-parse", "--show-toplevel"))
+      _ <- _require_c(_text(rootreceipt).contains(source.toString + "\n"), "Managed worktree source is not the admitted repository root")
+      result <- if (!create) _observe_c(execution, run, source, destination, selection, expected).map { receipt =>
+        GitExecutionResult(target, operation, GitExecutionOutcome.Succeeded,
+          Some(GitManagedWorktreeObservation(selection, expected).asInstanceOf[A]), receipt)
+      } else for {
+        configured <- _good_c(execution, run, Vector("remote", "get-url", "--all", metadata.remote))
+        _ <- _require_c(_text(configured).contains(metadata.endpoint + "\n"), "Managed worktree remote configuration differs")
+        remote <- _good_c(execution, run, Vector("ls-remote", "--exit-code", "--heads", "--", metadata.endpoint,
+          s"refs/heads/${metadata.remoteBranch.value}"))
+        _ <- _require_c(_text(remote).contains(s"${expected.value}\trefs/heads/${metadata.remoteBranch.value}\n"),
+          "Managed worktree remote tip differs from the expected commit")
+        obj <- _good_c(execution, run, Vector("cat-file", "-t", expected.value))
+        _ <- _require_c(_text(obj).contains("commit\n"), "Managed worktree base is not an available commit")
+        ref <- _step_c(execution, run, Vector("show-ref", "--verify", "--quiet", s"refs/heads/${selection.branch.value}"))
+        _ <- _require_c(_complete(ref) && ref.termination == ProcessExecutionTermination.Exited(1),
+          "Managed worktree branch exists or cannot be checked")
+        _ <- _disjoint_c(execution, run, destination)
+        _ <- _no_repository_ancestors_c(destination)
+        _ <- _absent_c(destination)
+        _ <- parent.workingDirectoryC
+        checked <- parent.resolveRelativeC(selection.relativePath)
+        _ <- _require_c(checked == destination, "Managed worktree destination changed")
+        _ <- _disjoint_c(execution, run, destination)
+        _ <- _no_repository_ancestors_c(destination)
+        _ <- _absent_c(destination)
+        receipt <- _mutation_c(execution, run, target, selection, expected, Vector("worktree", "add", "-b", selection.branch.value,
+          "--", destination.toString, expected.value))
+      } yield {
+        val observed = if (_success(receipt)) parent.workingDirectoryC.flatMap(_ =>
+          _observe_c(execution, run, source, destination, selection, expected)).toOption else None
+        if (observed.nonEmpty) GitExecutionResult(target, operation, GitExecutionOutcome.Succeeded,
+          Some(GitManagedWorktreeObservation(selection, expected).asInstanceOf[A]), receipt)
+        else GitExecutionResult[A](target, operation, GitExecutionOutcome.ConflictObservationRequired, None, receipt)
+      }
+    } yield result
+  }
+
+  private def _observe_c(execution: ResolvedProcessExecution,
+    run: ResolvedProcessExecution => Consequence[ProcessExecutionResult], source: Path, destination: Path,
+    selection: GitManagedWorktreeSelection, expected: GitObjectId): Consequence[ProcessExecutionResult] = for {
+    actualsource <- execution.definition._git_metadata.get.binding.workingDirectoryC
+    _ <- _require_c(actualsource == source, "Managed worktree source binding changed")
+    list <- _good_c(execution, run, Vector("worktree", "list", "--porcelain", "-z"))
+    entries <- GitOutputParser.parse(GitOperation.Worktrees, execution.definition._git_metadata.get, list.stdout, 0) match {
+      case Right(value) => Consequence.success(value)
+      case Left(_) => Consequence.stateConflict("Managed worktree listing is incomplete or invalid")
+    }
+    _ <- _require_c(entries.exists(x => Paths.get(x.path) == destination && !x.bare && !x.prunable && !x.detached &&
+      x.branch.contains(selection.branch) && x.head.contains(expected)), "Managed worktree identity differs")
+    _ <- try _require_c(Files.isDirectory(destination, LinkOption.NOFOLLOW_LINKS) &&
+      destination.toRealPath() == destination, "Managed worktree root is unavailable")
+      catch { case scala.util.control.NonFatal(_) => Consequence.stateConflict("Managed worktree root is unavailable") }
+    root <- _good_c(execution, run, Vector("-C", destination.toString, "rev-parse", "--show-toplevel"))
+    _ <- _require_c(_text(root).contains(destination.toString + "\n"), "Managed worktree root differs")
+    common <- _good_c(execution, run, Vector("rev-parse", "--path-format=absolute", "--git-common-dir"))
+    targetcommon <- _good_c(execution, run, Vector("-C", destination.toString, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+    _ <- _require_c(_text(common).nonEmpty && _text(common) == _text(targetcommon), "Managed worktree repository linkage differs")
+    branch <- _good_c(execution, run, Vector("-C", destination.toString, "symbolic-ref", "--quiet", "HEAD"))
+    _ <- _require_c(_text(branch).contains(s"refs/heads/${selection.branch.value}\n"), "Managed worktree branch differs")
+    head <- _good_c(execution, run, Vector("-C", destination.toString, "rev-parse", "--verify", "HEAD^{commit}"))
+    _ <- _require_c(_text(head).contains(expected.value + "\n"), "Managed worktree HEAD differs")
+  } yield head
+
+  private def _admit_path_c(source: Path, parent: Path, destination: Path,
+    selection: GitManagedWorktreeSelection): Consequence[Unit] = {
+    val segments = selection.relativePath.value.split("/").toVector
+    _require_c(segments.forall(_ != ".git") && destination.startsWith(parent) && destination != parent &&
+      !destination.startsWith(source) && !source.startsWith(destination), "Invalid managed worktree destination")
+  }
+
+  private def _absent_c(path: Path): Consequence[Unit] = try {
+    _require_c(Files.notExists(path, LinkOption.NOFOLLOW_LINKS) && Files.isDirectory(path.getParent, LinkOption.NOFOLLOW_LINKS),
+      "Managed worktree destination is occupied or its parent is unavailable")
+  } catch { case scala.util.control.NonFatal(_) => Consequence.stateConflict("Managed worktree destination unavailable") }
+
+  private def _disjoint_c(execution: ResolvedProcessExecution,
+    run: ResolvedProcessExecution => Consequence[ProcessExecutionResult], destination: Path): Consequence[Unit] = for {
+    list <- _good_c(execution, run, Vector("worktree", "list", "--porcelain", "-z"))
+    entries <- GitOutputParser.parse(GitOperation.Worktrees, execution.definition._git_metadata.get, list.stdout, 0) match {
+      case Right(value) => Consequence.success(value)
+      case Left(_) => Consequence.stateConflict("Managed worktree listing is incomplete or invalid")
+    }
+    _ <- _require_c(entries.forall { entry =>
+      val path = Paths.get(entry.path).normalize()
+      !destination.startsWith(path) && !path.startsWith(destination)
+    }, "Managed worktree destination overlaps an existing worktree")
+  } yield ()
+
+  private def _no_repository_ancestors_c(destination: Path): Consequence[Unit] = try {
+    val parents = Iterator.iterate(destination.getParent)(_.getParent).takeWhile(_ != null)
+    _require_c(parents.forall(path => Files.notExists(path.resolve(".git"), LinkOption.NOFOLLOW_LINKS)),
+      "Managed worktree destination is inside an existing repository")
+  } catch { case scala.util.control.NonFatal(_) => Consequence.stateConflict("Managed worktree ancestors unavailable") }
+
+  private def _require_c(value: Boolean, message: String): Consequence[Unit] =
+    if (value) Consequence.unit else Consequence.stateConflict(message)
+
+  private def _complete(result: ProcessExecutionResult): Boolean =
+    !result.stdout.truncated && result.stdout.byteCount == result.stdout.content.size.toLong &&
+      !result.stderr.truncated && result.stderr.byteCount == result.stderr.content.size.toLong
+  private def _success(result: ProcessExecutionResult): Boolean =
+    _complete(result) && result.termination == ProcessExecutionTermination.Exited(0)
+  private def _text(result: ProcessExecutionResult): Option[String] = GitOutputParser.utf8(result.stdout.content)
+  private def _good_c(execution: ResolvedProcessExecution,
+    run: ResolvedProcessExecution => Consequence[ProcessExecutionResult], arguments: Vector[String]): Consequence[ProcessExecutionResult] = for {
+    result <- _step_c(execution, run, arguments)
+    _ <- _require_c(_success(result), "Managed worktree Git observation was unsuccessful or incomplete")
+  } yield result
+  private def _mutation_c(execution: ResolvedProcessExecution,
+    run: ResolvedProcessExecution => Consequence[ProcessExecutionResult], target: GitTarget,
+    selection: GitManagedWorktreeSelection, expected: GitObjectId,
+    arguments: Vector[String]): Consequence[ProcessExecutionResult] =
+    _prepare_step_c(execution, arguments).flatMap { narrowed =>
+      val result = try run(narrowed) catch {
+        case scala.util.control.NonFatal(error) => Consequence.Failure(org.goldenport.Conclusion.fromThrowable(error))
+      }
+      result match {
+        case success @ Consequence.Success(_) => success
+        case Consequence.Failure(original) => Consequence.Failure(org.goldenport.Conclusion.fromThrowable(
+          new GitManagedWorktreeMissingReceipt(target, selection, expected, original)))
+      }
+    }
+  private def _step_c(execution: ResolvedProcessExecution,
+    run: ResolvedProcessExecution => Consequence[ProcessExecutionResult], arguments: Vector[String]): Consequence[ProcessExecutionResult] =
+    _prepare_step_c(execution, arguments).flatMap(run)
+
+  private def _prepare_step_c(execution: ResolvedProcessExecution,
+    arguments: Vector[String]): Consequence[ResolvedProcessExecution] = for {
+    definition <- ProcessProgramDefinition.gitPurposeStepC(execution.definition, arguments)
+    request = execution.request.copy(arguments = Vector.empty, input = ProcessExecutionInput.Empty)
+    narrowed = execution.copy(definition = definition, request = request)
+    _ <- definition.validateRequestC(request, execution.effectiveLimits)
+    _ <- ProcessArgumentPolicy(Vector.empty, permittedArgumentVectors = Set(narrowed.effectiveArguments))
+      .validateC(narrowed.effectiveArguments, execution.effectiveLimits)
+  } yield narrowed
+
 }
 
 /** Closed purpose preparation and installation within the existing Git UoW.
