@@ -32,6 +32,7 @@ import org.goldenport.cncf.workflow.{ActionExecution, Continuation, ProviderExec
 import org.goldenport.cncf.security.{EntityAccessMode, OperationAccessPolicy}
 import org.goldenport.cncf.metrics.EntityAccessMetricsRegistry
 import org.goldenport.cncf.processexecution.{
+  ProcessExecutionAdmission,
   ProcessExecutionDriver,
   ProcessExecutionHandle,
   ProcessExecutionResult,
@@ -1382,6 +1383,14 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
       _with_calltree("uow:shell:exec") {
         ProcessExternalEffectPolicy.rejectOrdinaryShellC
       }
+
+    case UnitOfWorkOp.ProcessExec(execution) if execution.definition._packaged_scala_tool =>
+      ProcessExecutionAdmission.revalidatePackagedScalaToolC(uow.executionContext.cncfCore.scope, execution)
+        .flatMap { admitted =>
+          _with_process_execution_calltree(admitted) {
+            _execute_process_c(admitted)
+          }
+        }
 
     case UnitOfWorkOp.ProcessExec(execution) =>
       SbtExecutionAdmission.validateGenericExecutionC(execution).flatMap(_ =>

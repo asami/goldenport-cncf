@@ -92,6 +92,16 @@ private[cncf] final class RuntimeProcessExecutionPlan private (
   val candidatePolicies: Vector[SessionCandidateWorkspacePolicy] = Vector.empty,
   val workspaceInitializations: Vector[WorkspaceRootInitialization] = Vector.empty
 ) {
+  /** Packaged defaults are active admission only. The host plan codec keeps its own declarations. */
+  private[cncf] def withPackagedScalaToolsC(owner: ComponentId,
+    bindings: Vector[PackagedScalaToolBinding]): Consequence[RuntimeProcessExecutionPlan] =
+    admission.withPackagedScalaToolsC(owner, bindings).map { updated =>
+      new RuntimeProcessExecutionPlan(programs, grants, updated, schemaVersion,
+        workspaceDeclarations, workspaceGrants, sbtDeclarations, gitDeclarations, gitRepositoryDeclarations,
+        workspaceAdmissionOption, _io_default_omissions, validationCheckDeclarations, candidatePolicies,
+        workspaceInitializations)
+    }
+
   private[cncf] def _with_io_default_omissions(
     omissions: Map[(String, Int), Set[String]]
   ): RuntimeProcessExecutionPlan =

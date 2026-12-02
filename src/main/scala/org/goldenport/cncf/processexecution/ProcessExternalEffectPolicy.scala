@@ -78,6 +78,8 @@ object ProcessExternalEffectPolicy {
   def classifyDefinition(definition: ProcessProgramDefinition): ExternalEffectClassification =
     if (definition._sbt_metadata.nonEmpty || definition._validation_check_metadata.nonEmpty)
       ExternalEffectClassification(Set(ExternalEffectKind.Build), ExternalEffectRoute.Managed)
+    else if (definition._packaged_scala_tool)
+      ExternalEffectClassification(Set(ExternalEffectKind.Process), ExternalEffectRoute.Managed)
     else definition._git_metadata match {
       case Some(metadata) =>
         val kind = if (metadata.kind.permission == WorkspacePermission.ReadOnly)

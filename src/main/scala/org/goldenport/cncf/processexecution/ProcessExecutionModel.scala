@@ -348,7 +348,8 @@ final class ProcessProgramDefinition private (
   private[processexecution] val _sbt_metadata: Option[SbtProgramMetadata] = None,
   private[processexecution] val _git_metadata: Option[GitProgramMetadata] = None,
   private[processexecution] val _git_purpose_input: Boolean = false,
-  private[processexecution] val _validation_check_metadata: Option[ValidationCheckProgramMetadata] = None
+  private[processexecution] val _validation_check_metadata: Option[ValidationCheckProgramMetadata] = None,
+  private[cncf] val _packaged_scala_tool: Boolean = false
 ) {
   def validateRequestC(
     request: ProcessExecutionRequest,
@@ -541,6 +542,13 @@ final class ProcessProgramDefinition private (
 }
 
 object ProcessProgramDefinition {
+  private[processexecution] def markPackagedScalaTool(definition: ProcessProgramDefinition): ProcessProgramDefinition =
+    new ProcessProgramDefinition(definition.capability, definition.safeProgramIdentity,
+      definition._executable_location, definition.fixedArguments, definition.argumentPolicy,
+      definition.maximumLimits, definition.allowedArtifacts, definition.allowsWorkingDirectory,
+      definition.allowedInputFiles, definition.allowedInputFilePaths, definition.allowedResourceTrees,
+      definition._environment, _packaged_scala_tool = true)
+
   /** Pre-effect V8 validation covers the complete fixed prefix and every declared template. */
   private[cncf] def validatePreparedArgumentsC(definition: ProcessProgramDefinition): Consequence[Unit] = {
     val fixed = definition.fixedArguments.map(ProcessArgumentSlot.Literal.apply)
@@ -590,7 +598,8 @@ object ProcessProgramDefinition {
       definition._executable_location, definition.fixedArguments, definition.argumentPolicy,
       definition.maximumLimits, definition.allowedArtifacts, definition.allowsWorkingDirectory,
       definition.allowedInputFiles, definition.allowedInputFilePaths, definition.allowedResourceTrees,
-      definition._environment, sbt, git, definition._git_purpose_input, definition._validation_check_metadata)
+      definition._environment, sbt, git, definition._git_purpose_input, definition._validation_check_metadata,
+      definition._packaged_scala_tool)
   }
 
   private[processexecution] def withoutGitLazyFetch(definition: ProcessProgramDefinition): ProcessProgramDefinition =
@@ -880,17 +889,45 @@ final case class ProcessExecutionGrant(
 final class ProcessExecutionAdmission private (
   policy: ProcessExecutionPolicy,
   private val grants: Map[ProcessCapabilityId, ProcessExecutionGrant],
-  componentadmissions: Option[Map[org.goldenport.cncf.component.ComponentId, ProcessExecutionAdmission]] = None
+  componentadmissions: Option[Map[org.goldenport.cncf.component.ComponentId, ProcessExecutionAdmission]] = None,
+  private val _packaged: Map[ProcessCapabilityId, PackagedScalaToolBinding] = Map.empty
 ) {
   private[cncf] def rebindWorkspaceC(original: WorkspaceBinding,
     replacement: WorkspaceBinding): Consequence[ProcessExecutionAdmission] = for {
     rebound <- policy.rebindWorkspaceC(original, replacement)
     result <- componentadmissions match {
-      case Some(values) => ProcessExecutionAdmission.forComponentsC(rebound,
-        values.map { case (owner, admission) => owner -> admission.grants.values.toVector })
-      case None => ProcessExecutionAdmission.createC(rebound, grants.values.toVector)
+      case Some(values) => Consequence.success(new ProcessExecutionAdmission(rebound, Map.empty,
+        Some(values.map { case (owner, admission) =>
+          owner -> new ProcessExecutionAdmission(rebound, admission.grants, _packaged = admission._packaged)
+        })))
+      case None => Consequence.success(new ProcessExecutionAdmission(rebound, grants, _packaged = _packaged))
     }
   } yield result
+
+  private[cncf] def packagedScalaToolExclusions: Set[String] = policy.capabilityNames
+
+  private[cncf] def withPackagedScalaToolsC(
+    owner: org.goldenport.cncf.component.ComponentId,
+    bindings: Vector[PackagedScalaToolBinding]
+  ): Consequence[ProcessExecutionAdmission] =
+    if (bindings.isEmpty) Consequence.success(this)
+    else componentadmissions match {
+      case None => Consequence.configurationInvalid("Packaged Scala tools require component-scoped process admission")
+      case Some(existing) =>
+        val definitions = bindings.flatMap(_.program)
+        val bycapability = bindings.iterator.map(binding => binding.capability -> binding).toMap
+        if (bycapability.size != bindings.size || bindings.exists(binding => policy.capabilityNames(binding.capability.value)))
+          Consequence.configurationInvalid("Packaged Scala tool conflicts with an existing runtime capability")
+        else policy.withProgramsC(definitions).map { merged =>
+          val updated = existing.map { case (component, admission) =>
+            component -> new ProcessExecutionAdmission(merged, admission.grants, _packaged = admission._packaged)
+          }
+          val previous = updated.get(owner).map(_.grants).getOrElse(Map.empty)
+          val added = bycapability.keysIterator.map(id => id -> ProcessExecutionGrant(id)).toMap
+          new ProcessExecutionAdmission(merged, Map.empty, Some(updated.updated(owner,
+            new ProcessExecutionAdmission(merged, previous ++ added, _packaged = bycapability))))
+        }
+    }
 
   private[cncf] def candidateObservationC(original: WorkspaceBinding,
     replacement: WorkspaceBinding): Consequence[ProcessExecutionAdmission] = for {
@@ -986,7 +1023,12 @@ final class ProcessExecutionAdmission private (
   }
 
   def admitC(request: ProcessExecutionRequest): Consequence[ResolvedProcessExecution] =
-    _grant_c(request.capability).flatMap(policy.resolveC(request, _))
+    for {
+      grant <- _grant_c(request.capability)
+      _ <- _packaged.get(request.capability).fold(Consequence.unit)(binding =>
+        request.validateC.flatMap(_ => binding.validateRequestC(request)))
+      execution <- policy.resolveC(request, grant)
+    } yield execution
 
   private def _grant_c(capability: ProcessCapabilityId): Consequence[ProcessExecutionGrant] =
     grants.get(capability).map(Consequence.success).getOrElse(
@@ -1035,6 +1077,18 @@ object ProcessExecutionAdmission {
         }
       }.map(_ => new ProcessExecutionAdmission(policy, grants.map(x => x.capability -> x).toMap))
   }
+
+  /** Resolved requests are values a caller can copy. Rebuild the packaged
+    * admission for the actual component before the UoW owns a WorkArea. */
+  private[cncf] def revalidatePackagedScalaToolC(
+    scope: ScopeContext, execution: ResolvedProcessExecution
+  ): Consequence[ResolvedProcessExecution] =
+    resolveC(scope, execution.request).flatMap { selected =>
+      if ((selected.definition eq execution.definition) && selected.definition._packaged_scala_tool)
+        Consequence.success(selected)
+      else Consequence.argumentPolicyViolation("capability", "process.execution.packaged-scala-tool",
+        "the current component's resolved packaged recipe", "unapproved")
+    }
 
   def resolveC(
     scope: ScopeContext,
@@ -1163,6 +1217,14 @@ final case class ResolvedProcessExecution(
 final class ProcessExecutionPolicy private (
   private val _definitions: Map[ProcessCapabilityId, ProcessProgramDefinition]
 ) {
+  private[processexecution] def capabilityNames: Set[String] =
+    _definitions.keySet.map(_.value)
+
+  private[processexecution] def withProgramsC(
+    definitions: Vector[ProcessProgramDefinition]
+  ): Consequence[ProcessExecutionPolicy] =
+    ProcessExecutionPolicy.createC(_definitions.values.toVector ++ definitions)
+
   private[processexecution] def rebindWorkspaceC(original: WorkspaceBinding,
     replacement: WorkspaceBinding): Consequence[ProcessExecutionPolicy] =
     if (original == null || replacement == null || original.workspaceId != replacement.workspaceId)

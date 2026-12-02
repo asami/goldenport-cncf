@@ -409,3 +409,54 @@ This contract does not define container or remote drivers, arbitrary shell
 execution, process retention, live Codex integration, migration of legacy
 Docker/shell adapters, BPM/process orchestration, or an independent
 process scheduler.
+
+## Packaged SmWorkflow Scala tool recipes
+
+A selected SmWorkflow CAR may opt in to fixed Scala tool recipes in its
+assembly descriptor. The configuration value is a JSON array written as a
+string.
+
+```yaml
+config:
+  textus.subsystem.process-execution.packaged-scala-tools: '["metals-path-v1","scalafix-preview-path-v1"]'
+```
+
+CNCF checks the selected CAR and the canonical SmWorkflow component identity
+and release before using its recipe declaration. It checks the opted-in recipes
+and reads their resources under the same managed archive read pin.
+The only accepted recipes are
+listed below. CNCF reads the exact resources from `component/main.jar`.
+
+| Recipe | Logical capability | Fixed bridge contract |
+| --- | --- | --- |
+| `metals-path-v1` | `sm-workflow-metals` | `META-INF/sm-workflow/sm-workflow-metals-bridge.py` receives `SM_WORKFLOW_METALS_SERVER` with the resolved absolute `metals` executable. |
+| `scalafix-preview-path-v1` | `sm-workflow-scalafix-preview` | `META-INF/sm-workflow-runtime/sm-workflow-scala-tool-bridge.py` receives `--tool scalafix --scalafix-executable <absolute path>`. |
+
+Discovery considers absolute directories from launch PATH and resolves the
+fixed tool names and `python3` to actual executable files. For tool links the
+resolved command must retain its basename. Python links may resolve to a
+versioned Python 3 executable. It uses isolated
+Python, a fixed program prefix, bounded stdin and the normal Process WorkArea.
+The child environment is cleared and supplies only the absolute-directory
+PATH and, for Metals, the fixed server location. Callers may submit bounded
+stdin at the usual capability entry. They cannot supply arguments, WorkArea
+directions or process artifact names for these recipes.
+
+Explicit definitions win even when they have no grants. A file-based process
+plan with a nonempty grant for the selected owner may retain its Git and SBT
+registrations and receive the missing packaged recipes. A file plan without a
+grant for that owner, including an empty grant, retains its denial. An
+explicit empty recipe array disables discovery. A nonempty recipe array may
+come only from the selected component CAR.
+
+`PackagedScalaToolUnavailable.missingExecutable(conclusion)` recognizes a
+configuration failure in `ProcessExecutionAdmission.resolveC` before
+submission. The policy is `process.execution.packaged-scala-tool-executable`
+and the reason is `not-on-path`. The observation includes the missing fixed
+executable name. An existing invalid executable and a selected executable
+which later disappears are configuration failures outside that matcher.
+An explicit V8 program with an unavailable absolute executable still fails
+runtime preflight. The packaged recipes never replace it. Authority refusals, invalid declarations and actual start,
+exit and termination outcomes retain their normal contracts. PATH discovery
+does not select a substitute process or decide whether the workflow can
+continue.

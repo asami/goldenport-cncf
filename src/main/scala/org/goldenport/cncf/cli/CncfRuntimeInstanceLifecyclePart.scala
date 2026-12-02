@@ -104,7 +104,8 @@ private[cli] trait CncfRuntimeInstanceLifecyclePart {
     candidates: ConfigurationBindingCandidates[CncfConfigurationTarget],
     bindings: ConfigurationBindingCollection[CncfConfigurationTarget],
     admittedprofiles: Option[Vector[StandaloneUserProfileResolver.Admitted]] = None,
-    resourcedefaults: Configuration = Configuration.empty
+    resourcedefaults: Configuration = Configuration.empty,
+    descriptor: Option[GenericSubsystemDescriptor] = None
   )
 
   private[cli] val _configuration_application_name = "textus"
@@ -408,7 +409,8 @@ private[cli] trait CncfRuntimeInstanceLifecyclePart {
       preflight.bindings.value(CncfConfigurationParameterCatalog.ioDefaultMaximumBytes).TAKE
     }.getOrElse(IoDefaultParameters.resolveC(configuration).TAKE)
     val processplan = runtimeconfigurationpreflight.flatMap { preflight =>
-      SubsystemProcessExecutionConfiguration.admitC(preflight.bindings, preflight.identity, iodefaultmaximumbytes).TAKE
+      SubsystemProcessExecutionConfiguration.admitWithPackagedScalaToolsC(
+        preflight.bindings, preflight.identity, iodefaultmaximumbytes, preflight.descriptor).TAKE
     }
     val httpplan = runtimeconfigurationpreflight.flatMap { preflight =>
       SubsystemHttpExecutionConfiguration.admitC(preflight.bindings, preflight.identity).TAKE
@@ -659,7 +661,8 @@ private[cli] trait CncfRuntimeInstanceLifecyclePart {
             Configuration(selected.configuration.values.filter { case (key, _) =>
               selected.componentDefaultSources.contains(key)
             })
-          }.getOrElse(Configuration.empty)
+          }.getOrElse(Configuration.empty),
+          descriptor = descriptor
         ),
         descriptor
       )

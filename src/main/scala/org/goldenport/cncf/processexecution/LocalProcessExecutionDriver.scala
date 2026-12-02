@@ -165,6 +165,8 @@ final class LocalProcessExecutionDriver(
     execution: ResolvedProcessExecution
   ): Consequence[Unit] =
     execution.request.input match {
+      case _ if execution.definition._packaged_scala_tool =>
+        Consequence.operationIllegal("process_exec", "Packaged Scala tools require Process Execution WorkArea support")
       case ProcessExecutionInput.WorkAreaFile(_) =>
         Consequence.operationIllegal(
           "process_exec",
