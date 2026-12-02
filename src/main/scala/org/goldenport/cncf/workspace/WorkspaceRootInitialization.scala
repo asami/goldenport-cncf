@@ -62,13 +62,16 @@ private[cncf] object WorkspaceRootInitialization {
     policies: Vector[WorkspaceRootInitialization]
   ): Consequence[PreparedWorkspaceRootInitialization] = {
     val initialized = policies.flatMap(x => Vector(x.parent, x.alias))
-    val sources = roots.filterNot(x => initialized.contains(x._1))
+    val managedAliases = candidates.filter(_.managedSource.nonEmpty).map(_.alias)
+    val sources = roots.filterNot(x => initialized.contains(x._1) || managedAliases.contains(x._1))
     val declared = roots.toMap
     val targets = policies.flatMap(x => Vector(x.anchor.resolve(x.parentPath.value).normalize(),
       x.anchor.resolve(x.aliasPath.value).normalize()))
     def _overlap_(left: Path, right: Path): Boolean = left.startsWith(right) || right.startsWith(left)
     for {
       _ <- WorkspaceExecutionAdmission.validateDeclarationsC(roots, grants, candidates)
+      _ <- if (policies.forall(p => !managedAliases.contains(p.parent) && !managedAliases.contains(p.alias))) Consequence.unit
+        else invalidC("Managed provider cannot use candidate root initialization")
       _ <- if (policies.size <= 16 && initialized.distinct.size == initialized.size &&
           roots.forall { case (_, path) => path != null && path.isAbsolute && path == path.normalize() && !path.toString.exists(_.isControl) } &&
           policies.forall { policy =>

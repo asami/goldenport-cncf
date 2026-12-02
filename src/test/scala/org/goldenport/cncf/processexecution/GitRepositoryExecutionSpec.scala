@@ -4,7 +4,7 @@ import java.nio.file.{Files, Path, Paths}
 import org.goldenport.Consequence
 import org.goldenport.cncf.action.Behavior
 import org.goldenport.cncf.component.ComponentId
-import org.goldenport.cncf.unitofwork.UnitOfWork
+import org.goldenport.cncf.unitofwork.{UnitOfWork, UnitOfWorkOp}
 import org.goldenport.cncf.workspace.*
 import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
@@ -65,6 +65,141 @@ final class GitRepositoryExecutionSpec extends AnyWordSpec with Matchers with Gi
   }
 
   "Worktree metadata" should {
+    "bind an explicitly configured provider only to its observed managed instance" in {
+      val driver = new LocalProcessExecutionDriver()
+      val original = create(driver = Some(driver), baseOverride = Some(Paths.get(System.getProperty("java.io.tmpdir")).toRealPath()))
+      try {
+        initialize(original, Map("tracked.txt" -> "fixture\n"))
+        setup(original.root, "init", "--bare", original.endpoint)
+        setup(original.checkout, "remote", "add", "origin", original.endpoint)
+        setup(original.checkout, "push", original.endpoint, "main:refs/heads/main")
+        val parent = Files.createDirectory(original.root.resolve("destinations"))
+        val alias = WorkspaceId.parseC("provider").toOption.get
+        val selection = GitManagedWorktreeSelection(WorkspaceId.parseC("managed-parent").toOption.get,
+          WorkspaceRelativePath.parseC("selected").toOption.get, GitBranchName.parseC("feature").toOption.get)
+        val managed = Vector(GitOperationKind.CreateManagedWorktree, GitOperationKind.RetireManagedWorktree,
+          GitOperationKind.ReconnectManagedWorktree).map(kind => declaration(kind, original.endpoint).copy(managedWorktree = Some(selection)))
+        val providerRoot = declaration(GitOperationKind.Root, original.endpoint).copy(target = alias,
+          capability = ProcessCapabilityId.parseC("provider-root").toOption.get, identity = "provider-root")
+        val compile = SbtRuntimeDeclaration(alias, SbtOperation.Compile,
+          ProcessCapabilityId.parseC("provider-compile").toOption.get, "provider-compile",
+          Paths.get("/usr/bin/true"), limits, Map("PATH" -> "/usr/bin:/bin"))
+        val grants = Vector(ProcessExecutionGrant(_capability), ProcessExecutionGrant(providerRoot.capability),
+          ProcessExecutionGrant(compile.capability)) ++ managed.map(x => ProcessExecutionGrant(x.capability))
+        val config = RuntimeProcessExecutionPlanDeclaration(Vector.empty, Map(owner -> grants),
+          RuntimeProcessExecutionPlanCodec.SCHEMA_V8,
+          Vector(WorkspaceRuntimeDeclaration(workspaceId, original.checkout),
+            WorkspaceRuntimeDeclaration(selection.destination, parent), WorkspaceRuntimeDeclaration(alias, parent.resolve("selected"))),
+          Vector(workspaceId, selection.destination, alias).map(id => WorkspaceGrant(owner, id, WorkspacePermission.Manage)),
+          sbtDeclarations = Vector(compile), gitDeclarations = managed :+ providerRoot,
+          gitRepositoryDeclarations = Vector(GitRepositoryRuntimeDeclaration(workspaceId, _capability, "repository", None,
+            branchName, "origin", branchName, original.endpoint, GitCommitIdentity("Fixture", "fixture@example.invalid"),
+            limits, Map("PATH" -> "/usr/bin:/bin"))),
+          candidatePolicies = Vector(SessionCandidateWorkspacePolicy(owner, selection.destination, alias, Some(workspaceId))))
+        config.copy(candidatePolicies = Vector.empty).admitC(initialize = true).isFaillure shouldBe true
+        val withoutReconnect = grants.filterNot(_.capability == managed.last.capability)
+        config.copy(grants = Map(owner -> withoutReconnect)).admitC(initialize = true).isFaillure shouldBe true
+        val plan = config.admitC(initialize = true).toOption.get
+        def configuredWithFileRuntime(selectedPlan: RuntimeProcessExecutionPlan): GitSpecFixture = {
+          val base = _configured(original, selectedPlan, driver)
+          val execution = org.goldenport.cncf.context.ExecutionContext.create()
+          val runtime = org.goldenport.cncf.context.GlobalRuntimeContext.create(
+            "managed-provider-spec", org.goldenport.cncf.config.RuntimeConfig.default,
+            org.goldenport.configuration.ResolvedConfiguration(org.goldenport.configuration.Configuration.empty,
+              org.goldenport.configuration.ConfigurationTrace.empty),
+            execution.observability, org.goldenport.cncf.path.AliasResolver.empty,
+            processdriver = Some(driver), processadmission = Some(selectedPlan.admission),
+            workspaceAdmission = selectedPlan.workspaceAdmissionOption)
+          val component = org.goldenport.cncf.component.Component.create(owner.name, owner,
+            org.goldenport.cncf.component.ComponentInstanceId.default(owner), org.goldenport.protocol.Protocol.empty)
+          val scope = org.goldenport.cncf.component.Component.Context(owner.name, runtime, component,
+            org.goldenport.cncf.component.ComponentOrigin.Unknown)
+            .createChildScope(org.goldenport.cncf.context.ScopeKind.Service, "git")
+            .createChildScope(org.goldenport.cncf.context.ScopeKind.Action, "execute")
+          val context = execution.withScope(scope)
+          base.copy(context = org.goldenport.cncf.context.ExecutionContext.withActionScope(context, context.scope))
+        }
+        val fixture = configuredWithFileRuntime(plan)
+        val head = _value(fixture, GitOperation.Head)
+        val aliasTarget = GitTarget(alias)
+        def root(context: org.goldenport.cncf.context.ExecutionContext) =
+          context.runtime.unitOfWorkInterpreter(UnitOfWorkOp.GitExec(aliasTarget, GitOperation.Root))
+        def sbt(context: org.goldenport.cncf.context.ExecutionContext) =
+          context.runtime.unitOfWorkInterpreter(UnitOfWorkOp.SbtExec(SbtTarget(alias), SbtOperation.Compile))
+        def file(context: org.goldenport.cncf.context.ExecutionContext) =
+          context.runtime.unitOfWorkInterpreter(UnitOfWorkOp.FileReadText(FileTarget(alias), WorkspaceFilePath.parseC("tracked.txt").toOption.get))
+        root(fixture.context).isFaillure shouldBe true
+        sbt(fixture.context).isFaillure shouldBe true
+        file(fixture.context).isFaillure shouldBe true
+        val created = GitExecutionSpecSupport.execute(fixture, GitOperation.CreateIdentifiedManagedWorktree(selection, head)).toOption.get
+        created.outcome shouldBe GitExecutionOutcome.Succeeded
+        val instance = created.valueC.toOption.get
+        root(fixture.context).isFaillure shouldBe true
+        val restarted = configuredWithFileRuntime(config.admitC(initialize = true).toOption.get)
+        root(restarted.context).isFaillure shouldBe true
+        SessionCandidateWorkspace.bindManagedC(fixture.context, alias, instance.copy(token = "a" * 64), head).isFaillure shouldBe true
+        SessionCandidateWorkspace.bindManagedC(fixture.context, alias, instance.copy(source = alias), head).isFaillure shouldBe true
+        SessionCandidateWorkspace.bindManagedC(fixture.context, alias, instance.copy(selection = selection.copy(
+          relativePath = WorkspaceRelativePath.parseC("other").toOption.get)), head).isFaillure shouldBe true
+        SessionCandidateWorkspace.bindManagedC(fixture.context, alias, instance.copy(selection = selection.copy(
+          branch = GitBranchName.parseC("wrong").toOption.get)), head).isFaillure shouldBe true
+        SessionCandidateWorkspace.bindManagedC(fixture.context, alias, instance, objectId).isFaillure shouldBe true
+        val bound = SessionCandidateWorkspace.bindManagedC(fixture.context, alias, instance, head).toOption.get
+        root(bound).toOption.get.valueC.toOption.get shouldBe parent.resolve("selected").toString
+        sbt(bound).toOption.get.processResult.termination shouldBe ProcessExecutionTermination.Exited(0)
+        val fileResult = file(bound)
+        withClue(s"FileReadText result: $fileResult") {
+          fileResult.isSuccess shouldBe true
+          fileResult.toOption.get.text shouldBe Some("fixture\n")
+        }
+        val gitFile = parent.resolve("selected/.git")
+        val admin = Paths.get(Files.readString(gitFile).trim.stripPrefix("gitdir: "))
+        val commonFile = admin.resolve("commondir")
+        val common = Files.readString(commonFile)
+        Files.writeString(commonFile, "..\n")
+        root(bound).isFaillure shouldBe true
+        sbt(bound).isFaillure shouldBe true
+        file(bound).isFaillure shouldBe true
+        Files.writeString(commonFile, common)
+        root(bound).isSuccess shouldBe true
+        val marker = admin.resolve("cncf-managed-instance")
+        val markerValue = Files.readString(marker)
+        Files.writeString(marker, "0123456789abcdef0123456789abcdef\n")
+        root(bound).isFaillure shouldBe true
+        Files.writeString(marker, markerValue)
+        val adminHead = admin.resolve("HEAD")
+        val branch = Files.readString(adminHead)
+        Files.writeString(adminHead, "ref: refs/heads/other\n")
+        root(bound).isFaillure shouldBe true
+        Files.writeString(adminHead, branch)
+        root(bound).isSuccess shouldBe true
+        val sourceMarker = original.checkout.resolve(".git")
+        val savedSourceMarker = original.checkout.resolve(".git-saved")
+        Files.move(sourceMarker, savedSourceMarker)
+        Files.createSymbolicLink(sourceMarker, savedSourceMarker)
+        try root(bound).isFaillure shouldBe true
+        finally { Files.delete(sourceMarker); Files.move(savedSourceMarker, sourceMarker) }
+        root(bound).isSuccess shouldBe true
+        Files.writeString(parent.resolve("selected/tracked.txt"), "next\n")
+        setup(parent.resolve("selected"), "add", "tracked.txt")
+        setup(parent.resolve("selected"), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "later")
+        root(bound).isSuccess shouldBe true
+        setup(parent.resolve("selected"), "reset", "--hard", head.value)
+        val retired = GitExecutionSpecSupport.execute(fixture, GitOperation.RetireManagedWorktree(instance, head)).toOption.get
+        retired.outcome shouldBe GitExecutionOutcome.Succeeded
+        root(bound).isFaillure shouldBe true
+        sbt(bound).isFaillure shouldBe true
+        file(bound).isFaillure shouldBe true
+        root(fixture.context).isFaillure shouldBe true
+        _value(fixture, GitOperation.ReconnectManagedWorktree(instance, head), "git") shouldBe GitManagedWorktreeReconnect.AbsentUnattributed
+        SessionCandidateWorkspace.bindManagedC(fixture.context, alias, instance, head).isFaillure shouldBe true
+        config.admitC(initialize = true).isSuccess shouldBe true
+        setup(original.checkout, "worktree", "add", "--", parent.resolve("selected").toString, "feature")
+        root(bound).isFaillure shouldBe true
+        SessionCandidateWorkspace.bindManagedC(fixture.context, alias, instance, head).isFaillure shouldBe true
+      } finally { driver.close(); original.close() }
+    }
+
     "create only the bound branch and reconnect by observation through the typed UoW" in {
       val driver = new LocalProcessExecutionDriver()
       val original = create(driver = Some(driver), baseOverride = Some(Paths.get(System.getProperty("java.io.tmpdir")).toRealPath()))

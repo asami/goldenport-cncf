@@ -289,6 +289,72 @@ private[cncf] object GitManagedWorktreeExecution {
     }
   } catch { case scala.util.control.NonFatal(_) => Consequence.stateConflict("Managed instance identity unavailable") }
 
+  /** Recheck the physical identity on every scoped use without launching Git. */
+  private[cncf] def verifyBoundC(source: org.goldenport.cncf.workspace.WorkspaceBinding,
+    parent: org.goldenport.cncf.workspace.WorkspaceBinding, destination: Path,
+    instance: GitManagedWorktreeInstance): Consequence[Unit] = try {
+    for {
+    sourceRoot <- source.workingDirectoryC
+    selected <- parent.resolveRelativeC(instance.selection.relativePath)
+    _ <- _require_c(selected == destination && Files.isDirectory(destination, LinkOption.NOFOLLOW_LINKS) &&
+      destination.toRealPath() == destination, "Managed provider root differs")
+    admin <- _link_c(destination.resolve(".git"), "gitdir: ")
+    _ <- _require_c(admin.getParent != null && admin.getParent.getFileName.toString == "worktrees",
+      "Managed provider administration differs")
+    common = admin.getParent.getParent
+    _ <- _require_c(common != null && admin.toRealPath() == admin && common.toRealPath() == common &&
+      Files.isRegularFile(admin.resolve("index"), LinkOption.NOFOLLOW_LINKS), "Managed provider administration unavailable")
+    back <- _link_c(admin.resolve("gitdir"), "")
+    _ <- _require_c(back == destination.resolve(".git"), "Managed provider backlink differs")
+    commonLink <- _link_c(admin.resolve("commondir"), "")
+    _ <- _require_c(commonLink == common, "Managed provider common directory differs")
+    sourceAdmin <- _source_admin_c(sourceRoot)
+    _ <- _require_c(sourceAdmin.toRealPath() == sourceAdmin, "Managed source administration differs")
+    sourceCommon <- if (Files.exists(sourceAdmin.resolve("commondir"), LinkOption.NOFOLLOW_LINKS))
+      _link_c(sourceAdmin.resolve("commondir"), "") else Consequence.success(sourceAdmin)
+    _ <- _require_c(sourceCommon == common, "Managed source common directory differs")
+    token <- _token_c(sourceRoot, destination, GitRepositoryDirectories(common, admin))
+    _ <- _require_c(token == instance.token, "Managed provider instance differs")
+    branch <- try {
+      val in = Files.newInputStream(admin.resolve("HEAD"), LinkOption.NOFOLLOW_LINKS)
+      val bytes = try in.readNBytes(4097) finally in.close()
+      if (bytes.length > 4096) Consequence.stateConflict("Managed provider HEAD is invalid")
+      else Consequence.success(new String(bytes, java.nio.charset.StandardCharsets.UTF_8))
+    } catch { case scala.util.control.NonFatal(_) => Consequence.stateConflict("Managed provider HEAD unavailable") }
+    _ <- _require_c(branch == s"ref: refs/heads/${instance.selection.branch.value}\n", "Managed provider branch differs")
+    _ <- source.workingDirectoryC.map(_ => ())
+    _ <- parent.workingDirectoryC.map(_ => ())
+    } yield ()
+  } catch { case scala.util.control.NonFatal(_) => Consequence.stateConflict("Managed provider identity unavailable") }
+
+  private def _source_admin_c(root: Path): Consequence[Path] = {
+    val marker = root.resolve(".git")
+    if (Files.isDirectory(marker, LinkOption.NOFOLLOW_LINKS)) Consequence.success(marker)
+    else _link_c(marker, "gitdir: ")
+  }
+
+  private[cncf] def boundGuardC(source: org.goldenport.cncf.workspace.WorkspaceBinding,
+    parent: org.goldenport.cncf.workspace.WorkspaceBinding, destination: Path,
+    instance: GitManagedWorktreeInstance): Consequence[() => Consequence[Unit]] = try {
+    for {
+      root <- source.workingDirectoryC
+      marker = root.resolve(".git")
+      attrs = Files.readAttributes(marker, classOf[java.nio.file.attribute.BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+      key <- Option(attrs.fileKey()).map(Consequence.success).getOrElse(Consequence.stateConflict("Managed source identity unavailable"))
+      admin <- _source_admin_c(root)
+      adminAttrs = Files.readAttributes(admin, classOf[java.nio.file.attribute.BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+      adminKey <- Option(adminAttrs.fileKey()).map(Consequence.success).getOrElse(Consequence.stateConflict("Managed source administration unavailable"))
+      _ <- verifyBoundC(source, parent, destination, instance)
+    } yield () => try {
+      val current = Files.readAttributes(marker, classOf[java.nio.file.attribute.BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+      val currentAdmin = _source_admin_c(root)
+      val sameAdmin = currentAdmin.toOption.contains(admin) &&
+        Option(Files.readAttributes(admin, classOf[java.nio.file.attribute.BasicFileAttributes], LinkOption.NOFOLLOW_LINKS).fileKey()).contains(adminKey)
+      if (Option(current.fileKey()).contains(key) && sameAdmin) verifyBoundC(source, parent, destination, instance)
+      else Consequence.stateConflict("Managed source identity changed")
+    } catch { case scala.util.control.NonFatal(_) => Consequence.stateConflict("Managed source identity unavailable") }
+  } catch { case scala.util.control.NonFatal(_) => Consequence.stateConflict("Managed source identity unavailable") }
+
   private def _stamp_c(dirs: GitRepositoryDirectories): Consequence[Unit] = try {
     val marker = dirs.worktree.resolve(_instance_marker)
     val value = java.util.UUID.randomUUID().toString.replace("-", "") + "\n"

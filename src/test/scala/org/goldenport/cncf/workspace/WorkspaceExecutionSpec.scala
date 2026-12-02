@@ -22,6 +22,30 @@ final class WorkspaceExecutionSpec extends AnyWordSpec with Matchers with GivenW
   private val _owner = ComponentId("org.goldenport.spec.WorkspaceOwner")
 
   "Shared logical workspace admission" should {
+    "keep a declared managed alias dormant whether its directory is present or absent" in {
+      val root = _root()
+      val source = WorkspaceId.parseC("source").toOption.get
+      val parent = WorkspaceId.parseC("parent").toOption.get
+      val alias = WorkspaceId.parseC("provider").toOption.get
+      val sourceRoot = Files.createDirectory(root.resolve("source"))
+      val parentRoot = Files.createDirectory(root.resolve("parent"))
+      val provider = parentRoot.resolve("selected")
+      val grants = Vector(source, parent, alias).map(x => WorkspaceGrant(_owner, x, WorkspacePermission.Manage))
+      val policy = SessionCandidateWorkspacePolicy(_owner, parent, alias, Some(source))
+      val roots = Vector(source -> sourceRoot, parent -> parentRoot, alias -> provider)
+      try {
+        val absent = WorkspaceExecutionAdmission.createC(roots, grants, Vector(policy)).toOption.get
+        val scope = _component(_runtime(absent), _owner)
+        absent.admitC(scope, alias, WorkspacePermission.ReadOnly).isFaillure shouldBe true
+        Files.createDirectory(provider)
+        val present = WorkspaceExecutionAdmission.createC(roots, grants, Vector(policy)).toOption.get
+        present.admitC(_component(_runtime(present), _owner), alias, WorkspacePermission.Manage).isFaillure shouldBe true
+        WorkspaceExecutionAdmission.createC(roots, grants, Vector.empty).isSuccess shouldBe true
+        Files.delete(provider)
+        WorkspaceExecutionAdmission.createC(roots, grants, Vector.empty).isFaillure shouldBe true
+      } finally _close(root)
+    }
+
     "recheck literal directory identity without following linked segments or a retargeted root" in {
       Given("a root alias with an ordinary literal-named nested directory, a file and a relative directory link")
       val root = _root()

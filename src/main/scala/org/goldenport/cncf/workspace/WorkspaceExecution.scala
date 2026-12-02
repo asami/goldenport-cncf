@@ -63,7 +63,8 @@ private[cncf] final case class WorkspaceGrant(
 private[cncf] final case class SessionCandidateWorkspacePolicy(
   componentId: ComponentId,
   parent: WorkspaceId,
-  alias: WorkspaceId
+  alias: WorkspaceId,
+  managedSource: Option[WorkspaceId] = None
 )
 
 /** One trusted binding, shared by semantic tools. Host paths never reach CAR data. */
@@ -71,21 +72,26 @@ private[cncf] final class WorkspaceBinding private (
   val workspaceId: WorkspaceId,
   private val _configured_root: Path,
   private val _canonical_root: Path,
-  private val _file_key: Option[AnyRef]
+  private val _file_key: Option[AnyRef],
+  private val _dormant: Boolean = false,
+  private val _guard: () => Consequence[Unit] = () => Consequence.unit
 ) {
   /** Recheck configured symlinks and the canonical directory identity before use. */
   def workingDirectoryC: Consequence[Path] =
-    try {
+    if (_dormant) WorkspaceBinding.unavailableC else try {
       val current = _configured_root.toRealPath()
       val attributes = Files.readAttributes(current, classOf[BasicFileAttributes])
       if (current == _canonical_root && attributes.isDirectory &&
         Option(attributes.fileKey()) == _file_key)
-        Consequence.success(_canonical_root)
+        _guard().map(_ => _canonical_root)
       else
         WorkspaceBinding.unavailableC
     } catch {
       case NonFatal(_) => WorkspaceBinding.unavailableC
     }
+
+  private[cncf] def isDormant: Boolean = _dormant
+  private[cncf] def configuredRoot: Path = _configured_root
 
   /** Resolution seam only; no file content is read, written or enumerated here. */
   def resolveRelativeC(path: WorkspaceRelativePath): Consequence[Path] =
@@ -150,6 +156,19 @@ private[cncf] object WorkspaceBinding {
       case NonFatal(_) => unavailableC
     }
 
+  def dormantC(workspaceId: WorkspaceId, root: Path): Consequence[WorkspaceBinding] =
+    if (root == null || !root.isAbsolute || root.normalize() != root) unavailableC
+    else Consequence.success(new WorkspaceBinding(workspaceId, root, root, None, true))
+
+  def guardedC(workspaceId: WorkspaceId, root: Path, guard: () => Consequence[Unit]): Consequence[WorkspaceBinding] =
+    createC(workspaceId, root).flatMap { binding =>
+      if (binding._file_key.isEmpty) unavailableC
+      else {
+        val result = new WorkspaceBinding(workspaceId, binding._configured_root, binding._canonical_root, binding._file_key, false, guard)
+        result.workingDirectoryC.map(_ => result)
+      }
+    }
+
   def unavailableC[A]: Consequence[A] =
     Consequence.argumentPolicyViolation(
       "workspace", "workspace.execution.root", "unchanged admitted directory", "unavailable"
@@ -161,10 +180,26 @@ private[cncf] final class WorkspaceExecutionAdmission private (
   private val _grants: Map[(ComponentId, WorkspaceId), WorkspacePermission],
   private val _candidate_policies: Vector[SessionCandidateWorkspacePolicy]
 ) {
+  private[cncf] def managedPolicyC(scope: ScopeContext, alias: WorkspaceId): Consequence[SessionCandidateWorkspacePolicy] = for {
+    owner <- WorkspaceExecutionAdmission.componentIdC(scope)
+    policy <- _candidate_policies.find(p => p.componentId == owner && p.alias == alias && p.managedSource.nonEmpty)
+      .map(Consequence.success).getOrElse(WorkspaceBinding.unavailableC)
+    _ <- grantC(scope, alias, WorkspacePermission.Manage)
+    _ <- grantC(scope, policy.parent, WorkspacePermission.Manage)
+    _ <- grantC(scope, policy.managedSource.get, WorkspacePermission.Manage)
+  } yield policy
+
+  private[cncf] def managedBindingC(scope: ScopeContext, policy: SessionCandidateWorkspacePolicy, binding: WorkspaceBinding): Consequence[WorkspaceExecutionAdmission] = for {
+    actual <- managedPolicyC(scope, policy.alias)
+    original <- bindingC(policy.alias)
+    _ <- if (actual == policy && original.isDormant && binding.workspaceId == policy.alias &&
+      binding.configuredRoot == original.configuredRoot) binding.workingDirectoryC.map(_ => ()) else WorkspaceBinding.unavailableC
+  } yield new WorkspaceExecutionAdmission(_bindings.updated(policy.alias, binding), _grants, _candidate_policies)
+
   private[cncf] def candidatePolicyC(scope: ScopeContext, parent: WorkspaceId,
     alias: WorkspaceId): Consequence[SessionCandidateWorkspacePolicy] = for {
     owner <- WorkspaceExecutionAdmission.componentIdC(scope)
-    policy <- _candidate_policies.find(x => x.componentId == owner && x.parent == parent && x.alias == alias)
+    policy <- _candidate_policies.find(x => x.componentId == owner && x.parent == parent && x.alias == alias && x.managedSource.isEmpty)
       .map(Consequence.success).getOrElse(Consequence.serviceUnavailable("Session candidate workspace host policy is not configured"))
     _ <- admitC(scope, parent, WorkspacePermission.Manage)
     _ <- admitC(scope, alias, WorkspacePermission.Manage)
@@ -188,6 +223,15 @@ private[cncf] final class WorkspaceExecutionAdmission private (
         "workspaceId", "workspace.execution.binding", "registered logical workspace", "unknown"
       )
     )
+
+  private[cncf] def grantC(scope: ScopeContext, workspaceId: WorkspaceId, permission: WorkspacePermission): Consequence[Unit] = for {
+    owner <- WorkspaceExecutionAdmission.componentIdC(scope)
+    _ <- _grants.get(owner -> workspaceId) match {
+      case Some(WorkspacePermission.Manage) => Consequence.unit
+      case Some(WorkspacePermission.ReadOnly) if permission == WorkspacePermission.ReadOnly => Consequence.unit
+      case _ => Consequence.argumentPolicyViolation("workspaceId", "workspace.execution.component-grant", "component workspace permission", "unapproved")
+    }
+  } yield ()
 
   def admitC(
     scope: ScopeContext,
@@ -221,7 +265,8 @@ private[cncf] object WorkspaceExecutionAdmission {
       roots.foldLeft(Consequence.success(Map.empty[WorkspaceId, WorkspaceBinding])) {
         case (acc, (id, root)) => for {
           bindings <- acc
-          binding <- WorkspaceBinding.createC(id, root)
+          binding <- if (candidatePolicies.exists(p => p.alias == id && p.managedSource.nonEmpty)) WorkspaceBinding.dormantC(id, root)
+            else WorkspaceBinding.createC(id, root)
         } yield bindings.updated(id, binding)
       }.map(bindings => new WorkspaceExecutionAdmission(
         bindings, grants.map(x => (x.componentId -> x.workspaceId) -> x.permission).toMap, candidatePolicies
@@ -247,7 +292,12 @@ private[cncf] object WorkspaceExecutionAdmission {
       p.parent == p.alias || !ids.contains(p.parent) || !ids.contains(p.alias) ||
       !grants.contains(WorkspaceGrant(p.componentId, p.parent, WorkspacePermission.Manage)) ||
       !grants.contains(WorkspaceGrant(p.componentId, p.alias, WorkspacePermission.Manage))) ||
-      candidatePolicies.map(p => (p.componentId, p.alias)).distinct.size != candidatePolicies.size)
+      candidatePolicies.map(p => (p.componentId, p.alias)).distinct.size != candidatePolicies.size ||
+      candidatePolicies.filter(_.managedSource.nonEmpty).exists(p =>
+        candidatePolicies.exists(q => (q != p && (q.alias == p.alias || q.parent == p.alias || q.managedSource.contains(p.alias))))) ||
+      candidatePolicies.exists(p => p.managedSource.nonEmpty && grants.exists(g => g.workspaceId == p.alias && g.componentId != p.componentId)) ||
+      candidatePolicies.exists(p => p.managedSource.exists(s => s == p.parent || s == p.alias || !ids.contains(s) ||
+        !grants.contains(WorkspaceGrant(p.componentId, s, WorkspacePermission.Manage)))))
       Consequence.configurationInvalid("Candidate workspace policy requires distinct registered parent and alias with component Manage grants")
     else Consequence.unit
   }

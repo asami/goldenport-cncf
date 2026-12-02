@@ -255,6 +255,76 @@ final class WorkspaceFirstUseInitializationSpec extends AnyWordSpec with Matcher
       }
     }
 
+    "start the selected host with an explicitly dormant managed provider before and after its removal" in _with_root { root =>
+      val source = root.resolve("source")
+      GitExecutionSpecSupport.setup(source, "init", "--initial-branch=main")
+      Files.writeString(source.resolve("tracked.txt"), "fixture\n")
+      GitExecutionSpecSupport.setup(source, "add", "tracked.txt")
+      GitExecutionSpecSupport.setup(source, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+        "commit", "-m", "fixture")
+      GitExecutionSpecSupport.setup(root, "init", "--bare", root.resolve("remote.git").toString)
+      GitExecutionSpecSupport.setup(source, "remote", "add", "origin", root.resolve("remote.git").toString)
+      GitExecutionSpecSupport.setup(source, "push", "origin", "main:refs/heads/main")
+      val parent = Files.createDirectory(root.resolve("provider-parent"))
+      val selection = GitManagedWorktreeSelection(_parent, _take(WorkspaceRelativePath.parseC("provider")),
+        _take(GitBranchName.parseC("feature")))
+      val base = _declaration(root)
+      val managed = Vector(GitOperationKind.CreateManagedWorktree, GitOperationKind.ReconnectManagedWorktree,
+        GitOperationKind.RetireManagedWorktree).map { kind =>
+        GitExecutionSpecSupport.declaration(kind, root.resolve("remote.git").toString).copy(managedWorktree = Some(selection))
+      }
+      val declaration = base.copy(
+        grants = Map(_owner -> (base.grants(_owner) ++ managed.map(x => ProcessExecutionGrant(x.capability)))),
+        workspaceDeclarations = Vector(WorkspaceRuntimeDeclaration(_source, root.resolve("source")),
+          WorkspaceRuntimeDeclaration(_parent, parent), WorkspaceRuntimeDeclaration(_alias, parent.resolve("provider"))),
+        gitDeclarations = base.gitDeclarations ++ managed,
+        candidatePolicies = Vector(SessionCandidateWorkspacePolicy(_owner, _parent, _alias, Some(_source))),
+        workspaceInitializations = Vector.empty)
+      val directory = Files.createDirectory(root.resolve(".textus"))
+      Files.createDirectory(root.resolve(".cncf"))
+      Files.writeString(directory.resolve("config.json"), Json.obj(_key -> Json.fromString(_wire(declaration))).noSpaces)
+      val arguments = _arguments(root)
+      val runtime = new CncfRuntime()
+      val subsystem = _take(runtime.initializeForEmbedding(root, arguments))
+      val (instance, head) = try {
+        val baseContext = _context(subsystem.globalRuntimeContext)
+        val context = ExecutionContext.withActionScope(baseContext, baseContext.scope)
+        def aliasRoot(c: ExecutionContext) = c.runtime.unitOfWorkInterpreter(UnitOfWorkOp.GitExec(GitTarget(_alias), GitOperation.Root))
+        aliasRoot(context).isFaillure shouldBe true
+        val headResult = _run(context, UnitOfWorkOp.GitExec(GitTarget(_source), GitOperation.Head))
+        val selectedHead = _take(headResult.valueC)
+        val creation = _run(context, UnitOfWorkOp.GitExec(GitTarget(_source),
+          GitOperation.CreateIdentifiedManagedWorktree(selection, selectedHead)))
+        creation.outcome shouldBe GitExecutionOutcome.Succeeded
+        creation.processResult.termination shouldBe ProcessExecutionTermination.Exited(0)
+        val selectedInstance = _take(creation.valueC)
+        aliasRoot(context).isFaillure shouldBe true
+        val bound = _take(SessionCandidateWorkspace.bindManagedC(context, _alias, selectedInstance, selectedHead))
+        _take(_run(bound, UnitOfWorkOp.GitExec(GitTarget(_alias), GitOperation.Root)).valueC) shouldBe
+          parent.resolve("provider").toString
+        _run(bound, UnitOfWorkOp.FileReadText(FileTarget(_alias),
+          _take(WorkspaceFilePath.parseC("tracked.txt")))).text shouldBe Some("fixture\n")
+        aliasRoot(context).isFaillure shouldBe true
+        val retirement = _run(context, UnitOfWorkOp.GitExec(GitTarget(_source),
+          GitOperation.RetireManagedWorktree(selectedInstance, selectedHead)))
+        retirement.outcome shouldBe GitExecutionOutcome.Succeeded
+        retirement.processResult.termination shouldBe ProcessExecutionTermination.Exited(0)
+        aliasRoot(bound).isFaillure shouldBe true
+        aliasRoot(context).isFaillure shouldBe true
+        (selectedInstance, selectedHead)
+      } finally { Subsystem.shutdownOwned(subsystem); runtime.closeEmbedding() }
+      val restartedRuntime = new CncfRuntime()
+      val restarted = _take(restartedRuntime.initializeForEmbedding(root, arguments))
+      try {
+        val baseContext = _context(restarted.globalRuntimeContext)
+        val context = ExecutionContext.withActionScope(baseContext, baseContext.scope)
+        val reconnect = _run(context, UnitOfWorkOp.GitExec(GitTarget(_source),
+          GitOperation.ReconnectManagedWorktree(instance, head)))
+        _take(reconnect.valueC) shouldBe GitManagedWorktreeReconnect.AbsentUnattributed
+        context.runtime.unitOfWorkInterpreter(UnitOfWorkOp.GitExec(GitTarget(_alias), GitOperation.Root)).isFaillure shouldBe true
+      } finally { Subsystem.shutdownOwned(restarted); restartedRuntime.closeEmbedding() }
+    }
+
     "enter the public runtime lifecycle and retain native Session candidate and Git Root and Head behavior" in _with_root { root =>
       Given("a trusted selected file whose V8 parent and alias roots are absent")
       val directory = Files.createDirectory(root.resolve(".textus"))

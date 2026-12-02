@@ -77,7 +77,7 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
               else Right(Vector.empty[GitRepositoryRuntimeDeclaration])
             checks <- if (Set(SCHEMA_V6, SCHEMA_V7, SCHEMA_V8).contains(schema)) _array(root, "validationChecks").flatMap(xs => _sequence(xs.map(_validation_check)))
               else Right(Vector.empty[ValidationCheckRuntimeDeclaration])
-            candidates <- if (Set(SCHEMA_V7, SCHEMA_V8).contains(schema)) _array(root, "sessionCandidateWorkspaces").flatMap(xs => _sequence(xs.map(_candidate_policy)))
+            candidates <- if (Set(SCHEMA_V7, SCHEMA_V8).contains(schema)) _array(root, "sessionCandidateWorkspaces").flatMap(xs => _sequence(xs.map(x => _candidate_policy(x, schema == SCHEMA_V8))))
               else Right(Vector.empty[SessionCandidateWorkspacePolicy])
             initializations <- if (schema == SCHEMA_V8)
               _array(root, "workspaceInitializations").flatMap(xs => _sequence(xs.map(_workspace_initialization)))
@@ -130,8 +130,11 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
     val checksroot = if (Set(SCHEMA_V6, SCHEMA_V7, SCHEMA_V8).contains(plan.schemaVersion))
       repositoryroot.mapObject(_.add("validationChecks", Json.fromValues(plan.validationCheckDeclarations.map(_validation_check_json)))) else repositoryroot
     val candidatesroot = if (Set(SCHEMA_V7, SCHEMA_V8).contains(plan.schemaVersion)) checksroot.mapObject(_.add("sessionCandidateWorkspaces",
-      Json.fromValues(plan.candidatePolicies.map(x => Json.obj("componentId" -> Json.fromString(x.componentId.name),
-        "parent" -> Json.fromString(x.parent.print), "alias" -> Json.fromString(x.alias.print)))))) else checksroot
+      Json.fromValues(plan.candidatePolicies.map { x =>
+        val base = Json.obj("componentId" -> Json.fromString(x.componentId.name),
+          "parent" -> Json.fromString(x.parent.print), "alias" -> Json.fromString(x.alias.print))
+        x.managedSource.fold(base)(id => base.mapObject(_.add("managedSource", Json.fromString(id.print))))
+      }))) else checksroot
     val root = if (plan.schemaVersion == SCHEMA_V8) candidatesroot.mapObject(_.add("workspaceInitializations",
       Json.fromValues(plan.workspaceInitializations.map(_workspace_initialization_json)))) else candidatesroot
     val declared = _map_io_limits(root, (name, index, limits) =>
@@ -165,15 +168,20 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
     "alias" -> Json.fromString(value.alias.print), "parentPath" -> Json.fromString(value.parentPath.value),
     "aliasPath" -> Json.fromString(value.aliasPath.value))
 
-  private def _candidate_policy(json: Json): Either[String, SessionCandidateWorkspacePolicy] = for {
-    obj <- _fields(json, Set("componentId", "parent", "alias"))
+  private def _candidate_policy(json: Json, managedAllowed: Boolean): Either[String, SessionCandidateWorkspacePolicy] = {
+    val hasManaged = json.asObject.exists(_.contains("managedSource"))
+    for {
+    _ <- Either.cond(!hasManaged || managedAllowed, (), "Managed provider requires V8")
+    obj <- _fields(json, Set("componentId", "parent", "alias") ++ (if (hasManaged) Set("managedSource") else Set.empty[String]))
     ownertext <- _string(obj, "componentId")
     owner <- _valid(ComponentId.parseC(ownertext))
     parenttext <- _string(obj, "parent")
     parent <- _valid(WorkspaceId.parseC(parenttext))
     aliastext <- _string(obj, "alias")
     alias <- _valid(WorkspaceId.parseC(aliastext))
-  } yield SessionCandidateWorkspacePolicy(owner, parent, alias)
+    source <- if (hasManaged) _string(obj, "managedSource").flatMap(x => _valid(WorkspaceId.parseC(x))).map(Some(_)) else Right(None)
+    } yield SessionCandidateWorkspacePolicy(owner, parent, alias, source)
+  }
 
   def resolveIoDefaultsC(plan: RuntimeProcessExecutionPlan, commonBytes: Long): Consequence[RuntimeProcessExecutionPlan] =
     resolveDeclarationIoDefaultsC(RuntimeProcessExecutionPlanDeclaration.fromPlan(plan), commonBytes)

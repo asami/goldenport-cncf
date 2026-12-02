@@ -282,6 +282,33 @@ private[cncf] object RuntimeProcessExecutionPlan {
     }).groupBy(x => x.target -> x.selectionId).values.forall(_.map(_.selectedPaths).distinct.size == 1))
       Consequence.unit else Consequence.configurationInvalid("Git selection declarations require identical ordered selected paths for each workspace and selection ID")
     _ <- WorkspaceExecutionAdmission.validateDeclarationsC(workspacedeclarations.map(x => x.identity -> x.root), workspacegrants, candidatepolicies)
+    _ <- candidatepolicies.filter(_.managedSource.nonEmpty).foldLeft(Consequence.unit) { (prior, managed) => prior.flatMap { _ =>
+      val roots = workspacedeclarations.map(x => x.identity -> x.root).toMap
+      val source = managed.managedSource.get
+      val matches = allgit.filter(g => g.target == source && g.managedWorktree.exists { selection =>
+        selection.destination == managed.parent && roots.get(managed.parent).exists(parent =>
+          roots.get(managed.alias).contains(parent.resolve(selection.relativePath.value).normalize()))
+      })
+      val selections = matches.flatMap(_.managedWorktree).distinct
+      val allowed = effectivegrants.getOrElse(managed.componentId, Vector.empty).map(_.capability).toSet
+      val physical = try {
+        val parent = roots(managed.parent).toRealPath()
+        val sourceRoot = roots(source).toRealPath()
+        parent == roots(managed.parent) && !parent.startsWith(sourceRoot) && !sourceRoot.startsWith(parent)
+      } catch { case NonFatal(_) => false }
+      val valid = physical && schema == RuntimeProcessExecutionPlanCodec.SCHEMA_V8 && selections.size == 1 &&
+        matches.exists(g => g.operation == GitOperationKind.ReconnectManagedWorktree && allowed.contains(g.capability)) &&
+        !validationchecks.exists(_.target == managed.alias) &&
+        !declaration.workspaceInitializations.exists(x => x.alias == managed.alias || x.parent == managed.alias) &&
+        roots.get(managed.alias).exists(a => roots.forall { case (id, root) =>
+          if (id == managed.alias || id == managed.parent) true
+          else try {
+            val actual = root.toRealPath()
+            !a.startsWith(actual) && !actual.startsWith(a) && !a.startsWith(root) && !root.startsWith(a)
+          } catch { case NonFatal(_) => false }
+        })
+      if (valid) Consequence.unit else Consequence.configurationInvalid("Invalid managed provider source, alias, selection or grant")
+    } }
     _ <- if ((sbtdeclarations.map(_.target) ++ allgit.map(_.target) ++ validationchecks.map(_.target))
         .forall(id => workspacedeclarations.exists(_.identity == id))) Consequence.unit
       else Consequence.argumentPolicyViolation("workspaceId", "workspace.execution.binding", "registered logical workspace", "unknown")
@@ -349,8 +376,15 @@ private[cncf] object RuntimeProcessExecutionPlan {
     for {
       workspace <- WorkspaceExecutionAdmission.createC(declaration.workspaceDeclarations.map(x => x.identity -> x.root),
         declaration.workspaceGrants, declaration.candidatePolicies)
-      sbt <- _bind_c_(prepared.sbt, workspace, (program: PreparedSbtProgram, binding: WorkspaceBinding) => program.bindC(binding))
-      git <- _bind_c_(prepared.git, workspace, (program: PreparedGitProgram, binding: WorkspaceBinding) => program.bindC(binding))
+      sbt <- _bind_c_(prepared.sbt, workspace, (program: PreparedSbtProgram, binding: WorkspaceBinding) =>
+        if (!binding.isDormant) program.bindC(binding)
+        else Consequence.success(ProcessProgramDefinition.bindPrepared(program.definition,
+          sbt = Some(SbtProgramMetadata(binding, program.operation, program.testclasses,
+            validationMode = program.validationmode, discovery = program.discovery,
+            discoveredTests = program.discoveredtests, lintEnabled = program.lintenabled)))))
+      git <- _bind_c_(prepared.git, workspace, (program: PreparedGitProgram, binding: WorkspaceBinding) =>
+        if (!binding.isDormant) program.bindC(binding)
+        else Consequence.success(ProcessProgramDefinition.bindPrepared(program.definition, git = Some(program.parameters.bind(binding)))))
       checks <- _bind_c_(prepared.checks, workspace, (program: PreparedValidationCheckProgram, binding: WorkspaceBinding) => program.bindC(binding))
       policy <- ProcessExecutionPolicy.createC(declaration.programs ++ sbt ++ git ++ checks)
       admission <- ProcessExecutionAdmission.forComponentsC(policy, prepared.effectivegrants)

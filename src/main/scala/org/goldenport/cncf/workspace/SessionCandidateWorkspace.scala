@@ -7,7 +7,7 @@ import scala.util.control.NonFatal
 import org.goldenport.Consequence
 import org.goldenport.cncf.component.ComponentId
 import org.goldenport.cncf.context.{ExecutionContext, ScopeContext}
-import org.goldenport.cncf.processexecution.{GitExecutionOutcome, GitExecutionResult, GitObjectId, GitOperation, GitPath, GitRepositoryDirectories, GitTarget, ProcessExecutionTermination}
+import org.goldenport.cncf.processexecution.{GitExecutionOutcome, GitExecutionResult, GitManagedWorktreeExecution, GitManagedWorktreeInstance, GitManagedWorktreeReconnect, GitObjectId, GitOperation, GitPath, GitRepositoryDirectories, GitTarget, ProcessExecutionTermination}
 import org.goldenport.cncf.unitofwork.UnitOfWorkOp
 
 /*
@@ -59,6 +59,39 @@ final case class SessionCandidateWorkspaceObservation(
 )
 
 object SessionCandidateWorkspace {
+  /** Bind a configured provider only after a fresh typed identity observation.
+    * The returned context is scoped; the original host remains dormant.
+    */
+  def bindManagedC(context: ExecutionContext, alias: WorkspaceId, instance: GitManagedWorktreeInstance,
+    expected: GitObjectId): Consequence[ExecutionContext] = for {
+    _ <- if (context != null && instance != null && instance.selection != null && expected != null) Consequence.unit else _invalid_c
+    admission <- _admission_c(context)
+    scope = context.cncfCore.scope
+    policy <- admission.managedPolicyC(scope, alias)
+    _ <- if (policy.managedSource.contains(instance.source) && policy.parent == instance.selection.destination)
+      Consequence.unit else _invalid_c
+    original <- admission.bindingC(alias)
+    _ <- if (original.isDormant) Consequence.unit else _invalid_c
+    source <- admission.admitC(scope, instance.source, WorkspacePermission.Manage)
+    parent <- admission.admitC(scope, policy.parent, WorkspacePermission.Manage)
+    selected <- parent.resolveRelativeC(instance.selection.relativePath)
+    _ <- if (selected == original.configuredRoot) Consequence.unit else _invalid_c
+    operation = GitOperation.ReconnectManagedWorktree(instance, expected)
+    result <- context.runtime.unitOfWorkInterpreter(UnitOfWorkOp.GitExec(GitTarget(instance.source), operation))
+    _ <- if (result.outcome == GitExecutionOutcome.Succeeded &&
+      result.value.contains(GitManagedWorktreeReconnect.Present(instance)) && result.processResult != null &&
+      result.processResult.termination == ProcessExecutionTermination.Exited(0)) Consequence.unit
+      else Consequence.stateConflict("Managed provider identity is not confirmed")
+    guard <- GitManagedWorktreeExecution.boundGuardC(source, parent, selected, instance)
+    binding <- WorkspaceBinding.guardedC(alias, selected, guard)
+    workspace <- admission.managedBindingC(scope, policy, binding)
+    process <- scope.processExecutionAdmissionOption.map(Consequence.success)
+      .getOrElse(Consequence.serviceUnavailable("Managed provider process admission is not configured"))
+    selectedProcess <- process.rebindWorkspaceC(original, binding)
+    scoped = ScopeContext.Instance(scope.core.copy(parent = Some(scope),
+      workspaceExecutionAdmissionOption = Some(workspace), processExecutionAdmissionOption = Some(selectedProcess)))
+  } yield ExecutionContext.withActionScope(context, scoped)
+
   /** Allocate exclusively under the configured parent; existing candidates are never adopted here. */
   private[cncf] def prepareC(context: ExecutionContext, source: WorkspaceId, parent: WorkspaceId, alias: WorkspaceId,
     session: String, candidate: String): Consequence[SessionCandidateWorkspaceSelection] = for {
