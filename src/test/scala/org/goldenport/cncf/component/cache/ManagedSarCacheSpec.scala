@@ -11,7 +11,8 @@ import org.goldenport.Consequence
 
 /** Local SAR composition and immutable replacement contracts.
   * @since   Oct. 21, 2026
-  * @version Oct. 22, 2026
+  *  version Oct. 22, 2026
+  * @version Dec.  2, 2026
   */
 class ManagedSarCacheSpec extends AnyWordSpec with Matchers with GivenWhenThen {
   import ManagedCarCacheFixture.{withCacheFixture, runtime, fileIdentity, Holder}
@@ -340,7 +341,9 @@ class ManagedSarCacheSpec extends AnyWordSpec with Matchers with GivenWhenThen {
       "E10 retire embedded originals beyond the scan limit while retaining live trees and current aliases" must afterWord("in spec:car-sar-cache-management, example:E10, rules:C2.1,C3,C4, phase:116") {
         "reconcile the replaced parent's dependents independently of unrelated metadata" in {
           Given("Spec: docs/spec/car-sar-cache-management.md; Rules: C2.1,C3,C4; Example: E10; a packed child with generated alias histories and unrelated pending metadata beyond a one-entry scan")
-          val property = Prop.forAllNoShrink(Gen.oneOf(true, false)) { aliased => withCacheFixture { root =>
+          When("replacement reconciles the parent's embedded children with and without another current alias")
+          Vector((false, false), (true, false), (true, true)).foreach { scenario => withClue(s"scenario=$scenario: ") { withCacheFixture { root =>
+            val (aliased, holdSource) = scenario
             val sar = archive(root.resolve("fixture-SNAPSHOT.sar"), root, true, "old")
             val cache = new ManagedArchiveCache(ManagedCachePolicy(root.resolve("cache"), collectionMaxEntries = 1))
             val protocol = new ManagedGenerationSelection(cache.root, cache.policy)
@@ -369,9 +372,13 @@ class ManagedSarCacheSpec extends AnyWordSpec with Matchers with GivenWhenThen {
                 Files.isRegularFile(original) shouldBe aliased
                 if (aliased) {
                   // The independent coordinate remains authoritative until its own switch.
-                  ManagedCarCacheFixture.archive(aliaspath, root, "replacement alias")
-                  val replacement = cache.acquireCarC(aliaspath).TAKE
-                  replacement.close()
+                  val heldSource = if (holdSource) Some(cache.acquireSourceC(aliaspath).TAKE) else None
+                  try {
+                    ManagedCarCacheFixture.archive(aliaspath, root, "replacement alias")
+                    val replacement = cache.acquireCarC(aliaspath).TAKE
+                    replacement.close()
+                    if (holdSource) Files.isRegularFile(original) shouldBe true
+                  } finally heldSource.foreach(_.close())
                   Files.exists(original) shouldBe false
                   Files.isDirectory(child.root) shouldBe true
                 }
@@ -382,11 +389,81 @@ class ManagedSarCacheSpec extends AnyWordSpec with Matchers with GivenWhenThen {
               Files.exists(child.root) shouldBe false
               true
             } finally { childlease.foreach(_.close()); parent.close(); alias.foreach(_.close()) }
-          } }
-          When("replacement reconciles the parent's embedded children with and without another current alias")
-          val checked = Test.check(Test.Parameters.default.withMinSuccessfulTests(8).withWorkers(1), property)
+          } } }
           Then("each unused old child original disappears immediately while its leased tree and other current aliases survive")
-          withClue(checked.toString)(checked.passed shouldBe true)
+        }
+
+        "retain uncertain or failed embedded-source retirement for a protected retry" in {
+          Given("a shared embedded and local CAR generation with both source and automatic extraction retirement records")
+          Vector("missing-reference", "malformed-reference", "missing-parent", "malformed-parent", "delete-failure", "automatic-only").foreach { scenario =>
+            withClue(s"scenario=$scenario: ") { withCacheFixture { root =>
+              val sar = archive(root.resolve("fixture-SNAPSHOT.sar"), root, true, "old")
+              val cache = new ManagedArchiveCache(ManagedCachePolicy(root.resolve("cache"), collectionMaxEntries = 1))
+              val protocol = new ManagedGenerationSelection(cache.root, cache.policy)
+              val parent = cache.acquireSarC(sar).TAKE
+              val aliaspath = Files.copy(parent.value.carArtifacts.head, root.resolve("alias.car"))
+              val alias = cache.acquireCarC(aliaspath).TAKE
+              var childlease: Option[AutoCloseable] = None
+              cache.withRetainedEmbeddedCarC(parent.value.carArtifacts.head, parent.generation.source,
+                lease => { childlease = Some(lease); Consequence.success(()) })(value => Consequence.success(value)).TAKE
+              val held = cache.acquireSourceC(aliaspath).TAKE
+              val generation = held.generation
+              val original = held.path
+              val metadata = cache.root.resolve("metadata/generations")
+              val sourceMetadata = metadata.resolve(generation.key)
+              val pending = sourceMetadata.resolve("retirement.json")
+              val reference = sourceMetadata.resolve("references").resolve(protocol.coordinate(sar, ArchiveKind.Sar))
+              val link = metadata.resolve(parent.generation.source.key).resolve("dependents").resolve(generation.key)
+              val entry = original.getParent.resolve("entry.json")
+              val referenceBytes = Files.readAllBytes(reference)
+              val linkBytes = Files.readAllBytes(link)
+              val entryBytes = Files.readAllBytes(entry)
+              try {
+                alias.close()
+                ManagedCarCacheFixture.archive(aliaspath, root, "replacement alias")
+                val nextAlias = cache.acquireCarC(aliaspath).TAKE
+                nextAlias.close()
+                Files.isRegularFile(metadata.resolve(ExtractionGeneration(generation).key).resolve("automatic-car.json")) shouldBe true
+                parent.close()
+                replace(sar, root, true, "new")
+                val fresh = cache.acquireSarC(sar).TAKE
+                fresh.close()
+                Files.isRegularFile(pending) shouldBe true
+                scenario match {
+                  case "missing-reference" => Files.delete(reference)
+                  case "malformed-reference" => Files.writeString(reference, "{")
+                  case "missing-parent" => Files.delete(link)
+                  case "malformed-parent" => Files.writeString(link, "{")
+                  case "delete-failure" =>
+                    Files.delete(entry)
+                    Files.createDirectory(entry)
+                    Files.writeString(entry.resolve("blocker"), "block deletion")
+                  case "automatic-only" => Files.delete(pending)
+                }
+                When("the held source is released with the specified obstruction")
+                held.close()
+                Then("the source remains and its independently authorized pending record is retained when present")
+                Files.isRegularFile(original) shouldBe true
+                Files.isRegularFile(pending) shouldBe (scenario != "automatic-only")
+                scenario match {
+                  case "missing-reference" | "malformed-reference" => Files.write(reference, referenceBytes)
+                  case "missing-parent" | "malformed-parent" => Files.write(link, linkBytes)
+                  case "delete-failure" =>
+                    Files.delete(entry.resolve("blocker"))
+                    Files.delete(entry)
+                    Files.write(entry, entryBytes)
+                  case "automatic-only" => protocol.markRetired(generation)
+                }
+                When("the exact generation is acquired and released after restoring the missing proof or removing the failure")
+                val retry = cache.acquireSourceC(original).TAKE
+                retry.generation shouldBe generation
+                retry.close()
+                Then("the protected embedded-source retry removes the original and its pending record")
+                Files.exists(original) shouldBe false
+                Files.exists(pending) shouldBe false
+              } finally { held.close(); childlease.foreach(_.close()); alias.close(); parent.close() }
+            } }
+          }
         }
       }
     }

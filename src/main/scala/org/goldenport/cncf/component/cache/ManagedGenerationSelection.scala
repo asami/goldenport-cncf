@@ -13,7 +13,8 @@ import io.circe.parser.parse
   * References are conservative: only a protected current pointer proves liveness.
   * @since   Oct. 21, 2026
   *  version Oct. 22, 2026
-  * @version Nov. 30, 2026
+  *  version Nov. 30, 2026
+  * @version Dec.  2, 2026
   */
 private[cache] final class ManagedGenerationSelection(root: Path, policy: ManagedCachePolicy, files: ManagedCacheFiles = ManagedCacheFiles) {
   import ManagedGenerationSelection.Selection
@@ -249,11 +250,54 @@ private[cache] final class ManagedGenerationSelection(root: Path, policy: Manage
     ()
   }
 
+  /** Reconcile a child source only when its locked references establish an
+    * embedded SAR relationship. A local CAR retirement record is not proof.
+    */
+  def collectEmbeddedSourceRetired(source: SourceGeneration, delete: () => Unit): Unit = {
+    if (source.kind != ArchiveKind.Car) return
+    try _collectProtected(source, false, false) { (current, pending, references) =>
+      if (current || !pending) false else {
+      val directory = _metadata(source.key).resolve("references")
+      val entries = if (Files.isDirectory(directory))
+        Using.resource(Files.list(directory))(_.iterator().asScala.toVector) else Vector.empty
+      val validEntries = entries.nonEmpty && entries.forall(path =>
+        path.getFileName.toString.matches("[0-9a-f]{64}") &&
+          Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) &&
+        entries.map(_.getFileName.toString).sorted == references
+      val keys = if (validEntries) entries.flatMap { path =>
+        val values = parse(Files.readString(path)).fold(throw _, identity).hcursor
+          .get[Vector[String]]("sources").fold(throw _, identity)
+        require(values.nonEmpty && values.forall(_.matches("source-(car|sar)-[0-9a-f]{64}")))
+        values
+      } else Vector.empty
+      val parents = keys.filter(_.startsWith("source-sar-")).distinct
+      val embedded = parents.nonEmpty && parents.forall { key =>
+        val parent = SourceGeneration(ArchiveKind.Sar, key.stripPrefix("source-sar-"))
+        val link = _metadata(parent.key).resolve("dependents").resolve(source.key)
+        if (!Files.isRegularFile(link, java.nio.file.LinkOption.NOFOLLOW_LINKS)) false
+        else {
+          val cursor = parse(Files.readString(link)).fold(throw _, identity).hcursor
+          cursor.get[String]("kind").contains(source.kind.directory) &&
+            cursor.get[String]("digest").contains(source.digest)
+        }
+      }
+      if (validEntries && embedded) { delete(); true } else false
+      }
+    } catch { case NonFatal(_) => () }
+    ()
+  }
+
   /** Coordinate-before-generation protection is shared by retirement and policy
     * collection. Dry-run executes the same checks without changing metadata.
     */
   def collectProtected(source: SourceGeneration, extracted: Boolean, dryRun: Boolean)(
     use: (Boolean, Boolean) => Boolean
+  ): Boolean = _collectProtected(source, extracted, dryRun) { (current, pending, _) =>
+    use(current, pending)
+  }
+
+  private def _collectProtected(source: SourceGeneration, extracted: Boolean, dryRun: Boolean)(
+    use: (Boolean, Boolean, Vector[String]) => Boolean
   ): Boolean = {
     val key = if (extracted) ExtractionGeneration(source).key else source.key
     val pending = _metadata(key).resolve("retirement.json")
@@ -273,7 +317,7 @@ private[cache] final class ManagedGenerationSelection(root: Path, policy: Manage
           if (_references(key) == references) {
             acquired = true
             val current = references.exists(coordinate => _is_current_reference(key, coordinate))
-            if (use(current, Files.isRegularFile(pending)) && !dryRun) Files.deleteIfExists(pending)
+            if (use(current, Files.isRegularFile(pending), references) && !dryRun) Files.deleteIfExists(pending)
           }
         } catch {
           case NonFatal(error) =>

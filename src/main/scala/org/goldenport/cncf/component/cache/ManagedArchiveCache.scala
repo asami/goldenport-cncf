@@ -19,7 +19,8 @@ import org.goldenport.cncf.component.{CarExtracted, CarExtractor, SarExtracted, 
   * This owns neither repository resolution nor runtime shutdown.
   * @since   Oct. 21, 2026
   *  version Oct. 22, 2026
-  * @version Nov. 30, 2026
+  *  version Nov. 30, 2026
+  * @version Dec.  2, 2026
   */
 final class ManagedArchiveCache private[cache] (
   val policy: ManagedCachePolicy,
@@ -219,7 +220,9 @@ final class ManagedArchiveCache private[cache] (
         if (_complete_()) {
           Files.setLastModifiedTime(destination.resolve("entry.json"), FileTime.fromMillis(System.currentTimeMillis()))
           retained = true
-          return new SourceLease(generation, body, () => { pin.close(); _collect_retired(generation) })
+          return new SourceLease(generation, body, () => {
+            pin.close(); _collect_embedded_source(generation); _collect_retired(generation)
+          })
         }
       } finally if (!retained) pin.close()
       ManagedCacheLocks.tryAcquire(_lock(generation.key), shared = false) match {
@@ -314,7 +317,7 @@ final class ManagedArchiveCache private[cache] (
           case Some((selection, pin)) =>
             expected = Some(selection)
             new SourceLease(selection.source, _source(selection.source).resolve("archive" + kind.suffix),
-              () => { pin.close(); _collect_retired(selection.source) })
+              () => { pin.close(); _collect_embedded_source(selection.source); _collect_retired(selection.source) })
           case None => _acquire_source(archive, kind).TAKE
         }
         ManagedArchiveCache.withAcquisitionCleanup { cleanup =>
@@ -337,6 +340,9 @@ final class ManagedArchiveCache private[cache] (
             prepared.close()
           }
           source.close()
+          if (committed && local) expected.filterNot(_.source == source.generation).foreach { value =>
+            _collect_embedded_source(value.source)
+          }
           expected.filterNot(_.source == source.generation).filter(_ => !local).foreach { value =>
             _collect_retired(value.source)
             _selection.dependentSources(value.source).foreach(_collect_retired)
@@ -489,6 +495,13 @@ final class ManagedArchiveCache private[cache] (
       _remove_payload(directory)
     })
   }
+
+  private def _collect_embedded_source(source: SourceGeneration): Unit =
+    _selection.collectEmbeddedSourceRetired(source, () => {
+      val directory = _source(source)
+      Files.deleteIfExists(directory.resolve("entry.json"))
+      _remove_payload(directory)
+    })
 
   private def _retire_car_extraction(source: SourceGeneration): CacheCollectionEntry = {
     val generation = ExtractionGeneration(source)
