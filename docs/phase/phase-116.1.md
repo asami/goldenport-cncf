@@ -1,8 +1,9 @@
 # Phase 116.1 — Bounded automatic retirement of local CAR expansions
 
-status=planned
+status=closed
 planned_at=2026-11-24
-execution_started=false
+execution_started=true
+closed_at=2026-12-02
 owner=CNCF
 
 Depends on [closed Phase 116](phase-116.md). Progress: [Phase 116.1 checklist](phase-116.1-checklist.md).
@@ -58,4 +59,8 @@ A later isolated launcher qualification used the installed launcher (SHA-256 `4c
 
 The initial, alternate, replacement and retained-source rebuild runs exited 0. Corrupt publication exited 1. This fixture recorded both the old bytes and selection unchanged after failure. Its report recorded 20,944 payload bytes reclaimed, with 21,123 bytes including metadata removed; the independently selected alternate retained 45,705 bytes. The retained source was 21,440 bytes and the local reconstruction was 21,123 bytes. The reconstructed file digests matched. After reconstruction the original payload was reported retained as an independently current selection. The fixture and its full observations are retained in `61-step3-launcher/launcher-qualification.json` (SHA-256 `ccf0ad3d0a8b05c571e650b6f299404b6971a6ac23bd6bfdce2f5500e8a3d684`). Native execution evidence is `61-step3-launcher/launcher-native-evidence.json` (SHA-256 `069a57105754d585b175d1d8e7e0967c2823647afcef3cbb74f198b047ac4d2c`). These paths are relative to the retained `phase-116.1-new-20261202-01a2355c` task directory.
 
-Step 2's retained re-review work records the 172-test, four-suite validation and the E10 shared-generation qualification, including the independently reviewed repair for uncertain provenance and deletion retry. Step 3 checks, independent review and final Phase acceptance remain pending.
+Step 2's retained re-review work records the 172-test, four-suite validation and the E10 shared-generation qualification, including the independently reviewed repair for uncertain provenance and deletion retry.
+
+## Final acceptance on 2026-12-02
+
+The public sm-workflow Session `phase-116.1-new-20261202-01a2355c` completed after independent integrated review. The local release commit is `73478dfa09c0cf0c3ed1f9842b66723de08b4b78`, with reviewed tree `2474b48bf96daa53464201e8eeb95afd024c36fe`. The [checklist](phase-116.1-checklist.md) records the accepted steps, validation, and the host's FixCheck deferral. Repository synchronization was deferred.
