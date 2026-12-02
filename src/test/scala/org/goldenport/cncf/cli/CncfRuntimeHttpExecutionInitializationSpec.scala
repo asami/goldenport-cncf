@@ -25,7 +25,8 @@ import org.scalatest.wordspec.AnyWordSpec
 
 /*
  * @since   Oct. 16, 2026
- * @version Oct. 18, 2026
+ *  version Oct. 18, 2026
+ * @version Dec.  2, 2026
  * @author  ASAMI, Tomoharu
  */
 final class CncfRuntimeHttpExecutionInitializationSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -96,7 +97,9 @@ final class CncfRuntimeHttpExecutionInitializationSpec extends AnyWordSpec with 
         |  ordering:
         |    mode: deterministic
         |""".stripMargin)
-    Array(s"--textus.test.descriptor=$descriptor")
+    Array(s"--textus.test.descriptor=$descriptor", s"--textus.test.home.path=${cwd.resolve("home")}",
+      "--textus.test.home.inherit.runtime=false", "--textus.test.home.inherit.repositories=false",
+      "--textus.test.home.inherit.local-data=false")
   }
 
   private def _bindings(

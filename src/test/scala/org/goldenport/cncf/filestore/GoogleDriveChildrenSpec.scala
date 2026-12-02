@@ -14,7 +14,7 @@ import org.scalatest.wordspec.AnyWordSpec
 
 /*
  * @since   Oct. 25, 2026
- * @version Oct. 25, 2026
+ * @version Dec.  2, 2026
  */
 final class GoogleDriveChildrenSpec extends AnyWordSpec with Matchers with GivenWhenThen {
   import GoogleDriveFixture.*
@@ -227,7 +227,7 @@ final class GoogleDriveChildrenSpec extends AnyWordSpec with Matchers with Given
           val expected = response.code match {
             case 401 | 403 => Consequence.securityPermissionDenied("Google Drive file access was denied")
             case 404 => Consequence.resourceNotFound("Google Drive file was not found")
-            case value if value >= 500 => Consequence.serviceUnavailable("Google Drive file service is unavailable")
+            case value if value == 429 || value >= 500 => Consequence.serviceUnavailable("Google Drive file service is unavailable")
             case _ => Consequence.resourceInvalid("Google Drive file response is invalid")
           }
           When("the unsuccessful child read is interpreted once")

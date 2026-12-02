@@ -11,7 +11,8 @@ import org.scalatest.wordspec.AnyWordSpec
 /*
  * @since   Oct. 26, 2026
  *  version Oct. 27, 2026
- * @version Nov. 17, 2026
+ *  version Nov. 17, 2026
+ * @version Dec.  2, 2026
  * @author  ASAMI, Tomoharu
  */
 final class GitRepositoryExecutionSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -189,7 +190,15 @@ final class GitRepositoryExecutionSpec extends AnyWordSpec with Matchers with Gi
         Then("all 29 current members retain derived identities and the family contract is explicitly enumerated")
         expected should have size 29
         operations.map(_.kind.wireName).toSet shouldBe expected
-        GitOperationKind.values.toVector.filterNot(_.selected).map(_.wireName).toSet shouldBe expected
+        val directOnly = Vector(GitOperation.RepositoryDirectories, GitOperation.CandidateIndexLinks,
+          GitOperation.CandidateIndexChanges(objectId), GitOperation.CandidateFilters, GitOperation.CandidateStatus)
+        val directOnlyNames = Set("repository-directories", "candidate-index-links", "candidate-index-changes",
+          "candidate-filters", "candidate-status")
+        directOnly.map(_.kind.wireName).toSet shouldBe directOnlyNames
+        GitOperationKind.values.toVector.filterNot(_.selected).map(_.wireName).toSet shouldBe (expected ++ directOnlyNames)
+        directOnly.foreach { operation =>
+          GitExecutionAdmission.resolveC(configured.context, GitTarget(workspaceId, None), operation).isFaillure shouldBe true
+        }
         results.foreach(_.toOption.get.outcome shouldBe GitExecutionOutcome.Succeeded)
         profile.driver.executions.map(_.request.capability.print).toSet shouldBe expected.map("repository-" + _)
         profile.driver.executions.foreach { execution =>
