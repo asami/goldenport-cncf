@@ -29,6 +29,17 @@ Mac mini inspection on 2026-11-24 found 29 different digests for SmWorkflow 0.1.
 - Before deletion, hold existing exclusive protection and recheck current references and leases across JVMs. A failed new publication must not retire the usable previous generation. Failed or contended reclamation must be observable and retryable without invalidating a successfully published result.
 - No cache-wide scan on normal hits, no hard quota or reservation layer, no change to SAR semantics, and no blanket sweep of legacy aliases. Existing live cache maintenance is an independently authorized operation.
 
+## Shared-generation acceptance boundary
+
+Qualification also covers a SAR parent and an independent ordinary local CAR
+alias selecting the same digest: supersede the parent, then switch the alias
+while a child lease remains live. Observe the cache-owned embedded source, the
+leased extraction and the caller archive separately. C2.1 source reconciliation
+and C2.2 extraction-only retirement retain their distinct authority and protected
+rechecks; neither a shared digest nor an automatic marker alone permits deletion.
+The exact expected transitions and retry conditions are in
+[C2.1.1](../spec/car-sar-cache-management.md#c211-shared-embedded-and-local-car-generation).
+
 ## Completion
 
 Close only on the checklist evidence. Plan registration does not start a Session, publish a runtime, or authorize deleting any cache on the Mac mini.

@@ -94,6 +94,33 @@ The original-retention default in C5 applies to current/reusable originals, not
 to otherwise unused superseded SNAPSHOT originals. Caller-owned originals remain
 outside collection under C1.
 
+### C2.1.1 Shared embedded and local CAR generation
+
+A SAR-embedded CAR and an independent ordinary local CAR alias can select the
+same source digest and extraction generation. Their references and retirement
+provenance remain distinct even though the bytes are shared. When the SAR is
+superseded, the still-current local alias protects that generation. When that
+alias subsequently switches, reconcile both pending lifecycles: the C2.1 route
+may reclaim the cache-owned embedded source copy only after its own complete
+reference and source-use checks under the existing protection; the C2.2 route
+may reclaim only the extraction after its independent complete reference and
+lease checks. An automatic-CAR marker must neither suppress the independently
+authorized embedded-source reconciliation nor itself authorize source deletion.
+The caller-owned alias archive is never a target. A live child lease protects the
+extracted tree until release, including when the cache-owned source is eligible.
+A current reference, uncertain provenance, changed pointer, lock contention or
+failed check retains the affected object for a later protected retry.
+
+A disposable regression must exercise the actual same-digest overlap in this
+order: acquire the SAR child and an independent local alias, supersede the SAR,
+then switch the alias while the child lease remains live. Check that the alias
+protects the shared generation before its switch; after both references move,
+check separately the eligible cache-owned embedded source, the still-leased
+extraction, and the intact caller archive. Release the lease and verify eventual
+extraction reclamation through the appropriate bounded retry. Include independent
+current-reference and contention/failure cases so no pending marker alone grants
+deletion. These checks do not authorize a live cache sweep.
+
 ### C2.2 Bounded local CAR expansion retirement (Phase 116.1)
 
 This section specifies an extraction-only automatic path, distinct from C2.1's

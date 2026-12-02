@@ -458,6 +458,25 @@ that an existing caller already supplies them. If the authorized validation owne
 cannot provide trustworthy lifecycle events, those aliases stay protected and
 that integration must be reported as a dependency rather than inferred.
 
+### Shared embedded and local CAR retirement provenance
+
+For the same-digest SAR-child/local-alias overlap, retain the embedded-source
+retirement provenance separately from the extraction-only automatic-CAR record.
+After the parent and then the alias switch, the latter record cannot short-circuit
+an independently pending C2.1 source reconciliation. Route that reconciliation
+only through its existing source-specific protection and complete reference/use
+recheck; do not invoke general source collection as a consequence of the C2.2
+automatic checkpoint. Recheck the extraction independently under its native
+exclusive generation protection, so a child lease continues to protect it.
+Uncertain or conflicting state fails closed and remains retryable. The original
+caller archive is never part of either deletion target.
+
+The regression observes all three objects independently across the ordered
+parent switch, alias switch and lease release described in C2.1.1, including
+current-reference and contention/failure variants. Preserve the existing bounded
+checkpoint, continuation and validation-alias claim rules; no cache-wide scan
+or live sweep follows from this overlap.
+
 ### Targeted automatic retirement storage
 
 Each local selection has a FIFO under `metadata/car-retirements/<selection>/`.
@@ -486,10 +505,13 @@ An extraction-specific generation record also enables a direct retry after that
 generation's native shared lease closes. This retry reads no selection queues
 and attempts at most one extraction, applying the same complete reference and
 exclusive-lock recheck. A current source pointer or independently selected alias
-still protects the tree. The automatic record keeps these source generations
-outside the automatic source-release collector; explicit collection remains an
-independently selected operation. Invalid automatic records fail closed. SAR
-and the existing general lifecycle retain their own rules.
+still protects the tree. The automatic record alone does not authorize source
+deletion or invoke the automatic source-release collector. An independently
+pending C2.1 source reconciliation may proceed under its own source-specific
+protection and complete reference/use recheck, even when this record exists;
+explicit collection remains an independently selected operation. Invalid
+automatic records fail closed. SAR and the existing general lifecycle retain
+their own rules.
 
 The validation claim is embedded in the atomic current pointer and binds its
 source/profile. A later selection or new run produces a different revision,
