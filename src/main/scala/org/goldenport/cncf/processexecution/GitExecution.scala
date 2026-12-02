@@ -31,6 +31,55 @@ object GitTarget {
 final case class GitManagedWorktreeSelection(destination: WorkspaceId, relativePath: WorkspaceRelativePath, branch: GitBranchName)
 final case class GitManagedWorktreeObservation(selection: GitManagedWorktreeSelection, head: GitObjectId)
 
+/** Persist this identity with the caller's retirement intent. The nonce is minted
+  * only for a newly created and verified worktree; an observation cannot adopt one.
+  */
+final case class GitManagedWorktreeInstance(
+  source: WorkspaceId, selection: GitManagedWorktreeSelection, token: String
+)
+
+enum GitManagedWorktreeReconnect {
+  case Present(instance: GitManagedWorktreeInstance)
+  case AbsentUnattributed
+  case DifferentInstance
+}
+
+enum GitIdentifiedManagedWorktreeAttempt {
+  case Observed(result: GitExecutionResult[GitManagedWorktreeInstance])
+  case Rejected(conclusion: Conclusion)
+  case Uncertain(target: GitTarget, selection: GitManagedWorktreeSelection, expected: GitObjectId, conclusion: Conclusion)
+}
+object GitIdentifiedManagedWorktreeAttempt {
+  def fromC(result: Consequence[GitExecutionResult[GitManagedWorktreeInstance]]): GitIdentifiedManagedWorktreeAttempt = result match {
+    case Consequence.Success(value) => Observed(value)
+    case Consequence.Failure(conclusion) => conclusion.getException match {
+      case Some(marker: GitManagedWorktreeMissingReceipt) =>
+        Uncertain(marker.target, marker.selection, marker.expected, marker.original)
+      case _ => Rejected(conclusion)
+    }
+  }
+}
+
+enum GitManagedWorktreeRetirementAttempt {
+  case Observed(result: GitExecutionResult[Unit])
+  case Rejected(conclusion: Conclusion)
+  case Uncertain(target: GitTarget, instance: GitManagedWorktreeInstance, expected: GitObjectId, conclusion: Conclusion)
+}
+object GitManagedWorktreeRetirementAttempt {
+  def fromC(result: Consequence[GitExecutionResult[Unit]]): GitManagedWorktreeRetirementAttempt = result match {
+    case Consequence.Success(value) => Observed(value)
+    case Consequence.Failure(conclusion) => conclusion.getException match {
+      case Some(marker: GitManagedWorktreeRetirementMissingReceipt) =>
+        Uncertain(marker.target, marker.instance, marker.expected, marker.original)
+      case _ => Rejected(conclusion)
+    }
+  }
+}
+private[cncf] final class GitManagedWorktreeRetirementMissingReceipt(
+  val target: GitTarget, val instance: GitManagedWorktreeInstance, val expected: GitObjectId,
+  val original: Conclusion
+) extends RuntimeException("Managed worktree removal has no process receipt; reconnect without retry")
+
 /** A missing mutation receipt is distinct from rejection before the mutation. */
 enum GitManagedWorktreeAttempt {
   case Observed(result: GitExecutionResult[GitManagedWorktreeObservation])
@@ -155,11 +204,13 @@ enum GitOperationKind(val wireName: String) {
   case CandidateStatus extends GitOperationKind("candidate-status")
   case CreateManagedWorktree extends GitOperationKind("create-managed-worktree")
   case ObserveManagedWorktree extends GitOperationKind("observe-managed-worktree")
+  case RetireManagedWorktree extends GitOperationKind("retire-managed-worktree")
+  case ReconnectManagedWorktree extends GitOperationKind("reconnect-managed-worktree")
 
   private[cncf] def permission: WorkspacePermission = this match {
     case StageFullState | IndexTree | Fetch | FastForward | PendingMerge | CommitPending | Push |
         CreateCheckpoint | InstallCheckpoint | StageSelected | StageSelectedAll | CommitSelected |
-        PreparePurposeCandidate | MaterializePurposeCandidate | CommitPurposeCandidate | CreateManagedWorktree => WorkspacePermission.Manage
+        PreparePurposeCandidate | MaterializePurposeCandidate | CommitPurposeCandidate | CreateManagedWorktree | RetireManagedWorktree => WorkspacePermission.Manage
     case _ => WorkspacePermission.ReadOnly
   }
 
@@ -224,6 +275,9 @@ enum GitOperation[A] {
   case CandidateStatus extends GitOperation[Vector[GitStatusEntry]]
   case CreateManagedWorktree(selection: GitManagedWorktreeSelection, expected: GitObjectId) extends GitOperation[GitManagedWorktreeObservation]
   case ObserveManagedWorktree(selection: GitManagedWorktreeSelection, expected: GitObjectId) extends GitOperation[GitManagedWorktreeObservation]
+  case CreateIdentifiedManagedWorktree(selection: GitManagedWorktreeSelection, expected: GitObjectId) extends GitOperation[GitManagedWorktreeInstance]
+  case RetireManagedWorktree(instance: GitManagedWorktreeInstance, expected: GitObjectId) extends GitOperation[Unit]
+  case ReconnectManagedWorktree(instance: GitManagedWorktreeInstance, expected: GitObjectId) extends GitOperation[GitManagedWorktreeReconnect]
 
   def kind: GitOperationKind = this match {
     case Branch => GitOperationKind.Branch
@@ -235,6 +289,9 @@ enum GitOperation[A] {
     case CandidateStatus => GitOperationKind.CandidateStatus
     case CreateManagedWorktree(_, _) => GitOperationKind.CreateManagedWorktree
     case ObserveManagedWorktree(_, _) => GitOperationKind.ObserveManagedWorktree
+    case CreateIdentifiedManagedWorktree(_, _) => GitOperationKind.CreateManagedWorktree
+    case RetireManagedWorktree(_, _) => GitOperationKind.RetireManagedWorktree
+    case ReconnectManagedWorktree(_, _) => GitOperationKind.ReconnectManagedWorktree
     case Worktrees => GitOperationKind.Worktrees
     case RemoteTip => GitOperationKind.RemoteTip
     case Head => GitOperationKind.Head
@@ -663,7 +720,7 @@ private[cncf] object GitProgramDefinition {
 
   private[cncf] def validateManagedWorktreeC(kind: GitOperationKind, local: GitBranchName,
     remote: GitBranchName, selection: Option[GitManagedWorktreeSelection]): Consequence[Unit] = {
-    val managed = kind == GitOperationKind.CreateManagedWorktree || kind == GitOperationKind.ObserveManagedWorktree
+    val managed = GitManagedWorktreeExecution.isManaged(kind)
     if (selection == null || selection.isDefined != managed) invalidC
     else selection match {
       case None => Consequence.unit
@@ -692,7 +749,7 @@ private[cncf] object GitProgramDefinition {
     val identity = metadata.commitidentity.toVector.flatMap(x => _l_("-c", s"user.name=${x.name.trim}",
       "-c", s"user.email=${x.email.trim}", "-c", "user.useConfigOnly=true"))
     val command = metadata.kind match {
-      case GitOperationKind.CreateManagedWorktree | GitOperationKind.ObserveManagedWorktree => _l_("rev-parse", "--show-toplevel")
+      case GitOperationKind.CreateManagedWorktree | GitOperationKind.ObserveManagedWorktree | GitOperationKind.RetireManagedWorktree | GitOperationKind.ReconnectManagedWorktree => _l_("rev-parse", "--show-toplevel")
       case GitOperationKind.PreparePurposeCandidate | GitOperationKind.MaterializePurposeCandidate | GitOperationKind.CommitPurposeCandidate => _l_("rev-parse", "--verify", "HEAD")
       case GitOperationKind.Branch => _l_("symbolic-ref", "--quiet", "--short", "HEAD")
       case GitOperationKind.Root => _l_("rev-parse", "--show-toplevel")
@@ -770,6 +827,11 @@ private[cncf] object GitProgramDefinition {
       case GitOperation.ObserveManagedWorktree(selection, expected) => for {
         _ <- if (metadata.managedWorktree.contains(selection)) _oid_(expected).map(_ => ()) else invalidC
       } yield Vector.empty
+      case GitOperation.CreateIdentifiedManagedWorktree(selection, expected) => for {
+        _ <- if (metadata.managedWorktree.contains(selection)) _oid_(expected).map(_ => ()) else invalidC
+      } yield Vector.empty
+      case GitOperation.RetireManagedWorktree(instance, expected) => _managed_instance_c(instance, expected, metadata)
+      case GitOperation.ReconnectManagedWorktree(instance, expected) => _managed_instance_c(instance, expected, metadata)
       case GitOperation.FastForward(tip) => _oid_(tip).map(Vector(_))
       case GitOperation.PendingMerge(tip) => _oid_(tip).map(Vector(_))
       case GitOperation.Push(tip, branch) => for {
@@ -793,6 +855,14 @@ private[cncf] object GitProgramDefinition {
     }
   }
 
+  private def _managed_instance_c(instance: GitManagedWorktreeInstance, expected: GitObjectId,
+    metadata: GitProgramMetadata): Consequence[Vector[String]] = {
+    val valid = instance != null && instance.selection != null && expected != null &&
+      metadata.managedWorktree.contains(instance.selection) && instance.source == metadata.binding.workspaceId &&
+      GitObjectId.parseC(expected.value).isSuccess && instance.token != null && instance.token.matches("[0-9a-f]{64}")
+    if (valid) Consequence.success(Vector.empty) else invalidC
+  }
+
   private[cncf] def invalidC[A]: Consequence[A] =
     Consequence.argumentPolicyViolation("git", "git.execution.fixed-intent", "valid closed typed Git declaration", "invalid")
 }
@@ -806,6 +876,13 @@ private[cncf] object GitExecutionAdmission {
       Consequence.serviceUnavailable("Workspace Execution admission is not configured"))
     binding <- workspace.admitC(context.cncfCore.scope, target.workspaceId, operation.kind.permission)
     _ <- operation match {
+      case GitOperation.CreateIdentifiedManagedWorktree(selection, _) if selection != null && target.selection.isEmpty =>
+        workspace.admitC(context.cncfCore.scope, selection.destination, WorkspacePermission.Manage).map(_ => ())
+      case GitOperation.RetireManagedWorktree(instance, _) if instance != null && instance.selection != null && target.selection.isEmpty =>
+        workspace.admitC(context.cncfCore.scope, instance.selection.destination, WorkspacePermission.Manage).map(_ => ())
+      case GitOperation.ReconnectManagedWorktree(instance, _) if instance != null && instance.selection != null && target.selection.isEmpty =>
+        workspace.admitC(context.cncfCore.scope, instance.selection.destination, WorkspacePermission.ReadOnly).map(_ => ())
+      case GitOperation.CreateIdentifiedManagedWorktree(_, _) | GitOperation.RetireManagedWorktree(_, _) | GitOperation.ReconnectManagedWorktree(_, _) => GitProgramDefinition.invalidC
       case GitOperation.CreateManagedWorktree(selection, _) if selection != null && target.selection.isEmpty =>
         workspace.admitC(context.cncfCore.scope, selection.destination, WorkspacePermission.Manage).map(_ => ())
       case GitOperation.ObserveManagedWorktree(selection, _) if selection != null && target.selection.isEmpty =>
@@ -1007,7 +1084,7 @@ private[cncf] object GitOutputParser {
   }
 
   private def _parse_text(kind: GitOperationKind, metadata: GitProgramMetadata, text: String): Either[String, Any] = kind match {
-    case GitOperationKind.CreateManagedWorktree | GitOperationKind.ObserveManagedWorktree => Left("Managed worktree executor unavailable")
+    case GitOperationKind.CreateManagedWorktree | GitOperationKind.ObserveManagedWorktree | GitOperationKind.RetireManagedWorktree | GitOperationKind.ReconnectManagedWorktree => Left("Managed worktree executor unavailable")
     case GitOperationKind.Branch => _line(text).flatMap(x => GitBranchName.parseC(x).toOption.map(_.value).toRight("Invalid Git branch"))
     case GitOperationKind.Root => for {
       _ <- Either.cond(text.endsWith("\n"), (), "Missing Git root terminator")

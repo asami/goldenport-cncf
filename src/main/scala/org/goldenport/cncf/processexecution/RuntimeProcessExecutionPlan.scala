@@ -366,7 +366,7 @@ private[cncf] object RuntimeProcessExecutionPlan {
         repositories.map(_.target).distinct.size == repositories.size &&
         !repositories.exists(x => gitdeclarations.exists(g => g.target == x.target && !g.operation.selected &&
           !_repository_recovery_observations.contains(g.operation) &&
-          g.operation != GitOperationKind.CreateManagedWorktree && g.operation != GitOperationKind.ObserveManagedWorktree)))
+          !GitManagedWorktreeExecution.isManaged(g.operation))))
       Consequence.unit else Consequence.configurationInvalid("Invalid, duplicate or overlapping Git repository declaration")
     expanded <- repositories.foldLeft(Consequence.success(Vector.empty[GitRuntimeDeclaration])) { (prior, repository) => for {
       previous <- prior

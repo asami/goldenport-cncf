@@ -2291,7 +2291,7 @@ private[cncf] object GitExecutionSpecSupport {
         validation.map(pair => WorkspaceGrant(owner, pair._1, WorkspacePermission.Manage)) else Vector.empty).toOption.get
     val binding = workspace.bindingC(workspaceId).toOption.get
     val definitions = GitOperationKind.values.toVector.filterNot(kind => excludedOperations(kind) ||
-      kind == GitOperationKind.CreateManagedWorktree || kind == GitOperationKind.ObserveManagedWorktree).map { kind =>
+      GitManagedWorktreeExecution.isManaged(kind)).map { kind =>
       val declared = declaration(kind, endpoint)
       val selected = declared.copy(
         limits = if (kind == GitOperationKind.PendingDiff) declared.limits.copy(stdoutBytes = Some(diffStdoutBytes))
@@ -2365,6 +2365,14 @@ private[cncf] final class GitSpecBehavior(val behaviorCore: Behavior.Core) exten
     expected: GitObjectId)(using uow: UnitOfWork): Consequence[GitManagedWorktreeAttempt] =
     git_create_managed_worktree_c(target, selection, expected)
 
+  def createIdentifiedManagedWorktreeC(target: GitTarget, selection: GitManagedWorktreeSelection,
+    expected: GitObjectId)(using uow: UnitOfWork): Consequence[GitIdentifiedManagedWorktreeAttempt] =
+    git_create_identified_managed_worktree_c(target, selection, expected)
+
+  def retireManagedWorktreeC(target: GitTarget, instance: GitManagedWorktreeInstance,
+    expected: GitObjectId)(using uow: UnitOfWork): Consequence[GitManagedWorktreeRetirementAttempt] =
+    git_retire_managed_worktree_c(target, instance, expected)
+
   def program[A](target: GitTarget, operation: GitOperation[A]): ExecUowM[GitExecutionResult[A]] = operation match {
     case GitOperation.Branch => git_branch(target)
     case GitOperation.Root => git_root(target)
@@ -2408,7 +2416,8 @@ private[cncf] final class GitSpecBehavior(val behaviorCore: Behavior.Core) exten
     case GitOperation.PreparePurposeCandidate(id, request) => git_prepare_purpose_candidate(target, id, request)
     case GitOperation.MaterializePurposeCandidate(id, candidate, workspace) => git_materialize_purpose_candidate(target, id, candidate, workspace)
     case GitOperation.CommitPurposeCandidate(id, candidate) => git_commit_purpose_candidate(target, id, candidate)
-    case GitOperation.CreateManagedWorktree(_, _) =>
+    case GitOperation.CreateManagedWorktree(_, _) | GitOperation.CreateIdentifiedManagedWorktree(_, _) |
+        GitOperation.RetireManagedWorktree(_, _) | GitOperation.ReconnectManagedWorktree(_, _) =>
       ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.GitExec(target, operation)))
     case GitOperation.ObserveManagedWorktree(selection, expected) => git_observe_managed_worktree(target, selection, expected)
   }

@@ -43,7 +43,8 @@ final class GitRepositoryExecutionSpec extends AnyWordSpec with Matchers with Gi
       context = contextFor(fixture.root, plan.workspaceAdmissionOption, Some(plan.admission), driver, component))
 
   private def _managed_plan(fixture: GitSpecFixture, parent: Path, selection: GitManagedWorktreeSelection): RuntimeProcessExecutionPlan = {
-    val declarations = Vector(GitOperationKind.CreateManagedWorktree, GitOperationKind.ObserveManagedWorktree)
+    val declarations = Vector(GitOperationKind.CreateManagedWorktree, GitOperationKind.ObserveManagedWorktree,
+      GitOperationKind.RetireManagedWorktree, GitOperationKind.ReconnectManagedWorktree)
       .map(kind => declaration(kind, fixture.endpoint).copy(managedWorktree = Some(selection)))
     RuntimeProcessExecutionPlan.createV5C(Vector.empty,
       Map(owner -> (Vector(ProcessExecutionGrant(_capability)) ++ declarations.map(x => ProcessExecutionGrant(x.capability)))),
@@ -55,10 +56,10 @@ final class GitRepositoryExecutionSpec extends AnyWordSpec with Matchers with Gi
       .toOption.get
   }
 
-  private def _value[A](fixture: GitSpecFixture, operation: GitOperation[A]): A = {
+  private def _value[A](fixture: GitSpecFixture, operation: GitOperation[A], prefix: String = "repository"): A = {
     val typed = GitExecutionSpecSupport.execute(fixture, operation).toOption.get
     typed.outcome shouldBe GitExecutionOutcome.Succeeded
-    typed.processResult.safeProgramIdentity shouldBe "repository-" + operation.kind.wireName
+    typed.processResult.safeProgramIdentity shouldBe prefix + "-" + operation.kind.wireName
     typed.selectedPaths shouldBe empty
     typed.valueC.toOption.get
   }
@@ -101,6 +102,148 @@ final class GitRepositoryExecutionSpec extends AnyWordSpec with Matchers with Gi
         GitExecutionSpecSupport.execute(fixture, createop).isSuccess shouldBe false
         Files.readString(parent.resolve("selected/tracked.txt")) shouldBe "fixture\n"
       } finally { driver.close(); original.close() }
+    }
+
+    "retire only the identified clean instance and reconnect without attributing absence" in {
+      val driver = new LocalProcessExecutionDriver()
+      val original = create(driver = Some(driver), baseOverride = Some(Paths.get(System.getProperty("java.io.tmpdir")).toRealPath()))
+      try {
+        initialize(original, Map("tracked.txt" -> "fixture\n", ".gitignore" -> "ignored.txt\n"))
+        setup(original.root, "init", "--bare", original.endpoint)
+        setup(original.checkout, "remote", "add", "origin", original.endpoint)
+        setup(original.checkout, "push", original.endpoint, "main:refs/heads/main")
+        val parent = Files.createDirectory(original.root.resolve("destinations"))
+        val selection = GitManagedWorktreeSelection(WorkspaceId.parseC("managed-parent").toOption.get,
+          WorkspaceRelativePath.parseC("selected").toOption.get, GitBranchName.parseC("feature").toOption.get)
+        val fixture = _configured(original, _managed_plan(original, parent, selection), driver)
+        val head = _value(fixture, GitOperation.Head)
+        val behavior = new GitSpecBehavior(Behavior.Core(fixture.context, None, None))
+        given UnitOfWork = new UnitOfWork(fixture.context)
+        val created = behavior.createIdentifiedManagedWorktreeC(fixture.target, selection, head).toOption.get match {
+          case GitIdentifiedManagedWorktreeAttempt.Observed(value) => value.valueC.toOption.get
+          case other => fail(s"Expected identified worktree, got $other")
+        }
+        val path = parent.resolve("selected")
+        def reject(instance: GitManagedWorktreeInstance = created, expected: GitObjectId = head): Unit =
+          behavior.retireManagedWorktreeC(fixture.target, instance, expected).toOption.get shouldBe a[GitManagedWorktreeRetirementAttempt.Rejected]
+        _value(fixture, GitOperation.ReconnectManagedWorktree(created, head), "git") shouldBe GitManagedWorktreeReconnect.Present(created)
+        reject(expected = objectId)
+        reject(created.copy(source = WorkspaceId.parseC("other-source").toOption.get))
+        reject(created.copy(selection = selection.copy(relativePath = WorkspaceRelativePath.parseC("other").toOption.get)))
+        reject(created.copy(selection = selection.copy(branch = GitBranchName.parseC("other").toOption.get)))
+        reject(created.copy(token = "a" * 64))
+        Files.writeString(path.resolve("tracked.txt"), "changed\n")
+        reject()
+        Files.writeString(path.resolve("tracked.txt"), "fixture\n")
+        Files.writeString(path.resolve("untracked.txt"), "user\n")
+        reject()
+        Files.delete(path.resolve("untracked.txt"))
+        Files.writeString(path.resolve("ignored.txt"), "user\n")
+        reject()
+        Files.delete(path.resolve("ignored.txt"))
+        setup(path, "update-index", "--assume-unchanged", "tracked.txt")
+        reject()
+        setup(path, "update-index", "--no-assume-unchanged", "tracked.txt")
+        setup(path, "update-index", "--skip-worktree", "tracked.txt")
+        reject()
+        setup(path, "update-index", "--no-skip-worktree", "tracked.txt")
+        Files.writeString(path.resolve("tracked.txt"), "new commit\n")
+        setup(path, "add", "tracked.txt")
+        setup(path, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "move head")
+        reject()
+        setup(path, "reset", "--hard", head.value)
+        setup(original.checkout, "worktree", "lock", path.toString)
+        _value(fixture, GitOperation.ReconnectManagedWorktree(created, head), "git") shouldBe GitManagedWorktreeReconnect.Present(created)
+        reject()
+        setup(original.checkout, "worktree", "unlock", path.toString)
+        behavior.retireManagedWorktreeC(fixture.target, created, head).toOption.get match {
+          case GitManagedWorktreeRetirementAttempt.Observed(value) => value.outcome shouldBe GitExecutionOutcome.Succeeded
+          case other => fail(s"Expected successful retirement, got $other")
+        }
+        _value(fixture, GitOperation.ReconnectManagedWorktree(created, head), "git") shouldBe GitManagedWorktreeReconnect.AbsentUnattributed
+        // Fixture-only replacement uses the retained branch, never deleting a ref.
+        setup(original.checkout, "worktree", "add", "--", path.toString, "feature")
+        val link = Files.readString(path.resolve(".git")).trim
+        link should startWith ("gitdir: ")
+        val admin = Paths.get(link.stripPrefix("gitdir: "))
+        Files.writeString(admin.resolve("cncf-managed-instance"), "0123456789abcdef0123456789abcdef\n")
+        _value(fixture, GitOperation.ReconnectManagedWorktree(created, head), "git") shouldBe GitManagedWorktreeReconnect.DifferentInstance
+        reject()
+        Files.exists(path.resolve("tracked.txt")) shouldBe true
+        Files.exists(original.checkout.resolve(".git/refs/heads/feature")) shouldBe true
+      } finally { driver.close(); original.close() }
+    }
+
+    "retain a missing or incomplete removal receipt and never replay during reconnect" in {
+      val real = new LocalProcessExecutionDriver()
+      val original = create(driver = Some(real), baseOverride = Some(Paths.get(System.getProperty("java.io.tmpdir")).toRealPath()))
+      try {
+        initialize(original, Map("tracked.txt" -> "fixture\n"))
+        setup(original.root, "init", "--bare", original.endpoint)
+        setup(original.checkout, "remote", "add", "origin", original.endpoint)
+        setup(original.checkout, "push", original.endpoint, "main:refs/heads/main")
+        val parent = Files.createDirectory(original.root.resolve("destinations"))
+        val selection = GitManagedWorktreeSelection(WorkspaceId.parseC("managed-parent").toOption.get,
+          WorkspaceRelativePath.parseC("selected").toOption.get, GitBranchName.parseC("feature").toOption.get)
+        val plan = _managed_plan(original, parent, selection)
+        val fixture = _configured(original, plan, real)
+        val head = _value(fixture, GitOperation.Head)
+        val initial = new GitSpecBehavior(Behavior.Core(fixture.context, None, None))
+        val instance = {
+          given UnitOfWork = new UnitOfWork(fixture.context)
+          initial.createIdentifiedManagedWorktreeC(fixture.target, selection, head).toOption.get match {
+            case GitIdentifiedManagedWorktreeAttempt.Observed(value) => value.valueC.toOption.get
+            case other => fail(s"Expected identified worktree, got $other")
+          }
+        }
+        var removals = 0
+        var missing = true
+        val intercept = new ProcessExecutionDriver {
+          val safeIdentity = "managed-retire-interceptor"
+          def startC(execution: ResolvedProcessExecution): Consequence[ProcessExecutionHandle] = {
+            if (execution.effectiveArguments.sliding(2).exists(_ == Vector("worktree", "remove"))) {
+              removals += 1
+              if (missing) Consequence.serviceUnavailable("fixture missing removal receipt")
+              else new DeterministicProcessExecutionDriver(Map(execution.request.capability ->
+                result("", ProcessExecutionTermination.TerminationUnconfirmed))).startC(execution)
+            } else real.startC(execution)
+          }
+        }
+        val intercepted = _configured(original, plan, intercept)
+        val behavior = new GitSpecBehavior(Behavior.Core(intercepted.context, None, None))
+        given UnitOfWork = new UnitOfWork(intercepted.context)
+        behavior.retireManagedWorktreeC(intercepted.target, instance, head).toOption.get shouldBe a[GitManagedWorktreeRetirementAttempt.Uncertain]
+        removals shouldBe 1
+        _value(intercepted, GitOperation.ReconnectManagedWorktree(instance, head), "git") shouldBe GitManagedWorktreeReconnect.Present(instance)
+        removals shouldBe 1
+        // A separate identified worktree exercises an incomplete result; the UNKNOWN
+        // first intent above is never dispatched again.
+        val other = selection.copy(relativePath = WorkspaceRelativePath.parseC("second").toOption.get,
+          branch = GitBranchName.parseC("feature-two").toOption.get)
+        val otherPlan = _managed_plan(original, parent, other)
+        val otherReal = _configured(original, otherPlan, real)
+        val otherBehavior = new GitSpecBehavior(Behavior.Core(otherReal.context, None, None))
+        val otherInstance = {
+          given UnitOfWork = new UnitOfWork(otherReal.context)
+          otherBehavior.createIdentifiedManagedWorktreeC(otherReal.target, other, head).toOption.get match {
+            case GitIdentifiedManagedWorktreeAttempt.Observed(value) => value.valueC.toOption.get
+            case otherResult => fail(s"Expected second worktree, got $otherResult")
+          }
+        }
+        missing = false
+        val otherInterrupted = _configured(original, otherPlan, intercept)
+        val otherInterruptedBehavior = new GitSpecBehavior(Behavior.Core(otherInterrupted.context, None, None))
+        locally {
+          given UnitOfWork = new UnitOfWork(otherInterrupted.context)
+          otherInterruptedBehavior.retireManagedWorktreeC(otherInterrupted.target, otherInstance, head).toOption.get match {
+            case GitManagedWorktreeRetirementAttempt.Observed(value) => value.outcome shouldBe GitExecutionOutcome.ConflictObservationRequired
+            case otherResult => fail(s"Expected incomplete observed receipt, got $otherResult")
+          }
+        }
+        removals shouldBe 2
+        _value(otherInterrupted, GitOperation.ReconnectManagedWorktree(otherInstance, head), "git") shouldBe GitManagedWorktreeReconnect.Present(otherInstance)
+        removals shouldBe 2
+      } finally { real.close(); original.close() }
     }
 
     "distinguish a missing creation receipt from rejection before launch" in {
@@ -309,10 +452,17 @@ final class GitRepositoryExecutionSpec extends AnyWordSpec with Matchers with Gi
           "candidate-filters", "candidate-status")
         directOnly.map(_.kind.wireName).toSet shouldBe directOnlyNames
         GitOperationKind.values.toVector.filterNot(_.selected).map(_.wireName).toSet shouldBe
-          (expected ++ directOnlyNames ++ Set("create-managed-worktree", "observe-managed-worktree"))
+          (expected ++ directOnlyNames ++ Set("create-managed-worktree", "observe-managed-worktree", "retire-managed-worktree", "reconnect-managed-worktree"))
         directOnly.foreach { operation =>
           GitExecutionAdmission.resolveC(configured.context, GitTarget(workspaceId, None), operation).isFaillure shouldBe true
         }
+        val managedSelection = GitManagedWorktreeSelection(workspaceId, WorkspaceRelativePath.parseC("ungranted").toOption.get,
+          GitBranchName.parseC("ungranted").toOption.get)
+        val ungrantedInstance = GitManagedWorktreeInstance(workspaceId, managedSelection, "a" * 64)
+        GitExecutionAdmission.resolveC(configured.context, GitTarget(workspaceId, None),
+          GitOperation.RetireManagedWorktree(ungrantedInstance, objectId)).isFaillure shouldBe true
+        GitExecutionAdmission.resolveC(configured.context, GitTarget(workspaceId, None),
+          GitOperation.ReconnectManagedWorktree(ungrantedInstance, objectId)).isFaillure shouldBe true
         results.foreach(_.toOption.get.outcome shouldBe GitExecutionOutcome.Succeeded)
         profile.driver.executions.map(_.request.capability.print).toSet shouldBe expected.map("repository-" + _)
         profile.driver.executions.foreach { execution =>

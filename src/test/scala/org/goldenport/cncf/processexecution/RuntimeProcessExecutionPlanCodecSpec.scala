@@ -1086,7 +1086,7 @@ final class RuntimeProcessExecutionPlanCodecSpec extends AnyWordSpec with Matche
       val wire = _v3_root(_directory())
       val kinds = Set(GitOperationKind.CommitSelected, GitOperationKind.CheckSelectedIndex, GitOperationKind.SelectedIndexChanges, GitOperationKind.TreeEntries, GitOperationKind.CheckIgnore,
         GitOperationKind.PreparePurposeCandidate, GitOperationKind.MaterializePurposeCandidate, GitOperationKind.CommitPurposeCandidate)
-      val managedKinds = Set(GitOperationKind.CreateManagedWorktree, GitOperationKind.ObserveManagedWorktree)
+      val managedKinds = GitOperationKind.values.filter(GitManagedWorktreeExecution.isManaged).toSet
       val paths = Vector("selected.txt", "C:literal\\name\n.txt")
       val selected = kinds.foldLeft(wire)((root, kind) => _changed_git(root, kind,
         _.mapObject(_.add("selectedPaths", Json.fromValues(paths.map(Json.fromString))))))

@@ -43,7 +43,7 @@ import org.goldenport.cncf.processexecution.{
   SbtExecutionResult,
   ValidationCheckExecutionAdmission,
   ValidationCheckExecutionAttempt,
-  GitExecutionAdmission, GitTarget, GitManagedWorktreeSelection, GitObjectId, GitManagedWorktreeAttempt, GitOperation
+  GitExecutionAdmission, GitTarget, GitManagedWorktreeSelection, GitObjectId, GitManagedWorktreeAttempt, GitManagedWorktreeInstance, GitManagedWorktreeRetirementAttempt, GitIdentifiedManagedWorktreeAttempt, GitOperation
 }
 import org.goldenport.configuration.ConfigurationValue
 import org.goldenport.record.Record
@@ -142,6 +142,14 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
   def createManagedWorktree(target: GitTarget, selection: GitManagedWorktreeSelection,
     expected: GitObjectId): GitManagedWorktreeAttempt =
     GitManagedWorktreeAttempt.fromC(interpret(UnitOfWorkOp.GitExec(target, GitOperation.CreateManagedWorktree(selection, expected))))
+
+  def createIdentifiedManagedWorktree(target: GitTarget, selection: GitManagedWorktreeSelection,
+    expected: GitObjectId): GitIdentifiedManagedWorktreeAttempt =
+    GitIdentifiedManagedWorktreeAttempt.fromC(interpret(UnitOfWorkOp.GitExec(target, GitOperation.CreateIdentifiedManagedWorktree(selection, expected))))
+
+  def retireManagedWorktree(target: GitTarget, instance: GitManagedWorktreeInstance,
+    expected: GitObjectId): GitManagedWorktreeRetirementAttempt =
+    GitManagedWorktreeRetirementAttempt.fromC(interpret(UnitOfWorkOp.GitExec(target, GitOperation.RetireManagedWorktree(instance, expected))))
 
   /** Stage a Provided Operation for a caller that owns the UnitOfWork commit.
     * The returned outcome must not be exposed externally before that commit succeeds.
