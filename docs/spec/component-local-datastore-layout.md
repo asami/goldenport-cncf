@@ -87,6 +87,27 @@ default-path selection.
 CNCF does not automatically copy, merge, delete, or otherwise migrate a legacy
 local database. An operator owns migration and retains rollback material.
 
+### R9 Provider access to a named store
+
+An initialized component can call `bind_managed_named_datastore_c(storeName)`
+during factory initialization and retain the returned
+`ManagedComponentDataStore` in its Provider. Binding checks that the named
+store accepts a connection. A dedicated configuration or a local policy for
+that canonical component and store is required. A missing named store fails
+even if the subsystem has a default datastore.
+Declare the store in configuration available at factory initialization.
+Artifact metadata attached after the factory returns is unavailable to preflight.
+
+Run synchronous storage operations with `binding.useC(callerContext)(operation)`.
+For scheduled work, call `useC` inside the worker that actually performs the
+operation. It reuses the component configuration captured at binding, including
+the path chosen by R3, and holds a SystemNode lease through callback completion.
+The callback receives the caller's execution information with a datastore
+space, entity registration space, and unit of work for that borrow. Register any entities
+that the operation needs there. A borrowed context or loader belongs to the
+callback and cannot be used to schedule further work. Cancellation of a wait
+for a worker does not end an active callback.
+
 ## Examples
 
 ### E1 Same local ID in two namespaces

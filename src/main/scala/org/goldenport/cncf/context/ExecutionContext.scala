@@ -14,7 +14,7 @@ import org.goldenport.cncf.display.PresentationContextRuntime
 import org.goldenport.cncf.action.{CommandExecutionMode, CommandExecutionPolicy}
 import org.goldenport.cncf.config.{OperationMode, ResolvedParameters, RuntimeConfig}
 import org.goldenport.cncf.http.{FakeHttpDriver, HttpDriver}
-import org.goldenport.cncf.datastore.DataStoreSpace
+import org.goldenport.cncf.datastore.{DataStore, DataStoreSpace}
 import org.goldenport.cncf.entity.EntityStoreSpace
 import org.goldenport.cncf.entity.runtime.EntitySpace
 import org.goldenport.cncf.unitofwork.UnitOfWork
@@ -52,7 +52,8 @@ import cats.~>
  *  version Jul. 31, 2026
  *  version Aug. 12, 2026
  *  version Oct. 31, 2026
- * @version Nov.  5, 2026
+ *  version Nov.  5, 2026
+ * @version Dec.  3, 2026
  * @author  ASAMI, Tomoharu
  */
 abstract class ExecutionContext
@@ -553,6 +554,22 @@ object ExecutionContext {
       case instance: Instance => Consequence.success(_rebind_runtime_context(instance))
       case _ => Consequence.operationInvalid("execution-context-uow-rebind-unsupported")
     }
+
+  private[cncf] def withManagedDataStoreC[A](
+    context: ExecutionContext,
+    store: DataStore
+  )(operation: ExecutionContext => Consequence[A]): Consequence[A] = context match {
+    case instance: Instance =>
+      val space = new DataStoreSpace().useDataStore(store)
+      lazy val scoped: Instance = instance.copy(cncfCore = instance.cncfCore.copy(
+        runtime = instance.runtime._with_managed_datastore_context(scoped, space)
+      ))
+      var cleanup = Consequence.unit
+      val result = try Consequence.run(operation(scoped))
+      finally cleanup = scoped.unitOfWork.dispose()
+      result.zipWith(cleanup)((value, _) => value)
+    case _ => Consequence.operationInvalid("execution-context-datastore-rebind-unsupported")
+  }
 
   private[cncf] def withActionScope(
     ctx: ExecutionContext,

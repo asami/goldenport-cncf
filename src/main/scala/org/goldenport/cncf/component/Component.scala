@@ -25,7 +25,8 @@ import org.goldenport.cncf.action.{Action, ActionCall, ActionEngine, AggregateBe
 import org.goldenport.cncf.subsystem.Subsystem
 import org.goldenport.configuration.{Configuration, ConfigurationValue, ResolvedConfiguration}
 import org.goldenport.cncf.http.{HttpDriver, WebMessageCatalog, WebPageContextProvider}
-import org.goldenport.cncf.config.{ComponentInitializationParameters, ComponentParameterBootstrap, ComponentParameterKey, ComponentParameterPathRoute}
+import org.goldenport.cncf.config.{ComponentInitializationParameters, ComponentParameterBootstrap, ComponentParameterKey, ComponentParameterPathRoute, ResolvedParameters}
+import org.goldenport.cncf.datastore.{ComponentDataStore, ManagedComponentDataStore}
 import org.goldenport.cncf.job.{InMemoryJobEngine, JobEngine}
 import org.goldenport.cncf.naming.NamingConventions
 import org.goldenport.cncf.service.{Service, ServiceGroup}
@@ -66,7 +67,8 @@ import org.goldenport.schema.{DataType, XString}
  *  version Aug. 13, 2026
  *  version Aug. 31, 2026
  *  version Sep. 28, 2026
- * @version Oct. 14, 2026
+ *  version Oct. 14, 2026
+ * @version Dec.  3, 2026
  * @author  ASAMI, Tomoharu
  */
 abstract class Component() extends Component.Core.Holder {
@@ -125,6 +127,29 @@ abstract class Component() extends Component.Core.Holder {
 
   def coreOption: Option[Component.Core] =
     _core
+
+  /** Admit and probe one configured store owned by this initialized component.
+    * Keep the returned binding in the component's provider, not the caller's context.
+    */
+  protected final def bind_managed_named_datastore_c(storeName: String): Consequence[ManagedComponentDataStore] =
+    (_core, subsystem) match {
+      case (Some(componentcore), Some(owner)) =>
+        val store = ComponentDataStore.Request.forComponent(componentcore.componentId, storeName)
+        if (!store.canonicalComponentId.contains(componentcore.componentId) || store.normalizedName != storeName)
+          Consequence.configurationInvalid("Managed named datastore requires canonical component and store names")
+        else {
+          val globalparams = owner.globalRuntimeContextOption.map(_.resolvedParameters)
+          val params = applicationConfig.config.filter(_.values.nonEmpty) match {
+            case Some(config) =>
+              ResolvedParameters.fromComponentConfiguration(config,
+                instanceMetadata.map(_.instance).getOrElse("default"), globalparams)
+            case None => globalparams.getOrElse(ResolvedParameters.empty())
+          }
+          val environment = ComponentDataStore.componentEnvironment(Some(this), params)
+          new ManagedComponentDataStore(owner, environment, store).probeC()
+        }
+      case _ => Consequence.stateInvalid("Managed named datastore requires an initialized component owner")
+    }
 
   override def protocol: Protocol =
     _display_registration.map(_.protocol).getOrElse(core.protocol)

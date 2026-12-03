@@ -34,7 +34,8 @@ import org.goldenport.util.StringUtils
  *  version May. 10, 2026
  *  version Jun. 18, 2026
  *  version Aug. 12, 2026
- * @version Oct. 22, 2026
+ *  version Oct. 22, 2026
+ * @version Dec.  3, 2026
  * @author  ASAMI, Tomoharu
  */
 final class RuntimeContext(
@@ -131,10 +132,12 @@ final class RuntimeContext(
   private def _with_unit_of_work_context(
     executioncontext: => ExecutionContext,
     newtoken: String,
-    selectedcore: ScopeContext.Core
+    selectedcore: ScopeContext.Core,
+    storageonly: Boolean = false
   ): RuntimeContext = {
     lazy val reboundunitofwork: UnitOfWork =
-      unitOfWork.withContext(executioncontext)
+      if (storageonly) new UnitOfWork(executioncontext)
+      else unitOfWork.withContext(executioncontext)
     val interpreter = new (UnitOfWorkOp ~> Consequence) {
       def apply[A](fa: UnitOfWorkOp[A]): Consequence[A] =
         new UnitOfWorkInterpreter(reboundunitofwork).interpret(fa)
@@ -143,9 +146,9 @@ final class RuntimeContext(
       core = selectedcore,
       unitofworksupplier = () => reboundunitofwork,
       unitofworkinterpreterfn = interpreter,
-      commitaction = commitaction,
-      abortaction = abortaction,
-      disposeaction = disposeaction,
+      commitaction = if (storageonly) uow => { val _ = uow.commit() } else commitaction,
+      abortaction = if (storageonly) uow => { val _ = uow.abort() } else abortaction,
+      disposeaction = if (storageonly) uow => { val _ = uow.dispose() } else disposeaction,
       token = newtoken,
       context = context,
       operationMode = operationMode,
@@ -163,6 +166,22 @@ final class RuntimeContext(
   ): RuntimeContext = {
     val selectedcore = core.copy(entityspace = Some(EntitySpaceContext(scope.entitySpace)))
     val runtime = _with_unit_of_work_context(executioncontext, toToken, selectedcore)
+    runtime._execution_metadata_cell = _execution_metadata_cell
+    runtime
+  }
+
+  private[cncf] def _with_managed_datastore_context(
+    executioncontext: => ExecutionContext,
+    space: org.goldenport.cncf.datastore.DataStoreSpace
+  ): RuntimeContext = {
+    val selectedcore = core.copy(
+      datastore = Some(DataStoreContext(space)),
+      entitystore = Some(EntityStoreContext(
+        new org.goldenport.cncf.entity.EntityStoreSpace().addEntityStore(org.goldenport.cncf.entity.EntityStore.standard())
+      )),
+      entityspace = Some(EntitySpaceContext(new org.goldenport.cncf.entity.runtime.EntitySpace()))
+    )
+    val runtime = _with_unit_of_work_context(executioncontext, toToken, selectedcore, storageonly = true)
     runtime._execution_metadata_cell = _execution_metadata_cell
     runtime
   }

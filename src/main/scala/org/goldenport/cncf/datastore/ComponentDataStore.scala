@@ -2,16 +2,17 @@ package org.goldenport.cncf.datastore
 
 import java.nio.file.{Files, Path, Paths}
 import org.goldenport.Consequence
-import org.goldenport.cncf.component.ComponentId
+import org.goldenport.cncf.component.{Component, ComponentId}
 import org.goldenport.cncf.config.{ConfigurationAccess, ResolvedParameter, ResolvedParameters}
 import org.goldenport.cncf.datastore.sql.{SqlDataStore, SqlDataStoreIdentity}
 import org.goldenport.cncf.subsystem.{SystemNodeDataStoreBinding, SystemNodeResourceLease}
-import org.goldenport.configuration.{ConfigurationValue, ResolvedConfiguration}
+import org.goldenport.configuration.{Configuration, ConfigurationTrace, ConfigurationValue, ResolvedConfiguration}
 
 /*
  * @since   Jul.  6, 2026
  *  version Aug. 11, 2026
- * @version Oct. 14, 2026
+ *  version Oct. 14, 2026
+ * @version Dec.  3, 2026
  * @author  ASAMI, Tomoharu
  */
 object ComponentDataStore {
@@ -37,6 +38,21 @@ object ComponentDataStore {
     params: ResolvedParameters,
     configuration: Option[ResolvedConfiguration] = None
   )
+
+  private[cncf] def componentEnvironment(
+    component: Option[Component],
+    params: ResolvedParameters
+  ): Environment = {
+    val configuration = component.flatMap(_.subsystem).map(_.configuration)
+    val artifactconfig = component.flatMap(_.artifactMetadata).map(_.effectiveConfig).getOrElse(Map.empty)
+    val effective = if (artifactconfig.isEmpty) configuration else {
+      val values = configuration.map(_.configuration.values).getOrElse(Map.empty)
+      val trace = configuration.map(_.trace).getOrElse(ConfigurationTrace.empty)
+      val overrides = artifactconfig.view.mapValues(ConfigurationValue.StringValue.apply)
+      Some(ResolvedConfiguration(Configuration(values ++ overrides), trace))
+    }
+    Environment(params, effective)
+  }
 
   final case class Request(
     componentName: String,
@@ -142,14 +158,39 @@ object ComponentDataStore {
     binding: SystemNodeDataStoreBinding,
     lease: SystemNodeResourceLease,
     key: SqlDataStoreIdentity.HmacKey
+  ): Consequence[Option[DataStore]] =
+    _resolve_managed_c(environment, request, binding, lease, key, namedonly = false)
+
+  private[cncf] def resolveManagedNamedC(
+    environment: Environment,
+    request: Request,
+    binding: SystemNodeDataStoreBinding,
+    lease: SystemNodeResourceLease,
+    key: SqlDataStoreIdentity.HmacKey
+  ): Consequence[Option[DataStore]] =
+    _resolve_managed_c(environment, request, binding, lease, key, namedonly = true)
+
+  private def _resolve_managed_c(
+    environment: Environment,
+    request: Request,
+    binding: SystemNodeDataStoreBinding,
+    lease: SystemNodeResourceLease,
+    key: SqlDataStoreIdentity.HmacKey,
+    namedonly: Boolean
   ): Consequence[Option[DataStore]] = {
     val prefixes = _component_datastore_prefixes(request)
     val managedlocal = () => _managed_local_c(environment, prefixes.getOrElse(Vector.empty), request, binding, lease, key)
     val manageddedicated = () => prefixes
       .map(prefix => _managed_sql_c(environment, prefix, request, binding, lease, key))
       .getOrElse(Consequence.success(None))
-    val managedbasic = () => _managed_sql_c(environment, Vector("textus.datastore", "cncf.datastore"), request, binding, lease, key)
-    _policy(environment, request) match {
+    val managedbasic = () =>
+      if (namedonly) Consequence.success(None)
+      else _managed_sql_c(environment, Vector("textus.datastore", "cncf.datastore"), request, binding, lease, key)
+    val policy = if (namedonly)
+      _first(environment, _canonical_component_datastore_prefixes(request).getOrElse(Vector.empty).map(_ + ".policy"))
+        .flatMap(Policy.parse).getOrElse(Policy.default)
+    else _policy(environment, request)
+    policy match {
       case Policy.LocalOnly => managedlocal()
       case Policy.LocalDefault => _or_else_c(manageddedicated())(_or_else_c(managedbasic())(managedlocal()))
       case Policy.ExternalDefault => _or_else_c(manageddedicated())(managedbasic())

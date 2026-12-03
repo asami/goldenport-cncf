@@ -123,8 +123,6 @@ import org.goldenport.cncf.observability.{
 }
 import org.goldenport.configuration.ConfigurationValue
 import org.goldenport.configuration.Configuration
-import org.goldenport.configuration.ConfigurationTrace
-import org.goldenport.configuration.ResolvedConfiguration
 import org.goldenport.configuration.source.file.ConfigTextDecoder
 import org.goldenport.cncf.config.RuntimeFileConfigLoader
 import org.goldenport.cncf.config.{
@@ -147,7 +145,8 @@ import org.goldenport.cncf.processexecution.{
  *  version Mar. 30, 2026
  *  version Apr. 29, 2026
  *  version May. 25, 2026
- * @version Sep. 28, 2026
+ *  version Sep. 28, 2026
+ * @version Dec.  3, 2026
  * @author  ASAMI, Tomoharu
  */
 trait ActionCallFeaturePart extends BehaviorFeaturePart { self: ActionCall.Core.Holder =>
@@ -222,32 +221,6 @@ trait ActionCallFeaturePart extends BehaviorFeaturePart { self: ActionCall.Core.
       }
     }
 
-  private def _component_configuration: Option[ResolvedConfiguration] = {
-    val subsystemconfiguration = component.flatMap(_.subsystem).map(_.configuration)
-    val artifactconfig =
-      component.flatMap(_.artifactMetadata).map(_.effectiveConfig).getOrElse(Map.empty)
-    if (artifactconfig.isEmpty)
-      subsystemconfiguration
-    else {
-      val artifactconfiguration = ResolvedConfiguration(
-        Configuration(artifactconfig.view.mapValues(ConfigurationValue.StringValue.apply).toMap),
-        ConfigurationTrace.empty
-      )
-      Some(
-        subsystemconfiguration
-          .map(configuration =>
-            ResolvedConfiguration(
-              Configuration(
-                configuration.configuration.values ++ artifactconfiguration.configuration.values
-              ),
-              configuration.trace
-            )
-          )
-          .getOrElse(artifactconfiguration)
-      )
-    }
-  }
-
   protected final def ensure_component_application_datastore(
     name: String = "application"
   ): Unit =
@@ -261,10 +234,7 @@ trait ActionCallFeaturePart extends BehaviorFeaturePart { self: ActionCall.Core.
     name: String = "application"
   ): Consequence[Unit] = {
     val request = _component_datastore_request(name)
-    val environment = ComponentDataStore.Environment(
-      executionContext.runtime.resolvedParameters,
-      _component_configuration
-    )
+    val environment = ComponentDataStore.componentEnvironment(component, executionContext.runtime.resolvedParameters)
     component.flatMap(_.subsystem) match {
       case Some(subsystem) =>
         subsystem.bindManagedApplicationDataStoreC(
@@ -281,10 +251,7 @@ trait ActionCallFeaturePart extends BehaviorFeaturePart { self: ActionCall.Core.
     name: String = "application"
   ): DataStore = {
     val request = _component_datastore_request(name)
-    val environment = ComponentDataStore.Environment(
-      executionContext.runtime.resolvedParameters,
-      _component_configuration
-    )
+    val environment = ComponentDataStore.componentEnvironment(component, executionContext.runtime.resolvedParameters)
     component.flatMap(_.subsystem) match {
       case Some(subsystem) =>
         subsystem.resolveManagedComponentDataStoreC(environment, request) match {

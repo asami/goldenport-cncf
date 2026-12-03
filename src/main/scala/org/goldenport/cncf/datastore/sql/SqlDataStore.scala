@@ -87,7 +87,8 @@ import org.simplemodeling.model.directive.Update
  *  version May. 26, 2026
  *  version Jul. 26, 2026
  *  version Sep. 29, 2026
- * @version Oct. 31, 2026
+ *  version Oct. 31, 2026
+ * @version Dec.  3, 2026
  * @author  ASAMI, Tomoharu
  */
 class SqlDataStore(
@@ -133,6 +134,9 @@ class SqlDataStore(
 
   private[cncf] def managedResourceOption: Option[ManagedSqlDataStoreResource] =
     _managed_borrow_resource.orElse(_managed_resource)
+
+  private[cncf] def _probe_connection_c(): Consequence[Unit] =
+    _with_connection(_ => Consequence.unit)
 
   /** Narrow first-install path, reached only through the trusted captured host.
     * Fixed schemas and a real initial cursor share the existing transaction.

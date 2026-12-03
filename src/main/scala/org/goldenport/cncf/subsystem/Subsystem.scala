@@ -81,7 +81,8 @@ import org.goldenport.bag.Bag
  *  version Aug. 15, 2026
  *  version Sep.  8, 2026
  *  version Oct. 31, 2026
- * @version Nov. 21, 2026
+ *  version Nov. 21, 2026
+ * @version Dec.  3, 2026
  * @author  ASAMI, Tomoharu
  */
 final class Subsystem(
@@ -954,6 +955,24 @@ final class Subsystem(
         }
       case None =>
         Consequence.stateInvalid("managed component datastore access requires an active SystemNode lease")
+    }
+
+  /** A provider operation owns this lease for the complete synchronous use,
+    * independently of any dispatch on the caller or on this worker thread.
+    */
+  private[cncf] def withManagedNamedDataStoreC[A](
+    environment: org.goldenport.cncf.datastore.ComponentDataStore.Environment,
+    request: org.goldenport.cncf.datastore.ComponentDataStore.Request
+  )(operation: org.goldenport.cncf.datastore.DataStore => Consequence[A]): Consequence[A] =
+    _datastore_binding.acquireLeaseC().flatMap { lease =>
+      try {
+        org.goldenport.cncf.datastore.ComponentDataStore
+          .resolveManagedNamedC(environment, request, _datastore_binding, lease, _system_node.hmacKey)
+          .flatMap {
+            case Some(store) => operation(store)
+            case None => Consequence.dataStoreUnavailable("Managed named component datastore is not configured")
+          }
+      } finally lease.release()
     }
 
   /** Pure captured-grant checks precede resource resolution. No lease is opened
