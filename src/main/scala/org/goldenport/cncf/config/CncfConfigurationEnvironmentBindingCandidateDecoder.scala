@@ -5,7 +5,7 @@ import org.goldenport.configuration.{ConfigurationBindingCandidateInput, Configu
 
 /*
  * @since   Aug.  3, 2026
- * @version Aug.  3, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 object CncfConfigurationEnvironmentBindingCandidateDecoder {
@@ -31,5 +31,5 @@ object CncfConfigurationEnvironmentBindingCandidateDecoder {
               )
             } yield inputs :+ input
         }
-      }.recoverWith(_ => Consequence.configurationInvalid("CNCF configuration environment binding candidate construction failed"))
+      }.recoverWithReplacingConclusion(_ => Consequence.configurationInvalid("CNCF configuration environment binding candidate construction failed"))
 }

@@ -12,7 +12,8 @@ import org.goldenport.cncf.subsystem.Subsystem
  * Trusted per-Subsystem composition supplies closed evidence independently.
  *
  * @since   Oct.  3, 2026
- * @version Oct.  4, 2026
+ *  version Oct.  4, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 private[job] final case class DurableJobRuntimeInputs(
@@ -61,7 +62,7 @@ private[cncf] abstract class DurableJobRuntimeProvider(val id: String) {
             engine._fail_durable_runtime()
             DurableJobRuntimeOwner.refused
         }
-      }.recoverWith { _ =>
+      }.recoverWithReplacingConclusion { _ =>
         engine._fail_durable_runtime()
         DurableJobRuntimeOwner.refused
       }

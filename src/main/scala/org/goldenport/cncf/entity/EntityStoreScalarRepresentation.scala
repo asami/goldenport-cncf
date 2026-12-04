@@ -10,7 +10,8 @@ import org.goldenport.schema.{DataType, XInt, XShort}
  * Explicit physical scalar selection and stateless JSON bridges.
  *
  * @since   Oct.  5, 2026
- * @version Oct. 19, 2026
+ *  version Oct. 19, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 enum EntityStoreScalarRepresentation {
@@ -112,7 +113,7 @@ object EntityStoreScalarRepresentation {
             if (number == BigDecimal(0)) Consequence.success(Json.False)
             else if (number == BigDecimal(1)) Consequence.success(Json.True)
             else _invalid(identity, "decode", "wrong-physical-value")
-          }.recoverWith { _ => _invalid(identity, "decode", "wrong-physical-value") }
+          }.recoverWithReplacingConclusion { _ => _invalid(identity, "decode", "wrong-physical-value") }
       }
     }
   }

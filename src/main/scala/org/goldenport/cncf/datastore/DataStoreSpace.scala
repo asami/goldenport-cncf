@@ -21,7 +21,8 @@ import org.goldenport.record.io.RecordEncoder
  *  version Apr. 15, 2026
  *  version May. 11, 2026
  *  version Aug. 11, 2026
- * @version Oct. 17, 2026
+ *  version Oct. 17, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 class DataStoreSpace private (
@@ -341,7 +342,7 @@ class DataStoreSpace private (
                     EntityObservedDeleteSupport.invalidResult[EntityCompareAndDeleteResult]
                   else
                     outcome
-                }.recoverWith(EntityVersionedMutationFailure.normalizeProvider)
+                }.recoverWithReplacingConclusion(EntityVersionedMutationFailure.normalizeProvider)
               } yield response
             case _ =>
               EntityNativeMutationSupport.unsupported(
@@ -422,7 +423,7 @@ class DataStoreSpace private (
             case provider: EntityConditionalTransitionDataStore =>
               provider
                 .conditionalTransition(admitted)
-                .recoverWith(
+                .recoverWithReplacingConclusion(
                   DataStoreConditionalTransitionFailure.normalizeProvider
                 )
             case _ =>

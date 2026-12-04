@@ -10,7 +10,8 @@ import org.simplemodeling.model.datatype.{EntityCollectionId, EntityId}
  * Operational lifetime evidence, separate from the signed durable Job record.
  *
  * @since   Oct.  1, 2026
- * @version Oct. 18, 2026
+ *  version Oct. 18, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 private[job] enum DurableJobLifetimeQuotaRootState {
@@ -99,7 +100,7 @@ private[job] object DurableJobLifetimeQuotaEntity {
             .getOrElse(DurableJobLifetimeQuotaPolicy.invalid)
           _ <- DurableJobLifetimeQuotaCodec.validateWire(canonical)
         } yield DurableJobLifetimeQuotaEntity(id, canonical))
-          .recoverWith(_ => DurableJobLifetimeQuotaPolicy.invalid)
+          .recoverWithReplacingConclusion(_ => DurableJobLifetimeQuotaPolicy.invalid)
       }
     override def fromStoreRecord(record: Record): Consequence[DurableJobLifetimeQuotaEntity] = fromRecord(record)
   }

@@ -15,7 +15,7 @@ import org.goldenport.record.Record
  * Complete native metadata census. Only bounded immutable accounting facts survive.
  *
  * @since   Oct.  1, 2026
- * @version Oct.  1, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 private[job] object DurableJobOwnedBlobQuotaInventory {
@@ -41,7 +41,7 @@ private[job] object DurableJobOwnedBlobQuotaInventory {
           }
         case _ => unavailable
       }
-    } yield ()).recoverWith(_ => unavailable)
+    } yield ()).recoverWithReplacingConclusion(_ => unavailable)
   }
 
   def scan()(using ctx: ExecutionContext): Consequence[Vector[DurableJobOwnedBlobQuotaMetadata]] = protect {

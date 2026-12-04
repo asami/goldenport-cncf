@@ -18,7 +18,8 @@ import org.simplemodeling.model.datatype.EntityRevision
  * Native optimistic accounting; physical acknowledgements remain adapter-owned.
  *
  * @since   Oct.  1, 2026
- * @version Oct.  3, 2026
+ *  version Oct.  3, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 private[job] final class DurableJobOwnedBlobQuota(entitystore: EntityStore, policy: DurableJobOwnedBlobResourcePolicy) {
@@ -49,8 +50,8 @@ private[job] final class DurableJobOwnedBlobQuota(entitystore: EntityStore, poli
           case _ => confirmation
         }
       })
-    } yield ()).recoverWith(_ => confirmation)
-  }.recoverWith(_ => confirmation)
+    } yield ()).recoverWithReplacingConclusion(_ => confirmation)
+  }.recoverWithReplacingConclusion(_ => confirmation)
 
   def prepareTargets(metadata: Vector[DurableJobOwnedBlobQuotaMetadata])
       (using ctx: ExecutionContext): Consequence[Unit] = protect {
@@ -86,8 +87,8 @@ private[job] final class DurableJobOwnedBlobQuota(entitystore: EntityStore, poli
             bindingsha256 = entry.bindingsha256.orElse(acknowledged.map(_.bindingsha256)))))
         case _ => confirmation
       })
-    } yield ()).recoverWith(_ => confirmation)
-  }.recoverWith(_ => confirmation)
+    } yield ()).recoverWithReplacingConclusion(_ => confirmation)
+  }.recoverWithReplacingConclusion(_ => confirmation)
 
   def releaseTarget(metadata: DurableJobOwnedBlobQuotaMetadata)(using ctx: ExecutionContext): Consequence[Unit] = protect {
     (for {
@@ -99,8 +100,8 @@ private[job] final class DurableJobOwnedBlobQuota(entitystore: EntityStore, poli
           Consequence.success(_replace(current, entry.copy(state = Released)))
         }
       })
-    } yield ()).recoverWith(_ => confirmation)
-  }.recoverWith(_ => confirmation)
+    } yield ()).recoverWithReplacingConclusion(_ => confirmation)
+  }.recoverWithReplacingConclusion(_ => confirmation)
 
   def resourceSnapshot()(using ctx: ExecutionContext): Consequence[DurableJobOwnedBlobQuotaSnapshot] = protect {
     for {
@@ -158,7 +159,7 @@ private[job] final class DurableJobOwnedBlobQuota(entitystore: EntityStore, poli
   private def _load()(using ctx: ExecutionContext)
       : Consequence[Option[(EntityRevisionCarrier[DurableJobOwnedBlobQuotaEntity], DurableJobOwnedBlobQuotaRecord)]] = for {
     id <- DurableJobOwnedBlobQuotaEntity.entityId
-    loaded <- entitystore.loadDetached[DurableJobOwnedBlobQuotaEntity](id).recoverWith(_ => unavailable)
+    loaded <- entitystore.loadDetached[DurableJobOwnedBlobQuotaEntity](id).recoverWithReplacingConclusion(_ => unavailable)
     result <- loaded match {
       case None => Consequence.success(None)
       case Some(carrier) => _decode(carrier).map(record => Some(carrier -> record))
@@ -182,7 +183,7 @@ private[job] final class DurableJobOwnedBlobQuota(entitystore: EntityStore, poli
         case Some(_) => Consequence.unit
         case None => unavailable
       }
-    }.recoverWith { conclusion =>
+    }.recoverWithReplacingConclusion { conclusion =>
       if (conclusion.observation.taxonomy == Taxonomy.dataStoreDuplicate) _load().flatMap {
         case Some(_) => Consequence.unit
         case None => unavailable

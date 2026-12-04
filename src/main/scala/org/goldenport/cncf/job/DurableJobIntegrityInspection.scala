@@ -8,7 +8,7 @@ import org.goldenport.cncf.context.ExecutionContext
  * Whole-candidate reservation and actual stream accounting are operation-local.
  *
  * @since   Oct.  3, 2026
- * @version Oct.  3, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 private[job] final class DurableJobIntegrityByteBudget(maxPhysicalBytes: Long = 16777216L) {
@@ -53,7 +53,7 @@ private[job] final class DurableJobIntegrityInspection(
           store == null || payloads == null || lifetime == null || Thread.currentThread().isInterrupted)
         DurableJobIntegrityInspection.refused
       else new DurableJobStartupRecoveryCoordinator(source, store)._admitted_candidates_c(maxCandidates)
-        .recoverWith(_ => DurableJobIntegrityInspection.refused).flatMap { candidates =>
+        .recoverWithReplacingConclusion(_ => DurableJobIntegrityInspection.refused).flatMap { candidates =>
           if (candidates.exists(candidate => !DurableJobStorageResourcePolicy.validId(candidate.jobId)))
             DurableJobIntegrityInspection.refused
           else {

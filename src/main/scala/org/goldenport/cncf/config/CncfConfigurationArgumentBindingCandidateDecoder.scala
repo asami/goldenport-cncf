@@ -14,7 +14,7 @@ import org.goldenport.configuration.{
 
 /*
  * @since   Aug.  3, 2026
- * @version Aug.  3, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 object CncfConfigurationArgumentBindingCandidateDecoder {
@@ -30,7 +30,7 @@ object CncfConfigurationArgumentBindingCandidateDecoder {
         batches <- _batches(snapshots.snapshots, catalog)
         candidates <- ConfigurationBindingCandidateConstructor.construct(batches)
       } yield candidates
-      result.recoverWith(_ => Consequence.configurationInvalid("CNCF configuration argument binding candidate construction failed"))
+      result.recoverWithReplacingConclusion(_ => Consequence.configurationInvalid("CNCF configuration argument binding candidate construction failed"))
     }
 
   private def _batches(

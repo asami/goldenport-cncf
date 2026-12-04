@@ -49,7 +49,8 @@ import org.simplemodeling.model.value.NominalScalar
 
 /*
  * @since   Sep. 28, 2026
- * @version Oct. 18, 2026
+ *  version Oct. 18, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 private[entity] trait StandardEntityUpdatePart extends EntityStore { self: StandardEntityStore =>
@@ -308,7 +309,7 @@ private[entity] trait StandardEntityUpdatePart extends EntityStore { self: Stand
         _update_by_id_plain_record(id, patch).map(record =>
           EntityStore.ManagedRecordMutationResult(record, record)
         )
-    }).recoverWith(EntityConcurrencyMetadata.mutationTargetFailure)
+    }).recoverWithReplacingConclusion(EntityConcurrencyMetadata.mutationTargetFailure)
 
   override def updateByIdDetached[P](
     id: EntityId,
@@ -446,7 +447,7 @@ private[entity] trait StandardEntityUpdatePart extends EntityStore { self: Stand
             complemented
           )
       }
-    } yield result).recoverWith(EntityConcurrencyMetadata.mutationTargetFailure)
+    } yield result).recoverWithReplacingConclusion(EntityConcurrencyMetadata.mutationTargetFailure)
   }
 
   private def _update_by_id_guarded_result(

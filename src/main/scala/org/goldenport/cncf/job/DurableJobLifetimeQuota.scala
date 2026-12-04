@@ -13,7 +13,8 @@ import org.goldenport.cncf.entity.EntityStore
  * Stale OCC alone permits retry. Ambiguous acknowledgements retain all charges.
  *
  * @since   Oct.  1, 2026
- * @version Oct.  3, 2026
+ *  version Oct.  3, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 private[job] final class DurableJobLifetimeQuota(
@@ -38,7 +39,7 @@ private[job] final class DurableJobLifetimeQuota(
         _ <- _provider.admit()
         result <- _change(DurableJobLifetimeQuotaPolicy.maximumAttempts, true) { current =>
           for {
-            native <- _store.load(jobid, access).recoverWith(_ => DurableJobLifetimeQuotaPolicy.unavailable)
+            native <- _store.load(jobid, access).recoverWithReplacingConclusion(_ => DurableJobLifetimeQuotaPolicy.unavailable)
             _ <- if (native.isEmpty && !current.entries.exists(_.jobid == jobid)) Consequence.unit
               else DurableJobLifetimeQuotaPolicy.invalid
             changed <- _capacity(current.copy(entries = (current.entries :+ entry).sortBy(_.jobid)))
@@ -62,8 +63,8 @@ private[job] final class DurableJobLifetimeQuota(
             else _publish(current, entry, access)
           }
         }
-      } yield result).recoverWith(_ => DurableJobLifetimeQuotaPolicy.confirmation)
-    }.recoverWith(_ => DurableJobLifetimeQuotaPolicy.confirmation)
+      } yield result).recoverWithReplacingConclusion(_ => DurableJobLifetimeQuotaPolicy.confirmation)
+    }.recoverWithReplacingConclusion(_ => DurableJobLifetimeQuotaPolicy.confirmation)
 
   def recoverRoot(jobId: String, access: DurableJobRecordAccess)
       (using ctx: ExecutionContext): Consequence[DurableJobLifetimeQuotaSnapshot] =
@@ -74,8 +75,8 @@ private[job] final class DurableJobLifetimeQuota(
         result <- _change(DurableJobLifetimeQuotaPolicy.maximumAttempts, false) { current =>
           _entry(current, jobId).flatMap(entry => _publish(current, entry, access))
         }
-      } yield result).recoverWith(_ => DurableJobLifetimeQuotaPolicy.confirmation)
-    }.recoverWith(_ => DurableJobLifetimeQuotaPolicy.confirmation)
+      } yield result).recoverWithReplacingConclusion(_ => DurableJobLifetimeQuotaPolicy.confirmation)
+    }.recoverWithReplacingConclusion(_ => DurableJobLifetimeQuotaPolicy.confirmation)
 
   def snapshot(jobId: String, access: DurableJobRecordAccess)
       (using ctx: ExecutionContext): Consequence[DurableJobLifetimeQuotaSnapshot] =
@@ -219,7 +220,7 @@ private[job] final class DurableJobLifetimeQuota(
       : Consequence[(DurableJobLifetimeQuotaRecord, DurableJobLifetimeQuotaSnapshot)] =
     for {
       native <- _authorized(entry, access)
-      canonical <- DurableJobRecordCodec.canonicalJson(native.record).recoverWith(_ => DurableJobLifetimeQuotaPolicy.confirmation)
+      canonical <- DurableJobRecordCodec.canonicalJson(native.record).recoverWithReplacingConclusion(_ => DurableJobLifetimeQuotaPolicy.confirmation)
       _ <- if (entry.rootstate == DurableJobLifetimeQuotaRootState.Published ||
           native.record.body.identity.revision == 1L && _hash(canonical) == entry.rootsha256)
         Consequence.unit else DurableJobLifetimeQuotaPolicy.confirmation
@@ -230,7 +231,7 @@ private[job] final class DurableJobLifetimeQuota(
     store: DurableJobStore = _store)
       (using ctx: ExecutionContext): Consequence[DurableJobStoreSnapshot] =
     for {
-      loaded <- store.load(entry.jobid, access).recoverWith(_ => DurableJobLifetimeQuotaPolicy.unavailable)
+      loaded <- store.load(entry.jobid, access).recoverWithReplacingConclusion(_ => DurableJobLifetimeQuotaPolicy.unavailable)
       native <- loaded.map(Consequence.success).getOrElse(DurableJobLifetimeQuotaPolicy.unavailable)
       _ <- if (DurableJobOwnedBlobPayloads.ownerFingerprint(native.record) == entry.ownersha256)
         Consequence.unit else DurableJobLifetimeQuotaPolicy.unavailable
@@ -311,8 +312,8 @@ private[job] final class DurableJobLifetimeQuota(
       _ <- if (taskcount >= 0 && taskcount <= 1024 && notecount >= 0L && notecount <= policy.lifetime.maxhistorycredits)
         Consequence.unit else JobResourcePolicy.refused
       _ <- _admit_request(record.body.identity.jobId, access)
-      canonical <- DurableJobRecordCodec.canonicalJson(record).recoverWith(_ => DurableJobLifetimeQuotaPolicy.invalid)
-      admitted <- DurableJobRecordCodec.decode(canonical, access).recoverWith(_ => DurableJobLifetimeQuotaPolicy.invalid)
+      canonical <- DurableJobRecordCodec.canonicalJson(record).recoverWithReplacingConclusion(_ => DurableJobLifetimeQuotaPolicy.invalid)
+      admitted <- DurableJobRecordCodec.decode(canonical, access).recoverWithReplacingConclusion(_ => DurableJobLifetimeQuotaPolicy.invalid)
       _ <- if (admitted == record && record.body.identity.revision == 1L &&
           record.body.lifecycle.status == DurableJobLifecycleStatus.Submitted &&
           record.body.retention.deletionState == DurableDeletionState.Active)

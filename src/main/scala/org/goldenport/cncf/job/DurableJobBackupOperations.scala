@@ -9,7 +9,7 @@ import org.goldenport.cncf.context.ExecutionContext
  * Operator-authorized offline operations; no runtime startup or shutdown here.
  *
  * @since   Oct.  4, 2026
- * @version Oct.  4, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cncf] final class DurableJobBackupOperations private[job] (reader: DurableJobBackupCopyReader) {
@@ -63,7 +63,7 @@ private[cncf] final class DurableJobBackupOperations private[job] (reader: Durab
       if (restore) DurableJobBackupOperations._restore_refused else DurableJobBackupOperations._backup_refused
     try {
       if (Thread.currentThread().isInterrupted) _refused_()
-      else body.recoverWith(_ => _refused_())
+      else body.recoverWithReplacingConclusion(_ => _refused_())
     } catch {
       case _: InterruptedException => Thread.currentThread().interrupt(); _refused_()
       case NonFatal(_) => _refused_()

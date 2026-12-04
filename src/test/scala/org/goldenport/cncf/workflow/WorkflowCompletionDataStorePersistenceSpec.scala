@@ -22,6 +22,7 @@ import org.goldenport.cncf.workflow.WorkflowInstancePersistence.{ContinuationIde
 import org.goldenport.cncf.workflow.WorkflowProtocolV1.*
 import org.goldenport.cncf.workflow.WorkflowResultJsonV1.PayloadCodec
 import org.goldenport.record.Record
+import org.goldenport.observation.Severity
 import org.goldenport.protocol.{Argument, Protocol, Request}
 import org.goldenport.protocol.operation.OperationResponse
 import org.goldenport.protocol.spec as spec
@@ -34,7 +35,8 @@ import org.sqlite.{SQLiteConfig, SQLiteDataSource}
 
 /*
  * @since   Sep. 29, 2026
- * @version Oct. 27, 2026
+ *  version Oct. 27, 2026
+ * @version Dec.  4, 2026
  */
 final class WorkflowCompletionDataStorePersistenceSpec extends AnyWordSpec with Matchers with GivenWhenThen {
 
@@ -1889,15 +1891,40 @@ final class WorkflowCompletionDataStorePersistenceSpec extends AnyWordSpec with 
             val store = _take(space.dataStore(_instances)).asInstanceOf[DataStore & EntityConditionalTransitionDataStore]
             val request = _seed(store)
             val original = _take(_completion(store).prepareCompletionC(request, _owner))
+            val error = new IllegalStateException("fixture projection")
+            val first = Consequence.stateConflict[String]("fixture projection").conclusion
+            val rejected = first.copy(observation = first.observation.withSeverity(Severity.Fatal))
+            val projectionfailure = rejected.copy(previous = Some(rejected.copy()))
             var projections = 0
             val faulty = WorkflowPreparedDataStoreTransition.create[String](store, original.plan, _ => {
               projections += 1
-              if (throws) throw new IllegalStateException("fixture projection")
-              else Consequence.stateConflict("fixture projection")
+              if (throws) throw error
+              else Consequence.Failure(projectionfailure)
             })
             When("native storage verifies before the trusted projection fails")
-            _reason(faulty.commitHostEventsC(space, Vector.empty), "transaction-indeterminate")
+            val result = faulty.commitHostEventsC(space, Vector.empty)
             Then("the actual completion is retained, projection runs once and no compensation occurs")
+            _reason(result, "transaction-indeterminate")
+            val outer = result match {
+              case Consequence.Failure(conclusion) => conclusion
+              case _ => fail("Expected indeterminate completion")
+            }
+            val message = if (throws) "Host Workflow committed but authoritative projection threw"
+              else "Host Workflow committed but authoritative projection could not be admitted"
+            val classified = DataStoreConditionalTransitionFailure.transactionIndeterminate[String](message).conclusion
+            outer.displayMessage shouldBe classified.displayMessage
+            outer.status.webCode shouldBe classified.status.webCode
+            outer.observation.taxonomy shouldBe classified.observation.taxonomy
+            outer.observation.severity shouldBe classified.observation.severity
+            outer.disposition shouldBe classified.disposition
+            if (throws) {
+              outer.previous.flatMap(_.getException) shouldBe Some(error)
+              outer.causes.size shouldBe 2
+            } else {
+              outer.previous.get should be theSameInstanceAs projectionfailure
+              outer.previous.flatMap(_.previous).get should be theSameInstanceAs projectionfailure.previous.get
+              outer.causes.size shouldBe 3
+            }
             projections shouldBe 1
             _take(_completion(store).loadC(_identity)).get.result shouldBe request.result
             _take(_claims(store).loadStoredC(_identity)).get._1.status shouldBe ContinuationRuntimePersistence.Status.Completed

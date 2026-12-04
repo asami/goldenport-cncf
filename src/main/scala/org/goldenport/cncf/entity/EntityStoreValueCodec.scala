@@ -12,8 +12,8 @@ import org.goldenport.schema.{DataType, XJson, XSemiStructuredData}
  * Pure, explicitly selected logical-value / JSON-text storage conversion.
  *
  * @since   Oct.  5, 2026
- *  version Oct.  5, 2026
- * @version Oct. 19, 2026
+ *  version Oct. 19, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 sealed trait EntityStoreValueCodec[A] {
@@ -62,13 +62,13 @@ object EntityStoreValueCodec {
     val identity: String = "json"
 
     private[entity] def _to_json(value: Any): Consequence[Json] = {
-      XJson.normalizer.normalize(value).recoverWith { _ =>
+      XJson.normalizer.normalize(value).recoverWithReplacingConclusion { _ =>
         _invalid(identity, "encode", "expected Json", "wrong-logical-value")
       }
     }
 
     private[entity] def _from_json(value: Json): Consequence[Json] = {
-      XJson.normalizer.normalize(value).recoverWith { _ =>
+      XJson.normalizer.normalize(value).recoverWithReplacingConclusion { _ =>
         _invalid(identity, "decode", "expected Json", "wrong-structured-shape")
       }
     }
@@ -80,13 +80,13 @@ object EntityStoreValueCodec {
     private[entity] def _to_json(value: Any): Consequence[Json] = {
       XSemiStructuredData.normalizer.normalize(value)
         .flatMap(XSemiStructuredData.toJson)
-        .recoverWith { _ =>
+        .recoverWithReplacingConclusion { _ =>
           _invalid(identity, "encode", "invalid canonical object", "wrong-logical-value")
         }
     }
 
     private[entity] def _from_json(value: Json): Consequence[Record] = {
-      XSemiStructuredData.fromJson(value).recoverWith { _ =>
+      XSemiStructuredData.fromJson(value).recoverWithReplacingConclusion { _ =>
         _invalid(identity, "decode", "invalid canonical object", "wrong-structured-shape")
       }
     }

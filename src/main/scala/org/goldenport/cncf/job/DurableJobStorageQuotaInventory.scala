@@ -15,7 +15,7 @@ import org.goldenport.record.Record
  * Complete bounded native census. Only identity/byte/hash/revision facts survive a page.
  *
  * @since   Oct.  1, 2026
- * @version Oct.  1, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 private[job] object DurableJobStorageQuotaInventory {
@@ -38,7 +38,7 @@ private[job] object DurableJobStorageQuotaInventory {
             }
           case _ => DurableJobStorageResourcePolicy.unavailable
         }
-      } yield ()).recoverWith(_ => DurableJobStorageResourcePolicy.unavailable)
+      } yield ()).recoverWithReplacingConclusion(_ => DurableJobStorageResourcePolicy.unavailable)
     }
 
   def scan(policy: DurableJobStorageResourcePolicy)(using ctx: ExecutionContext)
@@ -53,7 +53,7 @@ private[job] object DurableJobStorageQuotaInventory {
           .filter(_.representation == EntityRevisionRepresentation.Detached)
           .map(Consequence.success).getOrElse(DurableJobStorageResourcePolicy.unavailable)
         result <- _pages(policy, collection, binding, 0, None, Vector.empty, 0L)
-      } yield result).recoverWith(_ => DurableJobStorageResourcePolicy.unavailable)
+      } yield result).recoverWithReplacingConclusion(_ => DurableJobStorageResourcePolicy.unavailable)
     }
 
   def metadata(jobId: String, canonicalJson: String, providerRevision: Long)

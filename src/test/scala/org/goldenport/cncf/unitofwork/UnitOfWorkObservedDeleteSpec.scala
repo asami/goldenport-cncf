@@ -13,7 +13,7 @@ import org.simplemodeling.model.datatype.EntityRevision
 
 /*
  * @since   Oct.  6, 2026
- * @version Oct.  6, 2026
+ * @version Dec.  4, 2026
  */
 final class UnitOfWorkObservedDeleteSpec extends AnyWordSpec with Matchers with GivenWhenThen {
   import EntityObservedDeleteCanonicalFixture.*
@@ -191,6 +191,10 @@ final class UnitOfWorkObservedDeleteSpec extends AnyWordSpec with Matchers with 
         results.foreach { case (setup, result, after, before, view, cached, builds) =>
           symptom(result) shouldBe Some(Taxonomy.Symptom.NotFound)
           reason(result) shouldBe Some("entity-mutation-target-not-found")
+          result match {
+            case Consequence.Failure(conclusion) => conclusion.causes.size shouldBe 1
+            case _ => fail("Expected one classified target failure")
+          }
           after shouldBe before
           view shouldBe cached
           setup.viewBuilds shouldBe builds

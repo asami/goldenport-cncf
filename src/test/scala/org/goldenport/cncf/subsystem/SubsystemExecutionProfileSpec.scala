@@ -22,7 +22,8 @@ import org.scalatest.wordspec.AnyWordSpec
 /*
  * @since   Jul. 31, 2026
  *  version Aug.  1, 2026
- * @version Oct. 31, 2026
+ *  version Oct. 31, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 final class SubsystemExecutionProfileSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -139,6 +140,12 @@ final class SubsystemExecutionProfileSpec extends AnyWordSpec with Matchers with
         Then("the output failure is bounded and the acknowledged fact remains available")
         failed.isSuccess shouldBe false
         failed.toString should not include ("x" * 256)
+        failed match {
+          case Consequence.Failure(conclusion) =>
+            conclusion.displayMessage should include ("checked-output-failed")
+            conclusion.previous shouldBe None
+          case _ => fail("Expected a bounded output failure")
+        }
         state.calls shouldBe 1
         state.retained shouldBe Some("completed")
         When("a separate read-only operation collects that retained fact through the raw API")

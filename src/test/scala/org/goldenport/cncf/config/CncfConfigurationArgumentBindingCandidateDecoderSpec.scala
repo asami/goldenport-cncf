@@ -8,6 +8,10 @@ import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 
+/*
+ * @since   Aug.  4, 2026
+ * @version Dec.  4, 2026
+ */
 final class CncfConfigurationArgumentBindingCandidateDecoderSpec extends AnyWordSpec with Matchers with GivenWhenThen {
   private val _e1 = afterWord("in spec:phase-55-argument-candidate-bridge, example:E1, rules:GCF08E-R1,R2,R3, phase:55, slice:GCF-08E")
   private val _e2 = afterWord("in spec:phase-55-argument-candidate-bridge, example:E2, rules:GCF08E-R4,R5, phase:55, slice:GCF-08E")
@@ -112,6 +116,10 @@ final class CncfConfigurationArgumentBindingCandidateDecoderSpec extends AnyWord
           unknownResult.display.contains("opaque-secret") shouldBe false
           disallowedResult.display.contains("opaque-secret") shouldBe false
           rejectingResult.display.contains("opaque-secret") shouldBe false
+          rejectingResult match {
+            case Consequence.Failure(conclusion) => conclusion.previous shouldBe None
+            case _ => fail("Expected a redacted candidate failure")
+          }
         }
       }
     }

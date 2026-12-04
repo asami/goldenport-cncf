@@ -9,7 +9,7 @@ import org.goldenport.cncf.context.ExecutionContext
  * Payment is pre-existing authority; a failed acknowledgement never permits retry.
  *
  * @since   Oct.  4, 2026
- * @version Oct.  4, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 private[job] final class DurableJobMigrationCheckpoint(
@@ -51,7 +51,7 @@ private[job] final class DurableJobMigrationCheckpoint(
           } yield ()
         }
       }
-      result.recoverWith(_ => _refused)
+      result.recoverWithReplacingConclusion(_ => _refused)
     } catch {
       case _: InterruptedException => Thread.currentThread().interrupt(); _refused
       case NonFatal(_) => _refused

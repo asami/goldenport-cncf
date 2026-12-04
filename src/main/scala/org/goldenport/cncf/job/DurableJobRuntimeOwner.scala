@@ -12,7 +12,8 @@ import org.goldenport.protocol.operation.OperationResponse
  * One native composition on the original engine and actual binding lease.
  *
  * @since   Oct.  3, 2026
- * @version Oct.  4, 2026
+ *  version Oct.  4, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cncf] final class DurableJobRuntimeOwner private[job] (
@@ -138,7 +139,7 @@ private[cncf] final class DurableJobRuntimeOwner private[job] (
     else {
       val result: Consequence[JobDurableIntegrityReport] = try lease.use {
         new DurableJobIntegrityInspection(inputs.startup, _store, _payloads, _lifetime).inspect(maxcandidates)
-      }.recoverWith(_ => DurableJobIntegrityInspection.refused) catch {
+      }.recoverWithReplacingConclusion(_ => DurableJobIntegrityInspection.refused) catch {
         case _: InterruptedException => Thread.currentThread().interrupt(); DurableJobIntegrityInspection.refused
         case NonFatal(_) => DurableJobIntegrityInspection.refused
       }

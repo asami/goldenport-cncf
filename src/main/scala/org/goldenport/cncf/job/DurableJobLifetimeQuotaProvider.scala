@@ -17,7 +17,7 @@ import org.simplemodeling.model.datatype.EntityCollectionId
  * No source census can reconstruct lifetime authority.
  *
  * @since   Oct.  1, 2026
- * @version Oct.  1, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 private[job] final class DurableJobLifetimeQuotaProvider(
@@ -41,7 +41,7 @@ private[job] final class DurableJobLifetimeQuotaProvider(
         }
         case _ => DurableJobLifetimeQuotaPolicy.unavailable
       }
-    } yield ()).recoverWith(_ => DurableJobLifetimeQuotaPolicy.unavailable)
+    } yield ()).recoverWithReplacingConclusion(_ => DurableJobLifetimeQuotaPolicy.unavailable)
   }
 
   def proveEmpty()(using ctx: ExecutionContext): Consequence[Unit] = DurableJobLifetimeQuotaPolicy.protect {
@@ -55,7 +55,7 @@ private[job] final class DurableJobLifetimeQuotaProvider(
             case ResultRange.Limited(limit) => limit == 1
             case null => false
           })) Consequence.unit else DurableJobLifetimeQuotaPolicy.unavailable
-    } yield ()).recoverWith(_ => DurableJobLifetimeQuotaPolicy.unavailable)
+    } yield ()).recoverWithReplacingConclusion(_ => DurableJobLifetimeQuotaPolicy.unavailable)
   }
 
   def load()(using ctx: ExecutionContext)
@@ -63,7 +63,7 @@ private[job] final class DurableJobLifetimeQuotaProvider(
     DurableJobLifetimeQuotaPolicy.protect {
       for {
         id <- DurableJobLifetimeQuotaEntity.entityId
-        loaded <- entitystore.loadDetached[DurableJobLifetimeQuotaEntity](id).recoverWith { conclusion =>
+        loaded <- entitystore.loadDetached[DurableJobLifetimeQuotaEntity](id).recoverWithReplacingConclusion { conclusion =>
           if (conclusion.show.contains(DurableJobLifetimeQuotaPolicy.invalidLabel)) DurableJobLifetimeQuotaPolicy.invalid
           else DurableJobLifetimeQuotaPolicy.unavailable
         }
@@ -124,7 +124,7 @@ private[job] final class DurableJobLifetimeQuotaProvider(
         carrier <- EntityRevisionBinding(EntityRevisionRepresentation.Detached).detachedCarrier(record)(
           summon[EntityPersistent[DurableJobLifetimeQuotaEntity]].fromStoreRecord)
       } yield carrier
-    }.recoverWith(_ => DurableJobLifetimeQuotaPolicy.unavailable)
+    }.recoverWithReplacingConclusion(_ => DurableJobLifetimeQuotaPolicy.unavailable)
 
   private def _acknowledged(carrier: EntityRevisionCarrier[DurableJobLifetimeQuotaEntity],
     expected: DurableJobLifetimeQuotaEntity, previous: Long): Consequence[Unit] =
@@ -132,7 +132,7 @@ private[job] final class DurableJobLifetimeQuotaProvider(
       _ <- decode(carrier)
       _ <- if (carrier.entity == expected && carrier.revision.value > previous) Consequence.unit
         else DurableJobLifetimeQuotaPolicy.unavailable
-    } yield ()).recoverWith(_ => DurableJobLifetimeQuotaPolicy.unavailable)
+    } yield ()).recoverWithReplacingConclusion(_ => DurableJobLifetimeQuotaPolicy.unavailable)
 
   private def _ensure[A](collection: EntityCollectionId)(using persistent: EntityPersistent[A],
     ctx: ExecutionContext): Consequence[Unit] = ctx.entitySpace.synchronized {

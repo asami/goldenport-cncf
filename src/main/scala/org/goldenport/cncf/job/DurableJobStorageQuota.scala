@@ -20,7 +20,7 @@ import org.simplemodeling.model.datatype.EntityRevision
  * only mutation authorities; a missing/unchanged Job never releases a pending write.
  *
  * @since   Oct.  1, 2026
- * @version Oct.  1, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 private[job] final class DurableJobStorageQuota(
@@ -53,8 +53,8 @@ private[job] final class DurableJobStorageQuota(
         _ <- _ensure_collection()
         _ <- DurableJobStorageQuotaInventory.admitProvider()
         _ <- _change(DurableJobStorageResourcePolicy.maximumAttempts, None, Some(lease -> acknowledged))
-      } yield ()).recoverWith(_ => DurableJobStorageResourcePolicy.confirmation)
-    }.recoverWith(_ => DurableJobStorageResourcePolicy.confirmation)
+      } yield ()).recoverWithReplacingConclusion(_ => DurableJobStorageResourcePolicy.confirmation)
+    }.recoverWithReplacingConclusion(_ => DurableJobStorageResourcePolicy.confirmation)
 
   def resourceSnapshot()(using ctx: ExecutionContext): Consequence[DurableJobStorageQuotaSnapshot] =
     DurableJobStorageResourcePolicy.protect {
@@ -123,7 +123,7 @@ private[job] final class DurableJobStorageQuota(
     for {
       id <- DurableJobStorageQuotaEntity.entityId
       loaded <- entitystore.loadDetached[DurableJobStorageQuotaEntity](id)
-        .recoverWith(_ => DurableJobStorageResourcePolicy.unavailable)
+        .recoverWithReplacingConclusion(_ => DurableJobStorageResourcePolicy.unavailable)
       result <- loaded match {
         case None => Consequence.success(None)
         case Some(carrier) => _decode(carrier).map(record => Some(carrier -> record))
@@ -146,7 +146,7 @@ private[job] final class DurableJobStorageQuota(
       id <- DurableJobStorageQuotaEntity.entityId
       canonical <- DurableJobStorageQuotaCodec.encode(DurableJobStorageQuotaRecord(policy, inventory.map(_.entry)))
       _ <- entitystore.create(DurableJobStorageQuotaEntity(id, canonical)).map(_ => ())
-        .recoverWith { conclusion =>
+        .recoverWithReplacingConclusion { conclusion =>
           if (conclusion.observation.taxonomy == Taxonomy.dataStoreDuplicate)
             _load().flatMap {
               case Some(_) => Consequence.unit

@@ -82,7 +82,7 @@ import org.goldenport.bag.Bag
  *  version Sep.  8, 2026
  *  version Oct. 31, 2026
  *  version Nov. 21, 2026
- * @version Dec.  3, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 final class Subsystem(
@@ -1213,7 +1213,7 @@ final class Subsystem(
     }
     outcome.checkedoutput match {
       case Subsystem.CheckedOutput.Disabled => formatted
-      case Subsystem.CheckedOutput.Enabled(scope) => formatted.recoverWith { _ =>
+      case Subsystem.CheckedOutput.Enabled(scope) => formatted.recoverWithReplacingConclusion { _ =>
         // This finite representation is checked exactly once. A typed failure remains
         // nonzero even if it fits; no success JSON or second component call is invented.
         scope.prepareC(OperationResponse.RecordResponse(Record.data("code" -> "checked-output-failed",
@@ -1221,7 +1221,7 @@ final class Subsystem(
         Consequence.operationInvalid("checked-output-failed")
       }
       case Subsystem.CheckedOutput.EnabledRejected(_) =>
-        formatted.recoverWith(_ => Consequence.operationInvalid("checked-output-admission-rejected"))
+        formatted.recoverWithReplacingConclusion(_ => Consequence.operationInvalid("checked-output-admission-rejected"))
     }
   }
 
@@ -1354,7 +1354,7 @@ final class Subsystem(
             lastcontext = Some(admitted)
             admitted
           }
-        }.recoverWith { _ =>
+        }.recoverWithReplacingConclusion { _ =>
           val failure = Consequence.operationInvalid[Unit]("checked-output-admission-rejected")
           outputscope = Subsystem.CheckedOutput.EnabledRejected(failure)
           failure.flatMap(_ => Consequence.success(context))

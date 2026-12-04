@@ -1,7 +1,7 @@
 package org.goldenport.cncf.workflow
 
 import scala.util.control.NonFatal
-import org.goldenport.Consequence
+import org.goldenport.{Conclusion, Consequence}
 import org.goldenport.cncf.context.ExecutionContext
 import org.goldenport.cncf.datastore.*
 import org.goldenport.cncf.event.{EventLane, EventRecord, EventRecordJsonV1}
@@ -9,7 +9,8 @@ import org.goldenport.cncf.unitofwork.TransactionContext
 
 /*
  * @since   Sep. 29, 2026
- * @version Oct. 12, 2026
+ *  version Oct. 12, 2026
+ * @version Dec.  4, 2026
  */
 /** Borrowed local record preparation, not a transaction, lease, UoW or authority. */
 final class WorkflowPreparedDataStoreTransition[A] private (
@@ -205,8 +206,9 @@ final class WorkflowPreparedDataStoreTransition[A] private (
               .recoverWith { _ => DataStoreConditionalTransitionFailure.transactionIndeterminate(
                 "Host Workflow committed but authoritative projection could not be admitted") }
           } catch {
-            case NonFatal(_) => DataStoreConditionalTransitionFailure.transactionIndeterminate(
+            case NonFatal(error) => DataStoreConditionalTransitionFailure.transactionIndeterminate(
               "Host Workflow committed but authoritative projection threw")
+                .leftMap(_.copy(previous = Some(Conclusion.fromThrowable(error))))
           }
   }
 }

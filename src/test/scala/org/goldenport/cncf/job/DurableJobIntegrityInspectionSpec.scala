@@ -13,7 +13,8 @@ import JobDurableIntegrityStatus.*
 
 /*
  * @since   Oct.  3, 2026
- * @version Oct. 31, 2026
+ *  version Oct. 31, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 @org.scalatest.DoNotDiscover
@@ -373,6 +374,9 @@ final class DurableJobIntegrityInspectionSpec extends AnyWordSpec with Matchers 
       } finally { fixture.close(); JobDurableRuntimeFixtures.remove(path) }
     }
   }
-  private def _fixed(result: Consequence[?]): Unit =
-    failure(result).show shouldBe failure(DurableJobIntegrityInspection.refused[Unit]).show
+  private def _fixed(result: Consequence[?]): Unit = {
+    val conclusion = failure(result)
+    conclusion.show shouldBe failure(DurableJobIntegrityInspection.refused[Unit]).show
+    conclusion.previous shouldBe None
+  }
 }

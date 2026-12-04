@@ -8,7 +8,7 @@ import org.simplemodeling.model.statemachine.Aliveness
 
 /*
  * @since   Oct.  6, 2026
- * @version Oct.  6, 2026
+ * @version Dec.  4, 2026
  */
 private[entity] trait StandardEntityObservedDeletePart extends EntityStore { self: StandardEntityStore =>
   override def deleteObserved(
@@ -57,5 +57,5 @@ private[entity] trait StandardEntityObservedDeletePart extends EntityStore { sel
         case EntityCompareAndDeleteResult.Stale(expected, persisted) =>
           _stale_mutation(expected, persisted)
       }
-    } yield result).recoverWith(EntityConcurrencyMetadata.mutationTargetFailure)
+    } yield result).recoverWithReplacingConclusion(EntityConcurrencyMetadata.mutationTargetFailure)
 }

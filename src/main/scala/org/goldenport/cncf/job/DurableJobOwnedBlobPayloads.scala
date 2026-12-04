@@ -19,7 +19,8 @@ import org.simplemodeling.model.datatype.EntityId
  * Exclusive provider-backed payload ownership; metadata survives disposal.
  *
  * @since   Oct.  1, 2026
- * @version Oct.  4, 2026
+ *  version Oct.  4, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 private[job] sealed abstract class DurableJobOwnedBlobTarget {
@@ -413,7 +414,7 @@ private[job] final class DurableJobOwnedBlobPayloads(
   }
 
   private def _canonical_id(value: String): Consequence[EntityId] =
-    DurableJobOwnedBlobResourcePolicy.canonicalId(value).recoverWith(_ => _refused)
+    DurableJobOwnedBlobResourcePolicy.canonicalId(value).recoverWithReplacingConclusion(_ => _refused)
 
   private def _acknowledged(id: EntityId, put: BlobPutResult, lease: DurableJobOwnedBlobQuotaLease)
       : Option[DurableJobOwnedBlobQuotaMetadata] =

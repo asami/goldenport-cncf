@@ -11,7 +11,8 @@ import org.simplemodeling.model.value.NominalScalar
 
 /*
  * @since   Oct. 14, 2026
- * @version Oct. 17, 2026
+ *  version Oct. 17, 2026
+ * @version Dec.  4, 2026
  */
 final case class EntityCreatePlan(
   collection: DataStore.CollectionId,
@@ -107,7 +108,7 @@ private[datastore] object EntityCreateSupport {
         !_record_value(record, name, fieldName).exists(value => storageScalar(value) == storageScalar(plan.record.getAny(name).get))
       }) invalidResult
       else Consequence.success(result)
-    }.recoverWith(_ => invalidResult)
+    }.recoverWithReplacingConclusion(_ => invalidResult)
   }
 
   def invalidResult[A]: Consequence[A] =

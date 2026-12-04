@@ -3,6 +3,7 @@ package org.goldenport.cncf.datastore
 import java.util.concurrent.{ConcurrentLinkedQueue, CountDownLatch, TimeUnit}
 import org.goldenport.Consequence
 import org.goldenport.cncf.context.ExecutionContext
+import org.goldenport.cncf.unitofwork.CommitRecorder
 import org.goldenport.observation.{Descriptor, Taxonomy}
 import org.goldenport.record.Record
 import org.scalatest.GivenWhenThen
@@ -13,7 +14,7 @@ import org.simplemodeling.model.datatype.EntityRevision
 
 /*
  * @since   Oct.  6, 2026
- * @version Oct.  6, 2026
+ * @version Dec.  4, 2026
  */
 final class EntityObservedDeleteProviderSpec extends AnyWordSpec with Matchers with GivenWhenThen with Eventually {
   import EntityObservedDeleteFixture.*
@@ -287,6 +288,33 @@ final class EntityObservedDeleteProviderSpec extends AnyWordSpec with Matchers w
     }
 
     "retain provider-wide atomic publication" which {
+      "annotate the provider's existing failure without duplicating it in causal history" in {
+        Given("an admitted deletion provider returning one failure with an existing prior cause")
+        val earlier = Consequence.operationInvalid[Unit]("fixture prior cause").conclusion
+        val failure = Consequence.serviceUnavailable[Unit]("fixture unavailable provider").conclusion
+          .copy(previous = Some(earlier))
+        val store = new DataStore.InMemoryDataStore(CommitRecorder.noop) {
+          override def compareAndDeleteEntity(request: EntityCompareAndDeletePlan)(using ExecutionContext):
+              Consequence[EntityCompareAndDeleteResult] = Consequence.Failure(failure)
+        }
+        given ExecutionContext = context(store)
+
+        When("the datastore space classifies that provider failure")
+        val result = summon[ExecutionContext].dataStoreSpace.compareAndDeleteEntity(plan(collections("normalize")))
+
+        Then("one annotated provider failure retains the same status, severity, disposition and prior cause")
+        _reasons(result) should contain("provider-failure")
+        result match {
+          case Consequence.Failure(conclusion) =>
+            conclusion.previous.get should be theSameInstanceAs earlier
+            conclusion.causes.size shouldBe 2
+            conclusion.status.webCode shouldBe failure.status.webCode
+            conclusion.observation.severity shouldBe failure.observation.severity
+            conclusion.disposition shouldBe failure.disposition
+          case _ => fail("Expected a classified provider failure")
+        }
+      }
+
       "OD-E6 publish neither physical nor logical state at every failing native checkpoint" in {
         Given("real memory provider failures at RootPrepared, SideEffectsPrepared and BeforePublish for both policies")
         val scenarios = for {

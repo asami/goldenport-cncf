@@ -88,7 +88,7 @@ import org.simplemodeling.model.directive.Update
  *  version Jul. 26, 2026
  *  version Sep. 29, 2026
  *  version Oct. 31, 2026
- * @version Dec.  3, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 class SqlDataStore(
@@ -1170,7 +1170,7 @@ class SqlDataStore(
             _with_versioned_mutation { connection =>
               _mutate_entity_direct(connection, plan)
             }
-        } yield result).recoverWith(
+        } yield result).recoverWithReplacingConclusion(
           EntityVersionedMutationFailure.normalizeProvider
         )
       }
@@ -1201,7 +1201,7 @@ class SqlDataStore(
             _with_versioned_mutation { connection =>
               _compare_and_set_entity(connection, plan)
             }
-        } yield result).recoverWith(
+        } yield result).recoverWithReplacingConclusion(
           EntityVersionedMutationFailure.normalizeProvider
         )
       }
@@ -1232,7 +1232,7 @@ class SqlDataStore(
         result <- _with_versioned_mutation(connection =>
           _compare_and_delete_entity(connection, plan, changes)
         )
-      } yield result).recoverWith(EntityVersionedMutationFailure.normalizeProvider)
+      } yield result).recoverWithReplacingConclusion(EntityVersionedMutationFailure.normalizeProvider)
     }
 
   def mutateVersionedEntity(
@@ -1249,7 +1249,7 @@ class SqlDataStore(
             _with_versioned_mutation { connection =>
               _versioned_mutation(connection, plan)
             }
-        } yield result).recoverWith(
+        } yield result).recoverWithReplacingConclusion(
           EntityVersionedMutationFailure.normalizeProvider
         )
       }
@@ -1268,7 +1268,7 @@ class SqlDataStore(
             _with_conditional_transition { conn =>
               _conditional_transition(conn, admitted)
             }
-        } yield result).recoverWith(
+        } yield result).recoverWithReplacingConclusion(
           DataStoreConditionalTransitionFailure.normalizeProvider
         )
       }

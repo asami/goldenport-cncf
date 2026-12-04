@@ -21,7 +21,8 @@ import org.goldenport.cncf.resource.{ResourceTextPreflight, ResourceTextPrefligh
  *  version May. 31, 2026
  *  version Jun. 29, 2026
  *  version Aug. 12, 2026
- * @version Oct. 31, 2026
+ *  version Oct. 31, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 object OperationResponseFormatter {
@@ -101,7 +102,7 @@ object OperationResponseFormatter {
           case _: ResourceTextPreflight.Accepted => Consequence.success(Response.Json(text))
           case _ => Consequence.resourceInvalid[Response]("checked-output-resource-rejected")
         }
-      }.recoverWith(_ => invalid)
+      }.recoverWithReplacingConclusion(_ => invalid)
     }
   }
 

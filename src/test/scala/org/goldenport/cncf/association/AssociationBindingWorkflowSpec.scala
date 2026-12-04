@@ -37,7 +37,8 @@ import org.simplemodeling.model.datatype.{EntityCollectionId, EntityId}
  *
  * @since   Apr. 30, 2026
  *  version Aug. 13, 2026
- * @version Sep. 17, 2026
+ *  version Sep. 17, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 final class AssociationBindingWorkflowSpec
@@ -265,9 +266,15 @@ final class AssociationBindingWorkflowSpec
       When("the second target fails and cleanup also fails")
       val result = workflow.attachExistingTargets(source, binding, request)
 
-      Then("the cleanup failure is returned instead of being hidden")
+      Then("the target failure is retained once before the outer cleanup failure")
       result shouldBe a[Consequence.Failure[_]]
       _failure_message(result) should include("association cleanup delete failed")
+      result match {
+        case Consequence.Failure(conclusion) =>
+          conclusion.previous.get.displayMessage should include("target rejected")
+          conclusion.causes.size shouldBe 2
+        case _ => fail("Expected a failed cleanup")
+      }
     }
 
     "resolve entity-create-result from standard entity_id response fields" in {

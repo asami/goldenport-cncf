@@ -19,7 +19,8 @@ import scala.util.control.NonFatal
  *  version Jul. 26, 2026
  *  version Aug.  5, 2026
  *  version Sep. 29, 2026
- * @version Oct. 18, 2026
+ *  version Oct. 18, 2026
+ * @version Dec.  4, 2026
  * @author  ASAMI, Tomoharu
  */
 trait DataStore extends CommitParticipant {
@@ -346,7 +347,7 @@ object DataStore {
             _collections = nextcollections
             admitted
           }
-        }.flatMap(identity).recoverWith(EntityVersionedMutationFailure.normalizeProvider)
+        }.flatMap(identity).recoverWithReplacingConclusion(EntityVersionedMutationFailure.normalizeProvider)
       }
 
     protected def create_EntityCheckpoint(plan: EntityCreatePlan, checkpoint: EntityCreateCheckpoint): Consequence[Unit] =
