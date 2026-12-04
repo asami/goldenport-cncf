@@ -4,6 +4,11 @@ status=planned
 plan=[Phase 117](phase-117.md)
 All items are OPEN; P117 IDs are the producer completion ledger.
 
+C1's proposed signatures, evidence contract and selected qualification setup are
+documented in [Typed Flutter execution](../spec/typed-flutter-execution.md).
+The task-private project and actual SDK operations remain to be qualified; items
+are closed only through the owning workflow's accepted evidence.
+
 - [ ] P117-01 (C1): Define typed build/test/analyze requests, DSL signatures, attempts/results and diagnostics; align with sm-workflow Phase 18 W1 without moving common Workflow policy into CNCF.
 - [ ] P117-02 (C1): Select the real qualification project, SDK and build target/mode; distinguish missing environment from product validation failure.
 - [ ] P117-03 (C2): Connect all three DSLs to UoW and existing managed execution; intent construction performs no external effect and no arbitrary shell input is introduced.

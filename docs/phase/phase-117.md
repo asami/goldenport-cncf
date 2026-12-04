@@ -50,6 +50,11 @@ diagnostic policy. Select a real project/SDK and at least one supported build
 target before qualification. Missing SDK or unavailable platform is an execution
 prerequisite gap, not a fabricated product-test failure.
 
+The C1 design and qualification selection are recorded in
+[Typed Flutter execution](../spec/typed-flutter-execution.md). The selected SDK
+and task-private web application remain subject to actual creation, admission
+and execution in C4; their selection is not evidence of a successful run.
+
 ## Validation and completion
 
 Cover successful/nonzero exit, pre-start rejection, timeout, cancellation and
