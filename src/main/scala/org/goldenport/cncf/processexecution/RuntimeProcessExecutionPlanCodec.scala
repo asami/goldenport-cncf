@@ -15,7 +15,8 @@ import org.goldenport.configuration.{ConfigurationValue, ConfigurationValueCodec
 /*
  * @since   Oct.  7, 2026
  *  version Oct. 28, 2026
- * @version Nov. 20, 2026
+ *  version Nov. 20, 2026
+ * @version Dec.  5, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValueCodec[RuntimeProcessExecutionPlan] {
@@ -26,11 +27,12 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
   val SCHEMA_V6 = "cncf.runtime-process-execution.v6"
   val SCHEMA_V7 = "cncf.runtime-process-execution.v7"
   val SCHEMA_V8 = "cncf.runtime-process-execution.v8"
+  val SCHEMA_V9 = "cncf.runtime-process-execution.v9"
   private val _parser = JawnParser(allowDuplicateKeys = false)
   private val _limit_names = Vector("launchTimeoutMillis", "executionTimeoutMillis", "terminationGraceMillis",
     "stdinBytes", "stdoutBytes", "stderrBytes", "argumentCount", "argumentBytes", "artifactCount", "artifactBytes", "workAreaBytes")
   private val _io_limit_names = Set("stdinBytes", "stdoutBytes", "stderrBytes")
-  private val _io_program_names = Vector("programs", "sbtPrograms", "gitPrograms", "gitRepositories", "validationChecks")
+  private val _io_program_names = Vector("programs", "sbtPrograms", "gitPrograms", "gitRepositories", "validationChecks", "flutterPrograms")
 
   def decode(value: ConfigurationValue): Consequence[RuntimeProcessExecutionPlan] =
     decodeDeclarationC(value).flatMap(_admit_declaration_c)
@@ -55,6 +57,7 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
           case SCHEMA_V6 => Right(Set("schema", "programs", "grants", "workspaces", "workspaceGrants", "sbtPrograms", "gitPrograms", "gitRepositories", "validationChecks"))
           case SCHEMA_V7 => Right(Set("schema", "programs", "grants", "workspaces", "workspaceGrants", "sbtPrograms", "gitPrograms", "gitRepositories", "validationChecks", "sessionCandidateWorkspaces"))
           case SCHEMA_V8 => Right(Set("schema", "programs", "grants", "workspaces", "workspaceGrants", "sbtPrograms", "gitPrograms", "gitRepositories", "validationChecks", "sessionCandidateWorkspaces", "workspaceInitializations"))
+          case SCHEMA_V9 => Right(Set("schema", "programs", "grants", "workspaces", "workspaceGrants", "sbtPrograms", "gitPrograms", "gitRepositories", "validationChecks", "sessionCandidateWorkspaces", "workspaceInitializations", "flutterPrograms"))
           case _ => Left("Unsupported runtime process schema")
         }
         root <- _fields(json, names)
@@ -66,24 +69,26 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
         plan <- if (schema == SCHEMA) Right(RuntimeProcessExecutionPlanDeclaration(programs, grants.toMap, schema))
           else for {
             workspacevalues <- _array(root, "workspaces")
-            workspaces <- _sequence(workspacevalues.map(x => _workspace(x, Set(SCHEMA_V3, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8).contains(schema))))
+            workspaces <- _sequence(workspacevalues.map(x => _workspace(x, Set(SCHEMA_V3, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9).contains(schema))))
             workspacegrantvalues <- _array(root, "workspaceGrants")
             workspacegrants <- _sequence(workspacegrantvalues.map(_workspace_grant))
             sbtvalues <- _array(root, "sbtPrograms")
             sbt <- _sequence(sbtvalues.map(_sbt_program))
-            git <- if (Set(SCHEMA_V3, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8).contains(schema)) _array(root, "gitPrograms").flatMap(xs => _sequence(xs.map(_git_program)))
+            git <- if (Set(SCHEMA_V3, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9).contains(schema)) _array(root, "gitPrograms").flatMap(xs => _sequence(xs.map(_git_program)))
               else Right(Vector.empty[GitRuntimeDeclaration])
-            repositories <- if (Set(SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8).contains(schema)) _array(root, "gitRepositories").flatMap(xs => _sequence(xs.map(_git_repository)))
+            repositories <- if (Set(SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9).contains(schema)) _array(root, "gitRepositories").flatMap(xs => _sequence(xs.map(_git_repository)))
               else Right(Vector.empty[GitRepositoryRuntimeDeclaration])
-            checks <- if (Set(SCHEMA_V6, SCHEMA_V7, SCHEMA_V8).contains(schema)) _array(root, "validationChecks").flatMap(xs => _sequence(xs.map(_validation_check)))
+            checks <- if (Set(SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9).contains(schema)) _array(root, "validationChecks").flatMap(xs => _sequence(xs.map(_validation_check)))
               else Right(Vector.empty[ValidationCheckRuntimeDeclaration])
-            candidates <- if (Set(SCHEMA_V7, SCHEMA_V8).contains(schema)) _array(root, "sessionCandidateWorkspaces").flatMap(xs => _sequence(xs.map(x => _candidate_policy(x, schema == SCHEMA_V8))))
+            candidates <- if (Set(SCHEMA_V7, SCHEMA_V8, SCHEMA_V9).contains(schema)) _array(root, "sessionCandidateWorkspaces").flatMap(xs => _sequence(xs.map(x => _candidate_policy(x, Set(SCHEMA_V8, SCHEMA_V9).contains(schema)))))
               else Right(Vector.empty[SessionCandidateWorkspacePolicy])
-            initializations <- if (schema == SCHEMA_V8)
+            initializations <- if (Set(SCHEMA_V8, SCHEMA_V9).contains(schema))
               _array(root, "workspaceInitializations").flatMap(xs => _sequence(xs.map(_workspace_initialization)))
               else Right(Vector.empty[WorkspaceRootInitialization])
+            flutter <- if (schema == SCHEMA_V9) _array(root, "flutterPrograms").flatMap(xs => _sequence(xs.map(_flutter_program)))
+              else Right(Vector.empty[FlutterRuntimeDeclaration])
           } yield RuntimeProcessExecutionPlanDeclaration(programs, grants.toMap, schema, workspaces, workspacegrants,
-            sbt, git, repositories, checks, candidates, initializations)
+            sbt, git, repositories, checks, candidates, initializations, flutterDeclarations = flutter)
       } yield plan.copy(_io_default_omissions = _io_omissions(json))
       result.fold(Consequence.configurationInvalid, Consequence.success)
     case _ => Consequence.configurationInvalid("Runtime process plan requires a JSON string")
@@ -123,20 +128,21 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
           case WorkspacePermission.Manage => "manage"
         })))))
       .add("sbtPrograms", Json.fromValues(plan.sbtDeclarations.map(_sbt_json))))
-    val gitroot = if (Set(SCHEMA_V3, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8).contains(plan.schemaVersion))
+    val gitroot = if (Set(SCHEMA_V3, SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9).contains(plan.schemaVersion))
       semantic.mapObject(_.add("gitPrograms", Json.fromValues(plan.gitDeclarations.map(_git_json)))) else semantic
-    val repositoryroot = if (Set(SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8).contains(plan.schemaVersion))
+    val repositoryroot = if (Set(SCHEMA_V5, SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9).contains(plan.schemaVersion))
       gitroot.mapObject(_.add("gitRepositories", Json.fromValues(plan.gitRepositoryDeclarations.map(_git_repository_json)))) else gitroot
-    val checksroot = if (Set(SCHEMA_V6, SCHEMA_V7, SCHEMA_V8).contains(plan.schemaVersion))
+    val checksroot = if (Set(SCHEMA_V6, SCHEMA_V7, SCHEMA_V8, SCHEMA_V9).contains(plan.schemaVersion))
       repositoryroot.mapObject(_.add("validationChecks", Json.fromValues(plan.validationCheckDeclarations.map(_validation_check_json)))) else repositoryroot
-    val candidatesroot = if (Set(SCHEMA_V7, SCHEMA_V8).contains(plan.schemaVersion)) checksroot.mapObject(_.add("sessionCandidateWorkspaces",
+    val candidatesroot = if (Set(SCHEMA_V7, SCHEMA_V8, SCHEMA_V9).contains(plan.schemaVersion)) checksroot.mapObject(_.add("sessionCandidateWorkspaces",
       Json.fromValues(plan.candidatePolicies.map { x =>
         val base = Json.obj("componentId" -> Json.fromString(x.componentId.name),
           "parent" -> Json.fromString(x.parent.print), "alias" -> Json.fromString(x.alias.print))
         x.managedSource.fold(base)(id => base.mapObject(_.add("managedSource", Json.fromString(id.print))))
       }))) else checksroot
-    val root = if (plan.schemaVersion == SCHEMA_V8) candidatesroot.mapObject(_.add("workspaceInitializations",
+    val initialized = if (Set(SCHEMA_V8, SCHEMA_V9).contains(plan.schemaVersion)) candidatesroot.mapObject(_.add("workspaceInitializations",
       Json.fromValues(plan.workspaceInitializations.map(_workspace_initialization_json)))) else candidatesroot
+    val root = if (plan.schemaVersion == SCHEMA_V9) initialized.mapObject(_.add("flutterPrograms", Json.fromValues(plan.flutterDeclarations.map(_flutter_json)))) else initialized
     val declared = _map_io_limits(root, (name, index, limits) =>
       plan._io_default_omissions.getOrElse(name -> index, Set.empty).foldLeft(limits)((obj, field) => obj.remove(field)))
     val encoded = ConfigurationValue.StringValue(declared.noSpaces)
@@ -224,6 +230,36 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
         })))
       }
     }
+
+  private def _flutter_program(json: Json): Either[String, FlutterRuntimeDeclaration] = for {
+    obj <- _fields(json, Set("target", "profile", "operation", "capability", "identity", "executable", "limits", "environment"))
+    targettext <- _string(obj, "target")
+    target <- _valid(WorkspaceId.parseC(targettext))
+    profile <- _string(obj, "profile")
+    _ <- Either.cond(profile.matches("[a-z][a-z0-9-]{0,63}"), (), "Invalid Flutter profile")
+    operationtext <- _string(obj, "operation")
+    operation <- operationtext match {
+      case "analyze" => Right(FlutterOperation.Analyze)
+      case "test" => Right(FlutterOperation.Test)
+      case "build" => Right(FlutterOperation.Build)
+      case _ => Left("Unsupported Flutter operation")
+    }
+    capabilitytext <- _string(obj, "capability")
+    capability <- _valid(ProcessCapabilityId.parseC(capabilitytext))
+    _ <- Either.cond(capability.print == capabilitytext, (), "Noncanonical Flutter capability")
+    identity <- _string(obj, "identity")
+    executabletext <- _string(obj, "executable")
+    executable <- _absolute_path(executabletext)
+    limits <- _decode_limits(obj("limits").get)
+    environment <- _string_map(obj("environment").get)
+  } yield FlutterRuntimeDeclaration(target, profile, operation, capability, identity, executable, limits, environment)
+
+  private def _flutter_json(x: FlutterRuntimeDeclaration): Json = Json.obj(
+    "target" -> Json.fromString(x.target.print), "profile" -> Json.fromString(x.profile),
+    "operation" -> Json.fromString(x.operation.toString.toLowerCase(java.util.Locale.ROOT)),
+    "capability" -> Json.fromString(x.capability.print), "identity" -> Json.fromString(x.identity),
+    "executable" -> Json.fromString(x.executable.toString), "limits" -> _limits_json(x.limits),
+    "environment" -> Json.obj(x.environment.toVector.map { case (k, v) => k -> Json.fromString(v) }*))
 
   private def _validation_check(json: Json): Either[String, ValidationCheckRuntimeDeclaration] = for {
     obj <- _fields(json, Set("target", "checkIdentity", "purpose", "adapter", "capability", "identity", "executable", "fixedArguments", "limits", "environment"))

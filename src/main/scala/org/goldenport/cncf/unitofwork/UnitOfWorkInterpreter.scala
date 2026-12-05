@@ -46,6 +46,7 @@ import org.goldenport.cncf.processexecution.{
   ValidationCheckExecutionAttempt,
   GitExecutionAdmission, GitTarget, GitManagedWorktreeSelection, GitObjectId, GitManagedWorktreeAttempt, GitManagedWorktreeInstance, GitManagedWorktreeRetirementAttempt, GitIdentifiedManagedWorktreeAttempt, GitOperation
 }
+import org.goldenport.cncf.processexecution.{FlutterExecutionAdmission, FlutterExecutionAttempt, FlutterExecutionResult, FlutterOperation, FlutterOutput, FlutterOutputCapture, FlutterTarget}
 import org.goldenport.configuration.ConfigurationValue
 import org.goldenport.record.Record
 import org.goldenport.record.io.RecordEncoder
@@ -66,7 +67,8 @@ import org.simplemodeling.model.directive.Update
  *  version Sep. 19, 2026
  *  version Oct. 27, 2026
  *  version Oct. 29, 2026
- * @version Nov. 21, 2026
+ *  version Nov. 21, 2026
+ * @version Dec.  5, 2026
  * @author  ASAMI, Tomoharu
  */
 final class UnitOfWorkInterpreter(uow: UnitOfWork) {
@@ -1495,6 +1497,25 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
         }
       }
 
+    case UnitOfWorkOp.FlutterExec(target, operation) =>
+      _with_calltree("uow:flutter:execute") {
+        FlutterExecutionAdmission.resolveC(uow.executionContext, target, operation).flatMap { execution =>
+          _execute_flutter_c(target, operation, execution)
+        }
+      }
+
+    case UnitOfWorkOp.FlutterExecAttempt(target, operation) =>
+      _with_calltree("uow:flutter:attempt") {
+        FlutterExecutionAdmission.resolveC(uow.executionContext, target, operation) match {
+          case Consequence.Failure(conclusion) =>
+            Consequence.success[FlutterExecutionAttempt](FlutterExecutionAttempt.AdmissionRejected(target, operation, conclusion))
+          case Consequence.Success(execution) =>
+            _execute_flutter_c(target, operation, execution)
+              .map[FlutterExecutionAttempt](FlutterExecutionAttempt.Observed(_))
+              .recoverWith(conclusion => Consequence.success[FlutterExecutionAttempt](FlutterExecutionAttempt.Uncertain(target, operation, conclusion)))
+        }
+      }
+
     case UnitOfWorkOp.SbtExecAttempt(target, operation) =>
       _with_calltree("uow:sbt:attempt") {
         SbtExecutionAdmission.resolveC(uow.executionContext, target, operation) match {
@@ -2532,7 +2553,8 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
   private def _execute_process_in_workspace_c(
     driver: ProcessExecutionDriver,
     execution: ResolvedProcessExecution,
-    workspace: ProcessExecutionWorkArea
+    workspace: ProcessExecutionWorkArea,
+    beforeclose: (ProcessExecutionWorkArea, ProcessExecutionResult) => Unit = (_, _) => ()
   ): Consequence[ProcessExecutionResult] = {
     var registration = Option.empty[UnitOfWorkResourceRegistration]
     try
@@ -2549,6 +2571,7 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
             registration = Some(value)
             handle.awaitC.flatMap { result =>
               try {
+                beforeclose(workspace, result)
                 workspace.close()
                 value.close()
                 registration = None
@@ -2618,6 +2641,26 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
     }
     _record_process_execution(execution, driver, result, startednanos)
     result
+  }
+
+  private def _execute_flutter_c(target: FlutterTarget, operation: FlutterOperation,
+    execution: ResolvedProcessExecution): Consequence[FlutterExecutionResult] = {
+    val started = System.nanoTime()
+    var driver = Option.empty[ProcessExecutionDriver]
+    var output: FlutterOutput = FlutterOutput.Unavailable
+    val process = _with_process_execution_calltree(execution) { try ProcessExecutionDriver.resolveC(uow.executionContext.cncfCore.scope).flatMap { resolved =>
+      driver = Some(resolved)
+      ProcessExecutionWorkArea.allocateC(uow.executionContext.cncfCore.scope.workAreaSpace).flatMap { workspace =>
+        _execute_process_in_workspace_c(resolved, execution, workspace,
+          (area, result) => result.termination match {
+            case org.goldenport.cncf.processexecution.ProcessExecutionTermination.Exited(_) =>
+              output = FlutterOutputCapture.capture(area, operation, execution.effectiveLimits)
+            case _ => ()
+          })
+      }
+    } catch { case NonFatal(e) => Consequence.Failure(Conclusion.from(e)) } }
+    _record_process_execution(execution, driver, process, started)
+    process.map(result => FlutterExecutionResult(target, operation, result, output))
   }
 
   private def _record_process_execution(

@@ -148,14 +148,33 @@ import org.goldenport.cncf.processexecution.{
   SbtTestScope
 }
 import org.goldenport.cncf.processexecution.{ValidationCheckExecutionAttempt, ValidationCheckExecutionResult, ValidationCheckOperation, ValidationCheckTarget}
+import org.goldenport.cncf.processexecution.{FlutterAnalyzeTarget, FlutterTestTarget, FlutterBuildTarget, FlutterTarget, FlutterOperation, FlutterExecutionResult, FlutterExecutionAttempt}
 
 /*
  * @since   Sep. 28, 2026
  *  version Oct. 28, 2026
- * @version Nov. 20, 2026
+ *  version Nov. 20, 2026
+ * @version Dec.  5, 2026
  * @author  ASAMI, Tomoharu
  */
 trait BehaviorProcessExecutionPart extends BehaviorFeaturePart { self: Behavior.Core.Holder =>
+
+  protected final def flutter_analyze(target: FlutterAnalyzeTarget): ExecUowM[FlutterExecutionResult] =
+    _flutter_exec(target, FlutterOperation.Analyze)
+  protected final def flutter_test(target: FlutterTestTarget): ExecUowM[FlutterExecutionResult] =
+    _flutter_exec(target, FlutterOperation.Test)
+  protected final def flutter_build(target: FlutterBuildTarget): ExecUowM[FlutterExecutionResult] =
+    _flutter_exec(target, FlutterOperation.Build)
+  protected final def flutter_analyze_attempt(target: FlutterAnalyzeTarget): ExecUowM[FlutterExecutionAttempt] =
+    _flutter_attempt(target, FlutterOperation.Analyze)
+  protected final def flutter_test_attempt(target: FlutterTestTarget): ExecUowM[FlutterExecutionAttempt] =
+    _flutter_attempt(target, FlutterOperation.Test)
+  protected final def flutter_build_attempt(target: FlutterBuildTarget): ExecUowM[FlutterExecutionAttempt] =
+    _flutter_attempt(target, FlutterOperation.Build)
+  private def _flutter_exec(target: FlutterTarget, operation: FlutterOperation): ExecUowM[FlutterExecutionResult] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.FlutterExec(target, operation)))
+  private def _flutter_attempt(target: FlutterTarget, operation: FlutterOperation): ExecUowM[FlutterExecutionAttempt] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.FlutterExecAttempt(target, operation)))
 
   protected final def host_source_read(
     target: HostSourceTarget,

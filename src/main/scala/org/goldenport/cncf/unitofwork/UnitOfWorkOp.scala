@@ -22,6 +22,7 @@ import org.goldenport.cncf.blob.{
 import org.goldenport.cncf.embedded.{EmbeddedDataStore, EmbeddedStatement, EmbeddedUpdateResult}
 import org.goldenport.cncf.processexecution.{GitExecutionResult, GitOperation, GitTarget, ProcessExecutionResult, ResolvedProcessExecution, SbtExecutionAttempt, SbtExecutionResult, SbtOperation, SbtTarget}
 import org.goldenport.cncf.processexecution.{ValidationCheckExecutionAttempt, ValidationCheckExecutionResult, ValidationCheckOperation, ValidationCheckTarget}
+import org.goldenport.cncf.processexecution.{FlutterTarget, FlutterOperation, FlutterExecutionResult, FlutterExecutionAttempt}
 import org.goldenport.cncf.operation.evaluation.OperationEvaluationSupplementalIntent
 import org.goldenport.cncf.oauth.OAuthConnectionRequest
 import org.goldenport.cncf.workflow.{ActionExecution, ProviderExecutionRequest, StateMachineProvidedApiRequest}
@@ -48,7 +49,8 @@ import org.goldenport.cncf.resource.{ResourceTreeSelection, ResourceTreeQueryLim
  *  version Jul. 26, 2026
  *  version Oct. 27, 2026
  *  version Oct. 29, 2026
- * @version Nov. 21, 2026
+ *  version Nov. 21, 2026
+ * @version Dec.  5, 2026
  * @author  ASAMI, Tomoharu
  */
 sealed trait UnitOfWorkOp[A]
@@ -183,6 +185,12 @@ object UnitOfWorkOp {
     target: SbtTarget,
     operation: SbtOperation
   ) extends UnitOfWorkOp[SbtExecutionAttempt]
+
+  final case class FlutterExec(target: FlutterTarget, operation: FlutterOperation)
+    extends UnitOfWorkOp[FlutterExecutionResult]
+
+  final case class FlutterExecAttempt(target: FlutterTarget, operation: FlutterOperation)
+    extends UnitOfWorkOp[FlutterExecutionAttempt]
 
   final case class GitExec[A](
     target: GitTarget,

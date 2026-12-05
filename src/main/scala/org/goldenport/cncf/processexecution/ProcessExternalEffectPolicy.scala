@@ -7,7 +7,8 @@ import org.goldenport.cncf.workspace.WorkspacePermission
 
 /*
  * @since   Oct. 16, 2026
- * @version Oct. 17, 2026
+ *  version Oct. 17, 2026
+ * @version Dec.  5, 2026
  * @author  ASAMI, Tomoharu
  */
 /** Bounded command-name classification shared by runtime admission and tooling.
@@ -37,12 +38,13 @@ object ProcessExternalEffectPolicy {
         if (commandname == null || commandname.isEmpty || commandname.contains('\u0000'))
           _invalid_usage_c
         else Consequence.success(classifyCommandName(commandname))
-      case ExternalEffectUsage.TypedGit(null) | ExternalEffectUsage.TypedSbt(null) =>
+      case ExternalEffectUsage.TypedGit(null) | ExternalEffectUsage.TypedSbt(null) | ExternalEffectUsage.TypedFlutter(null) =>
         _invalid_usage_c
       case ExternalEffectUsage.TypedGit(kind) =>
         _managed_(if (kind.permission == WorkspacePermission.ReadOnly)
           ExternalEffectKind.GitRead else ExternalEffectKind.GitWrite)
       case ExternalEffectUsage.TypedSbt(_) => _managed_(ExternalEffectKind.Build)
+      case ExternalEffectUsage.TypedFlutter(_) => _managed_(ExternalEffectKind.Build)
       case ExternalEffectUsage.ResourceRead => _managed_(ExternalEffectKind.ResourceRead)
     }
   }
@@ -64,7 +66,7 @@ object ProcessExternalEffectPolicy {
         case name if _http_names.contains(name) => Set(ExternalEffectKind.Http)
         case name if _persistence_names.contains(name) => Set(ExternalEffectKind.Persistence)
         case "git" => Set(ExternalEffectKind.GitRead, ExternalEffectKind.GitWrite)
-        case "sbt" | "sbt.cmd" | "sbt.bat" => Set(ExternalEffectKind.Build)
+        case "sbt" | "sbt.cmd" | "sbt.bat" | "flutter" | "flutter.bat" => Set(ExternalEffectKind.Build)
         case _ => Set.empty[ExternalEffectKind]
       }
       if (kinds.nonEmpty)
@@ -76,7 +78,7 @@ object ProcessExternalEffectPolicy {
 
   /** Only CNCF-owned semantic tags establish the Managed route. */
   def classifyDefinition(definition: ProcessProgramDefinition): ExternalEffectClassification =
-    if (definition._sbt_metadata.nonEmpty || definition._validation_check_metadata.nonEmpty)
+    if (definition._sbt_metadata.nonEmpty || definition._validation_check_metadata.nonEmpty || definition._flutter_metadata.nonEmpty)
       ExternalEffectClassification(Set(ExternalEffectKind.Build), ExternalEffectRoute.Managed)
     else if (definition._packaged_scala_tool)
       ExternalEffectClassification(Set(ExternalEffectKind.Process), ExternalEffectRoute.Managed)

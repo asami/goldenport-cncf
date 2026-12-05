@@ -9,7 +9,8 @@ import org.goldenport.cncf.workspace.{WorkspaceBinding, WorkspaceExecutionAdmiss
  * @since   Jul. 17, 2026
  *  version Jul. 22, 2026
  *  version Oct. 28, 2026
- * @version Nov. 20, 2026
+ *  version Nov. 20, 2026
+ * @version Dec.  5, 2026
  * @author  ASAMI, Tomoharu
  */
 final case class ProcessCapabilityId private (value: String) {
@@ -349,7 +350,8 @@ final class ProcessProgramDefinition private (
   private[processexecution] val _git_metadata: Option[GitProgramMetadata] = None,
   private[processexecution] val _git_purpose_input: Boolean = false,
   private[processexecution] val _validation_check_metadata: Option[ValidationCheckProgramMetadata] = None,
-  private[cncf] val _packaged_scala_tool: Boolean = false
+  private[cncf] val _packaged_scala_tool: Boolean = false,
+  private[processexecution] val _flutter_metadata: Option[FlutterProgramMetadata] = None
 ) {
   def validateRequestC(
     request: ProcessExecutionRequest,
@@ -359,6 +361,7 @@ final class ProcessProgramDefinition private (
       _ <- limits.requireFiniteC
       _ <- _sbt_metadata.fold(Consequence.unit)(_ => SbtExecutionAdmission.validateRequestC(request))
       _ <- _validation_check_metadata.fold(Consequence.unit)(_ => ValidationCheckExecutionAdmission.validateRequestC(request))
+      _ <- _flutter_metadata.fold(Consequence.unit)(_ => FlutterExecutionAdmission.validateRequestC(request))
       _ <- validateGitRequestC(request)
       _ <- argumentPolicy.validateC(request.arguments, limits)
       _ <- _validate_working_directory_c(request)
@@ -576,13 +579,14 @@ object ProcessProgramDefinition {
     definition: ProcessProgramDefinition,
     sbt: Option[SbtProgramMetadata] = None,
     git: Option[GitProgramMetadata] = None,
-    check: Option[ValidationCheckProgramMetadata] = None
+    check: Option[ValidationCheckProgramMetadata] = None,
+    flutter: Option[FlutterProgramMetadata] = None
   ): ProcessProgramDefinition =
     new ProcessProgramDefinition(definition.capability, definition.safeProgramIdentity,
       definition._executable_location, definition.fixedArguments, definition.argumentPolicy,
       definition.maximumLimits, definition.allowedArtifacts, definition.allowsWorkingDirectory,
       definition.allowedInputFiles, definition.allowedInputFilePaths, definition.allowedResourceTrees,
-      definition._environment, sbt, git, _validation_check_metadata = check)
+      definition._environment, sbt, git, _validation_check_metadata = check, _flutter_metadata = flutter)
 
   private val _safe_identity_pattern = "[a-z][a-z0-9-]{0,63}".r
 
@@ -594,12 +598,13 @@ object ProcessProgramDefinition {
   ): ProcessProgramDefinition = {
     val sbt = definition._sbt_metadata.map(x => if (x.binding eq original) x.copy(binding = replacement) else x)
     val git = definition._git_metadata.map(x => if (x.binding eq original) x.copy(binding = replacement) else x)
+    val flutter = definition._flutter_metadata.map(x => if (x.binding eq original) x.copy(binding = replacement) else x)
     new ProcessProgramDefinition(definition.capability, definition.safeProgramIdentity,
       definition._executable_location, definition.fixedArguments, definition.argumentPolicy,
       definition.maximumLimits, definition.allowedArtifacts, definition.allowsWorkingDirectory,
       definition.allowedInputFiles, definition.allowedInputFilePaths, definition.allowedResourceTrees,
       definition._environment, sbt, git, definition._git_purpose_input, definition._validation_check_metadata,
-      definition._packaged_scala_tool)
+      definition._packaged_scala_tool, flutter)
   }
 
   private[processexecution] def withoutGitLazyFetch(definition: ProcessProgramDefinition): ProcessProgramDefinition =
@@ -987,6 +992,17 @@ final class ProcessExecutionAdmission private (
   } yield execution
 
   /** Semantic admission requires actual component grants, including for single-scope test services. */
+  private[cncf] def admitFlutterForScopeC(scope: ScopeContext, binding: WorkspaceBinding,
+    target: FlutterTarget, operation: FlutterOperation): Consequence[ResolvedProcessExecution] = for {
+    owner <- WorkspaceExecutionAdmission.componentIdC(scope)
+    admission <- componentadmissions.flatMap(_.get(owner)).map(Consequence.success).getOrElse(
+      Consequence.argumentPolicyViolation("flutter", "flutter.execution.component-grant", "actual component capability grant", "unapproved"))
+    definition <- policy.flutterDefinitionC(binding, target.profile, operation)
+    grant <- admission._grant_c(definition.capability)
+    narrowed <- FlutterProgramDefinition.specializeC(definition, target, operation)
+    result <- policy.resolveFlutterC(narrowed, grant)
+  } yield result
+
   private[cncf] def admitSbtForScopeC(
     scope: ScopeContext,
     binding: WorkspaceBinding,
@@ -1280,6 +1296,8 @@ final class ProcessExecutionPolicy private (
       _ <- if (definition._validation_check_metadata.isEmpty) Consequence.unit else
         Consequence.argumentPolicyViolation(
           "capability", "validation-check.execution.semantic-only", "protected typed validation check admission", "generic request")
+      _ <- if (definition._flutter_metadata.isEmpty) Consequence.unit else
+        Consequence.argumentPolicyViolation("capability", "flutter.execution.semantic-only", "protected typed Flutter admission", "generic request")
       execution <- _resolve_c(request, grant, definition)
     } yield execution
 
@@ -1317,6 +1335,24 @@ final class ProcessExecutionPolicy private (
       )
     }
   }
+
+  private[processexecution] def flutterDefinitionC(binding: WorkspaceBinding, profile: String,
+    operation: FlutterOperation): Consequence[ProcessProgramDefinition] = {
+    val found = _definitions.values.filter(_._flutter_metadata.exists(x =>
+      (x.binding eq binding) && x.profile == profile && x.operation == operation)).toVector
+    found match {
+      case Vector(definition) => Consequence.success(definition)
+      case _ => Consequence.argumentPolicyViolation("flutter", "flutter.execution.program-definition",
+        "one definition for the admitted workspace, profile and operation", "unavailable")
+    }
+  }
+
+  private[processexecution] def resolveFlutterC(definition: ProcessProgramDefinition,
+    grant: ProcessExecutionGrant): Consequence[ResolvedProcessExecution] =
+    _resolve_c(ProcessExecutionRequest(definition.capability, arguments = Vector.empty), grant, definition).flatMap { resolved =>
+      ProcessArgumentPolicy(Vector.empty, permittedArgumentVectors = Set(resolved.effectiveArguments))
+        .validateC(resolved.effectiveArguments, resolved.effectiveLimits).map(_ => resolved)
+    }
 
   private[processexecution] def resolveSbtC(
     definition: ProcessProgramDefinition,
@@ -1415,6 +1451,7 @@ object ProcessExecutionPolicy {
     val sbtkeys = definitions.flatMap(_._sbt_metadata.map(x => x.binding.workspaceId -> x.operation))
     val gitkeys = definitions.flatMap(_._git_metadata.map(x => (x.binding.workspaceId, x.kind, x.selectionId)))
     val checkkeys = definitions.flatMap(_._validation_check_metadata.map(x => x.binding.workspaceId -> x.checkIdentity))
+    val flutterkeys = definitions.flatMap(_._flutter_metadata.map(x => (x.binding.workspaceId, x.profile, x.operation)))
     if (capabilities.distinct.size != capabilities.size)
       Consequence.argumentPolicyViolation(
         "definitions",
@@ -1433,6 +1470,10 @@ object ProcessExecutionPolicy {
         x._validation_check_metadata.nonEmpty && (x._sbt_metadata.nonEmpty || x._git_metadata.nonEmpty)))
       Consequence.argumentPolicyViolation("definitions", "validation-check.execution.program-definition",
         "unique workspace and check identity with one semantic tag", "duplicate")
+    else if (flutterkeys.distinct.size != flutterkeys.size || definitions.exists(x =>
+        x._flutter_metadata.nonEmpty && (x._sbt_metadata.nonEmpty || x._git_metadata.nonEmpty || x._validation_check_metadata.nonEmpty)))
+      Consequence.argumentPolicyViolation("definitions", "flutter.execution.program-definition",
+        "unique workspace, profile and operation with one semantic tag", "duplicate")
     else
       Consequence.success(new ProcessExecutionPolicy(definitions.map(x => x.capability -> x).toMap))
   }

@@ -11,7 +11,8 @@ import org.goldenport.Consequence
 /*
  * @since   Jul. 17, 2026
  *  version Jul. 18, 2026
- * @version Oct. 28, 2026
+ *  version Oct. 28, 2026
+ * @version Dec.  5, 2026
  * @author  ASAMI, Tomoharu
  */
 /**
@@ -38,7 +39,9 @@ final class LocalProcessExecutionDriver(
   private val _termination_unconfirmed = new AtomicBoolean(false)
 
   def startC(execution: ResolvedProcessExecution): Consequence[ProcessExecutionHandle] =
-    if (_closed.get && execution.definition._sbt_metadata.isEmpty)
+    if (execution.definition._flutter_metadata.nonEmpty)
+      Consequence.operationIllegal("flutter", "Flutter execution requires an invocation WorkArea")
+    else if (_closed.get && execution.definition._sbt_metadata.isEmpty && execution.definition._flutter_metadata.isEmpty)
       Consequence.serviceUnavailable("Local Process Execution driver is closed")
     else
       for {
@@ -52,7 +55,7 @@ final class LocalProcessExecutionDriver(
     execution: ResolvedProcessExecution,
     workArea: ProcessExecutionWorkArea
   ): Consequence[ProcessExecutionHandle] =
-    if (_closed.get && execution.definition._sbt_metadata.isEmpty)
+    if (_closed.get && execution.definition._sbt_metadata.isEmpty && execution.definition._flutter_metadata.isEmpty)
       Consequence.serviceUnavailable("Local Process Execution driver is closed")
     else
       for {
@@ -72,7 +75,7 @@ final class LocalProcessExecutionDriver(
   private def _sbt_prelaunch_c(
     execution: ResolvedProcessExecution
   ): Consequence[Option[ProcessExecutionHandle]] =
-    if (execution.definition._sbt_metadata.isEmpty)
+    if (execution.definition._sbt_metadata.isEmpty && execution.definition._flutter_metadata.isEmpty)
       Consequence.success(None)
     else {
       val startedat = System.nanoTime()
@@ -88,6 +91,17 @@ final class LocalProcessExecutionDriver(
     }
 
   private def _validate_sbt_c(execution: ResolvedProcessExecution): Consequence[Unit] =
+    execution.definition._flutter_metadata.fold(Consequence.unit)(_ =>
+      FlutterExecutionAdmission.validateRequestC(execution.request).flatMap { _ =>
+        val metadata = execution.definition._flutter_metadata.get
+        metadata.binding.workingDirectoryC.flatMap { root =>
+          val valid = try metadata.testPaths.forall { p =>
+            val actual = root.resolve(p.value).toRealPath()
+            actual.startsWith(root) && Files.isRegularFile(actual)
+          } catch { case NonFatal(_) => false }
+          if (valid) Consequence.unit else Consequence.configurationInvalid("Flutter selected test path unavailable or escaping")
+        }
+      }).flatMap { _ =>
     execution.definition._validation_check_metadata.fold(Consequence.unit)(_ =>
       ValidationCheckExecutionAdmission.validateRequestC(execution.request)).flatMap { _ =>
     execution.definition._sbt_metadata.fold(Consequence.unit)(_ =>
@@ -95,14 +109,16 @@ final class LocalProcessExecutionDriver(
       execution.definition._git_metadata.fold(Consequence.unit)(_ =>
         execution.definition.validateGitRequestC(execution.request).flatMap(_ =>
           execution.definition.argumentPolicy.validateC(execution.request.arguments, execution.effectiveLimits)))
-    }
+    }}
     }
 
   private def _working_directory_c(
     execution: ResolvedProcessExecution,
     workarea: Option[ProcessExecutionWorkArea]
   ): Consequence[Option[Path]] =
-    execution.definition._validation_check_metadata match {
+    execution.definition._flutter_metadata match {
+      case Some(metadata) => metadata.binding.workingDirectoryC.map(Some(_))
+      case None => execution.definition._validation_check_metadata match {
       case Some(metadata) => metadata.binding.workingDirectoryC.map(Some(_))
       case None => execution.definition._sbt_metadata match {
       case Some(metadata) => metadata.binding.workingDirectoryC.map(Some(_))
@@ -113,7 +129,7 @@ final class LocalProcessExecutionDriver(
           case None => Consequence.success(None)
         }
       }
-    }
+    }}
     }
 
   /** Package-visible diagnostic seam for controlled local-driver specifications. */
@@ -210,7 +226,19 @@ final class LocalProcessExecutionDriver(
     val startedat = System.nanoTime()
     val abandoned = new AtomicBoolean(false)
     val launched = new AtomicReference[Process](null)
-    val command = execution.definition._executable_location +: execution.effectiveArguments
+    val arguments = if (execution.definition._flutter_metadata.nonEmpty) workarea match {
+      case Some(area) => execution.effectiveArguments.map {
+        case FlutterProgramDefinition.ReportToken => area.root.resolve(FlutterOutputCapture.ReportName).toString
+        case FlutterProgramDefinition.BuildToken => area.root.resolve(FlutterOutputCapture.BuildName).toString
+        case value => value
+      }
+      case None => execution.effectiveArguments
+    } else execution.effectiveArguments
+    if (execution.definition._flutter_metadata.nonEmpty &&
+      ProcessArgumentPolicy(Vector.empty, permittedArgumentVectors = Set(arguments))
+        .validateC(arguments, execution.effectiveLimits).toOption.isEmpty)
+      return Consequence.success(_completed_handle(execution, startedat, ProcessExecutionTermination.NotStarted))
+    val command = execution.definition._executable_location +: arguments
     ProcessExecutionProgress.observe(progress, execution, ProcessExecutionProgressState.Launching)
     _launches_in_flight.incrementAndGet()
     val task = try LocalProcessExecutionDriver._launch_executor.submit(new Callable[Process] {
