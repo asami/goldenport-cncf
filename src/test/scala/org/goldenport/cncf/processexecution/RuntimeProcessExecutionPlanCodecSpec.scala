@@ -19,7 +19,8 @@ import org.scalacheck.{Gen, Prop, Test}
 /*
  * @since   Oct.  7, 2026
  *  version Oct. 29, 2026
- * @version Nov. 20, 2026
+ *  version Nov. 20, 2026
+ * @version Dec.  5, 2026
  * @author  ASAMI, Tomoharu
  */
 final class RuntimeProcessExecutionPlanCodecSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -191,6 +192,118 @@ final class RuntimeProcessExecutionPlanCodecSpec extends AnyWordSpec with Matche
     _changed_entry(wire.mapObject(_.add("programs", Json.arr()).add("sbtPrograms", Json.arr())
       .add("gitPrograms", Json.arr()).add("gitRepositories", Json.arr())), "grants", grant =>
       grant.mapObject(_.add("capabilities", Json.arr(Json.fromString("selected-check")))))
+
+  private def _with_flutter_declaration(body: RuntimeProcessExecutionPlanDeclaration => Unit): Unit = {
+    val root = _directory()
+    try {
+      val checkout = Files.createDirectory(root.resolve("checkout"))
+      val executable = Files.createSymbolicLink(root.resolve("flutter"), Paths.get("/usr/bin/true"))
+      val workspace = GitExecutionSpecSupport.workspaceId
+      val capability = _take(ProcessCapabilityId.parseC("flutter-analyze"))
+      body(RuntimeProcessExecutionPlanDeclaration(Vector.empty,
+        Map(_owner -> Vector(ProcessExecutionGrant(capability))), RuntimeProcessExecutionPlanCodec.SCHEMA_V9,
+        Vector(WorkspaceRuntimeDeclaration(workspace, checkout)),
+        Vector(WorkspaceGrant(_owner, workspace, WorkspacePermission.Manage)),
+        flutterDeclarations = Vector(FlutterRuntimeDeclaration(workspace, "local", FlutterOperation.Analyze,
+          capability, "fixture-flutter", executable, _limits, Map.empty))))
+    } finally Using.resource(Files.walk(root)) { stream =>
+      stream.sorted(Comparator.reverseOrder[Path]()).iterator().asScala.foreach(path => Files.deleteIfExists(path))
+    }
+  }
+
+  "V9 Flutter host schema" should {
+    "bind a declared Flutter capability to its workspace and granted owner without a Git repository family" in {
+      _with_flutter_declaration { declaration =>
+        Given("an encoded Flutter Analyze program and its owner's Manage grant for the same workspace")
+        val wire = _take(RuntimeProcessExecutionPlanCodec.encodeDeclarationC(declaration))
+        val flutter = declaration.flutterDeclarations.head
+        val root = declaration.workspaceDeclarations.head.root
+        val driver = ProcessExecutionTestProfile(Map.empty).driver
+        When("the ordinary decoder binds the plan and the owner resolves the typed operation")
+        val plan = _take(RuntimeProcessExecutionPlanCodec.decode(wire))
+        val context = GitExecutionSpecSupport.contextFor(root, plan.workspaceAdmissionOption, Some(plan.admission), driver, _owner)
+        val resolved = _take(FlutterExecutionAdmission.resolveC(context,
+          FlutterAnalyzeTarget(flutter.target, flutter.profile), FlutterOperation.Analyze))
+        Then("the resolved operation retains its exact capability, program, profile and checkout")
+        plan.schemaVersion shouldBe RuntimeProcessExecutionPlanCodec.SCHEMA_V9
+        plan.gitRepositoryDeclarations shouldBe empty
+        plan.flutterDeclarations shouldBe Vector(flutter)
+        plan.grants shouldBe declaration.grants
+        resolved.request.capability shouldBe flutter.capability
+        resolved.definition.safeProgramIdentity shouldBe flutter.identity
+        val metadata = resolved.definition._flutter_metadata.get
+        metadata.operation shouldBe FlutterOperation.Analyze
+        metadata.profile shouldBe flutter.profile
+        metadata.binding.workspaceId shouldBe flutter.target
+        _take(metadata.binding.workingDirectoryC) shouldBe root.toRealPath()
+      }
+    }
+
+    "reject unknown capabilities and grants without Manage from the same owner on the same workspace" in {
+      _with_flutter_declaration { declaration =>
+        Given("an undeclared capability and Flutter grants with missing, read-only or mismatched workspace authority")
+        val unknown = _take(ProcessCapabilityId.parseC("undeclared-flutter"))
+        val unregistered = declaration.copy(grants = Map(_owner -> Vector(ProcessExecutionGrant(unknown))))
+        val grant = declaration.workspaceGrants.head
+        val other = WorkspaceRuntimeDeclaration(_take(WorkspaceId.parseC("other-checkout")),
+          Files.createDirectory(declaration.workspaceDeclarations.head.root.resolveSibling("other")))
+        val missing = declaration.copy(workspaceGrants = Vector.empty)
+        val readonly = declaration.copy(workspaceGrants = Vector(grant.copy(permission = WorkspacePermission.ReadOnly)))
+        val wrongowner = declaration.copy(workspaceGrants = Vector(grant.copy(componentId = ComponentId("org.example.Other"))))
+        val wrongworkspace = declaration.copy(workspaceDeclarations = declaration.workspaceDeclarations :+ other,
+          workspaceGrants = Vector(grant.copy(workspaceId = other.identity)))
+        val invalid = Vector(unregistered -> "Process grants require declared public capabilities") ++
+          Vector(missing, readonly, wrongowner, wrongworkspace).map(_ ->
+            "Build process grants require the same owner's Manage workspace grant")
+        val wires = invalid.map { case (plan, reason) => _take(RuntimeProcessExecutionPlanCodec.encodeDeclarationC(plan)) -> reason }
+        When("the wires are decoded and checked for semantic admission")
+        val results = wires.map { case (wire, reason) =>
+          (RuntimeProcessExecutionPlanCodec.decode(wire),
+            _take(RuntimeProcessExecutionPlanCodec.decodeDeclarationC(wire)).admitC(initialize = false), reason)
+        }
+        Then("each ordinary decode fails and the semantic admission records the applicable reason")
+        results.foreach { case (decoded, admitted, reason) =>
+          decoded.isFaillure shouldBe true
+          admitted match {
+            case Consequence.Failure(conclusion) => conclusion.toString should include(reason)
+            case Consequence.Success(_) => fail(s"Expected V9 admission rejection: $reason")
+          }
+        }
+      }
+    }
+
+    "reject Flutter capability and safe identity collisions with public or generated Git repository entries" in {
+      _with_flutter_declaration { declaration =>
+        Given("a Git repository family and Flutter declarations that reuse its public or generated names")
+        val root = declaration.workspaceDeclarations.head.root
+        val existing = _take(RuntimeProcessExecutionPlanCodec.decodeDeclarationC(
+          ConfigurationValue.StringValue(_v5_root(root).noSpaces)))
+        val repository = existing.gitRepositoryDeclarations.head
+        val flutter = declaration.flutterDeclarations.head
+        val variants = Vector(
+          flutter.copy(capability = repository.capability),
+          flutter.copy(capability = _take(ProcessCapabilityId.parseC(repository.capability.print + "-root"))),
+          flutter.copy(identity = repository.identity),
+          flutter.copy(identity = repository.identity + "-root"))
+        val wires = variants.map { variant =>
+          _take(RuntimeProcessExecutionPlanCodec.encodeDeclarationC(declaration.copy(
+            grants = Map.empty, gitRepositoryDeclarations = Vector(repository), flutterDeclarations = Vector(variant))))
+        }
+        When("the wires are decoded and the Git repository family is expanded")
+        val results = wires.map(wire => RuntimeProcessExecutionPlanCodec.decode(wire) ->
+          _take(RuntimeProcessExecutionPlanCodec.decodeDeclarationC(wire)).admitC(initialize = false))
+        Then("every collision is rejected during family expansion")
+        results.foreach { case (decoded, admitted) =>
+          decoded.isFaillure shouldBe true
+          admitted match {
+            case Consequence.Failure(conclusion) =>
+              conclusion.toString should include("Git repository capability or identity collision")
+            case Consequence.Success(_) => fail("Expected V9 admission to reject the repository name collision")
+          }
+        }
+      }
+    }
+  }
 
   "V6 declared validation check host schema" should {
     "retain the V7 managed parent and eligible alias across codec and IO-default projection" in _with_v6_root { wire =>

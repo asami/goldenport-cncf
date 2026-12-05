@@ -151,7 +151,7 @@ private final class FlutterDslBehavior(val behaviorCore: Behavior.Core) extends 
 final class FlutterExecutionLiveSpec extends AnyWordSpec with Matchers with GivenWhenThen {
   if (sys.env.contains("CNCF_PHASE117_FLUTTER_FIXTURE") || sys.env.contains("CNCF_PHASE117_FLUTTER_SDK"))
     "The admitted Flutter DSL" should {
-    "observe real analysis, selected tests and a fresh Web build" in {
+    "observe real analysis, selected tests and a fresh Web build through a configured V9 host plan" in {
       Given("a phase-private copy of the prepared offline project and the selected SDK")
       val fixture = Paths.get(sys.env.getOrElse("CNCF_PHASE117_FLUTTER_FIXTURE",
         fail("CNCF_PHASE117_FLUTTER_FIXTURE is required")))
@@ -173,9 +173,6 @@ final class FlutterExecutionLiveSpec extends AnyWordSpec with Matchers with Give
         }
         val workspaceid = WorkspaceId.parseC("project").toOption.get
         val owner = ComponentId("org.goldenport.spec.FlutterLive")
-        val workspace = WorkspaceExecutionAdmission.createC(Vector(workspaceid -> checkout),
-          Vector(WorkspaceGrant(owner, workspaceid, WorkspacePermission.Manage))).toOption.get
-        val binding = workspace.bindingC(workspaceid).toOption.get
         val limits = ProcessExecutionLimits(Some(30000L), Some(600000L), Some(5000L), Some(65536L),
           Some(4194304L), Some(4194304L), Some(64L), Some(65536L), Some(128L),
           Some(100663296L), Some(134217728L))
@@ -184,19 +181,25 @@ final class FlutterExecutionLiveSpec extends AnyWordSpec with Matchers with Give
         val operations = Vector(FlutterOperation.Analyze, FlutterOperation.Test, FlutterOperation.Build)
         val capabilities = operations.map(x => ProcessCapabilityId.parseC(s"flutter-${x.toString.toLowerCase}").toOption.get)
         val definitions = operations.zip(capabilities).map { case (operation, capability) =>
-          FlutterProgramDefinition.prepareC("local", operation, capability, s"phase117-${operation.toString.toLowerCase}",
-            sdk, limits, environment).toOption.get.bindC(binding).toOption.get
+          FlutterRuntimeDeclaration(workspaceid, "local", operation, capability,
+            s"phase117-${operation.toString.toLowerCase}", sdk, limits, environment)
         }
-        val policy = ProcessExecutionPolicy.createC(definitions).toOption.get
-        val admission = ProcessExecutionAdmission.forComponentsC(policy,
-          Map(owner -> capabilities.map(ProcessExecutionGrant(_)))).toOption.get
+        val declaration = RuntimeProcessExecutionPlanDeclaration(Vector.empty,
+          Map(owner -> capabilities.map(ProcessExecutionGrant(_))), RuntimeProcessExecutionPlanCodec.SCHEMA_V9,
+          Vector(WorkspaceRuntimeDeclaration(workspaceid, checkout)),
+          Vector(WorkspaceGrant(owner, workspaceid, WorkspacePermission.Manage)), flutterDeclarations = definitions)
+        val plan = RuntimeProcessExecutionPlanCodec.encodeDeclarationC(declaration)
+          .flatMap(RuntimeProcessExecutionPlanCodec.decode) match {
+          case Consequence.Success(value) => value
+          case Consequence.Failure(conclusion) => fail(s"V9 Flutter host plan rejected: $conclusion")
+        }
         val areas = Files.createDirectory(root.resolve("areas"))
         val space = new WorkAreaSpace(WorkAreaGroup(new FileWorkArea(
           WorkAreaId("flutter_live"), WorkArea.Limit(None, None, None), areas)))
         val execution = ExecutionContext.create()
         val configured = ScopeContext(ScopeKind.Runtime, "flutter-live", None, execution.observability,
-          processexecutiondriveroption = Some(driver), processexecutionadmissionoption = Some(admission),
-          workspaceExecutionAdmissionOption = Some(workspace))
+          processexecutiondriveroption = Some(driver), processexecutionadmissionoption = Some(plan.admission),
+          workspaceExecutionAdmissionOption = plan.workspaceAdmissionOption)
         val runtime = new ScopeContext() {
           val core: ScopeContext.Core = configured.core
           override def workAreaSpace: WorkAreaSpace = space

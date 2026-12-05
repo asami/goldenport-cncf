@@ -252,7 +252,8 @@ private[cncf] object RuntimeProcessExecutionPlan {
       val path = Paths.get(p._executable_location)
       path.isAbsolute && Files.isRegularFile(path) && Files.isExecutable(path)
     }) Consequence.unit else Consequence.configurationInvalid("Runtime executable is unavailable")
-    expanded <- _expand_repositories_c(programs, grants, sbtdeclarations, gitdeclarations, gitrepositories, workspacegrants, validationchecks)
+    expanded <- _expand_repositories_c(programs, grants, sbtdeclarations, gitdeclarations, gitrepositories,
+      workspacegrants, validationchecks, flutterdeclarations)
     allgit = gitdeclarations ++ expanded
     effectivegrants = grants.map { case (owner, values) => owner -> values.flatMap { grant =>
       gitrepositories.find(_.capability == grant.capability) match {
@@ -419,7 +420,8 @@ private[cncf] object RuntimeProcessExecutionPlan {
     gitdeclarations: Vector[GitRuntimeDeclaration],
     repositories: Vector[GitRepositoryRuntimeDeclaration],
     workspacegrants: Vector[WorkspaceGrant],
-    validationchecks: Vector[ValidationCheckRuntimeDeclaration] = Vector.empty
+    validationchecks: Vector[ValidationCheckRuntimeDeclaration],
+    flutterdeclarations: Vector[FlutterRuntimeDeclaration]
   ): Consequence[Vector[GitRuntimeDeclaration]] = for {
     _ <- if (repositories.forall(x => x.capability != null &&
         x.capability.print.matches("[a-z][a-z0-9-]{0,31}") && x.identity != null &&
@@ -441,12 +443,14 @@ private[cncf] object RuntimeProcessExecutionPlan {
         if (kind.requiresIdentity) Some(repository.commitIdentity) else None,
         None, None, None, repository.limits, executable._2) }
     } yield expanded }
-    capabilities = programs.map(_.capability) ++ sbtdeclarations.map(_.capability) ++
-      gitdeclarations.map(_.capability) ++ validationchecks.map(_.capability) ++ repositories.map(_.capability) ++ expanded.map(_.capability)
+    declaredcapabilities = programs.map(_.capability) ++ sbtdeclarations.map(_.capability) ++
+      gitdeclarations.map(_.capability) ++ validationchecks.map(_.capability) ++ flutterdeclarations.map(_.capability) ++
+      repositories.map(_.capability)
+    capabilities = declaredcapabilities ++ expanded.map(_.capability)
     identities = programs.map(_.safeProgramIdentity) ++ sbtdeclarations.map(_.identity) ++
-      gitdeclarations.map(_.identity) ++ validationchecks.map(_.identity) ++ repositories.map(_.identity) ++ expanded.map(_.identity)
-    publiccapabilities = (programs.map(_.capability) ++ sbtdeclarations.map(_.capability) ++
-      gitdeclarations.map(_.capability) ++ validationchecks.map(_.capability) ++ repositories.map(_.capability)).toSet
+      gitdeclarations.map(_.identity) ++ validationchecks.map(_.identity) ++ flutterdeclarations.map(_.identity) ++
+      repositories.map(_.identity) ++ expanded.map(_.identity)
+    publiccapabilities = declaredcapabilities.toSet
     _ <- if (repositories.isEmpty || (capabilities.distinct.size == capabilities.size && identities.distinct.size == identities.size))
       Consequence.unit else Consequence.configurationInvalid("Git repository capability or identity collision")
     _ <- if (grants.values.flatten.forall(g => publiccapabilities.contains(g.capability))) Consequence.unit
