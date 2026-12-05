@@ -165,7 +165,7 @@ final class FlutterExecutionLiveSpec extends AnyWordSpec with Matchers with Give
       val home = Files.createDirectory(root.resolve("home"))
       val driver = new LocalProcessExecutionDriver()
       try {
-        Vector("pubspec.yaml", "pubspec.lock", ".dart_tool/package_config.json", "lib/main.dart",
+        Vector("pubspec.yaml", "pubspec.lock", ".dart_tool/package_config.json", ".dart_tool/package_graph.json", "lib/main.dart",
           "test/widget_test.dart", "web/index.html").foreach { name =>
           val dest = checkout.resolve(name)
           Files.createDirectories(dest.getParent)
