@@ -1,7 +1,7 @@
 # Typed Flutter execution — Phase 117 contract
 
-Status: C1 design; the types and operations below are not yet implemented or
-qualified. CNCF reports execution facts; sm-workflow owns validation acceptance.
+Status: C3 implementation; real SDK qualification remains C4. CNCF reports
+execution facts; sm-workflow owns validation acceptance.
 
 ## Component intent
 
@@ -47,6 +47,10 @@ exit, not-started, timeout, cancellation, output/artifact limits and
 unconfirmed termination remain distinguishable. An observation cannot turn an
 incomplete process or truncated output into success.
 
+The interpreter derives observation paths from the admitted workspace binding;
+callers do not supply a decoding root. `Unverified` retains the original raw
+result and output when collection, attribution, or stream correlation fails.
+
 `FlutterAnalysisObservation` records diagnostics with severity, message,
 workspace-relative location and available line, column, length and diagnostic
 code, together with the selected diagnostic policy and parse completeness.
@@ -57,7 +61,9 @@ report using the selected SDK's format and retain unavailable fields as absent.
 Preserve complete raw process output and report bytes independently of decoded
 observations. A missing, stale, malformed or incompletely collected report is
 unverified, including when the process exits zero: report-write errors need not
-cause a failing exit. An empty report establishes no diagnostics only when its
+cause a failing exit. A single complete SDK summary in captured output must
+agree with the number of decoded report entries; report-write errors and
+conflicting or missing summaries remain unverified. An empty report establishes no diagnostics only when its
 fresh attribution and complete collection are verified. Do not substitute
 suggestions-mode output for ordinary source diagnostics. Diagnostic policy is
 not the Workflow acceptance decision.
@@ -70,14 +76,18 @@ events. Missing, duplicate, inconsistent, malformed or truncated evidence is
 unverified. Preserve zero and all-skipped runs. Selection is verified only when
 each explicitly requested file is attributable to observed execution; an `All`
 request does not invent an undisclosed test inventory. Exit zero alone does not
-establish selection, count or success.
+establish selection, count or success. `successful` reports the runner's
+consistent terminal result; it is independent of `selectionCovered`. Explicit
+selection coverage requires exactly the requested set of observed case files,
+and a foreign suite makes the stream unverified.
 
 `FlutterBuildObservation` identifies the selected target and mode, and only
 artifacts attributable to this invocation under the admitted workspace/output
 boundary. Record their normalized relative names, size and content digest.
 Pre-existing output, exit zero alone or an unchanged stale file cannot prove
 creation. If fresh attribution or complete collection cannot be established,
-report it unverified; never erase user output merely to manufacture evidence.
+report it unverified; a nonzero build retains raw capture without a complete
+build observation. Never erase user output merely to manufacture evidence.
 The C2/C3 implementation must provide and test an attributable collection
 mechanism before reporting build evidence.
 

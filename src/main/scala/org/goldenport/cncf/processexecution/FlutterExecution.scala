@@ -48,7 +48,8 @@ final case class FlutterBuildTarget(workspaceId: WorkspaceId, profile: String,
 
 /** A raw process receipt is distinct from an interpreted or accepted result. */
 final case class FlutterExecutionResult(target: FlutterTarget, operation: FlutterOperation,
-  processResult: ProcessExecutionResult, output: FlutterOutput = FlutterOutput.Unavailable)
+  processResult: ProcessExecutionResult, output: FlutterOutput = FlutterOutput.Unavailable,
+  observation: FlutterObservation = FlutterObservation.Unverified("not attributed"))
 
 enum FlutterExecutionAttempt {
   case Observed(result: FlutterExecutionResult)
@@ -137,6 +138,11 @@ private[cncf] object FlutterProgramDefinition {
 }
 
 private[cncf] object FlutterExecutionAdmission {
+  def observe(execution: ResolvedProcessExecution, result: FlutterExecutionResult): FlutterExecutionResult = {
+    val root = execution.definition._flutter_metadata.flatMap(_.binding.workingDirectoryC.toOption)
+    result.copy(observation = root.map(FlutterOutputDecoder.observe(result, _))
+      .getOrElse(FlutterObservation.Unverified("admitted workspace unavailable")))
+  }
   def resolveC(context: ExecutionContext, target: FlutterTarget, operation: FlutterOperation): Consequence[ResolvedProcessExecution] = for {
     _ <- FlutterIntentValidation.validateC(target, operation)
     _ <- WorkspaceId.parseC(Option(target.workspaceId).map(_.value).orNull)

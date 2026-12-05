@@ -2660,7 +2660,8 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
       }
     } catch { case NonFatal(e) => Consequence.Failure(Conclusion.from(e)) } }
     _record_process_execution(execution, driver, process, started)
-    process.map(result => FlutterExecutionResult(target, operation, result, output))
+    process.map(result => FlutterExecutionAdmission.observe(execution,
+      FlutterExecutionResult(target, operation, result, output)))
   }
 
   private def _record_process_execution(

@@ -15,6 +15,187 @@ final class FlutterExecutionSpec extends AnyWordSpec with Matchers with GivenWhe
   private val _workspace = WorkspaceId.parseC("project").toOption.get
   private def _path(s: String) = WorkspaceRelativePath.parseC(s).toOption.get
 
+  "Flutter output observations" should {
+    "attribute complete reports and refuse malformed or incomplete evidence" in {
+      Given("a workspace and captured Flutter output")
+      val root = java.nio.file.Path.of("/tmp/flutter-observation").toAbsolutePath
+      def capture(s: String) = ProcessExecutionCapture(s.getBytes(java.nio.charset.StandardCharsets.UTF_8).toVector,
+        s.getBytes(java.nio.charset.StandardCharsets.UTF_8).length.toLong, false)
+      def receipt(s: String, code: Int = 0) = ProcessExecutionResult(ProcessExecutionTermination.Exited(code),
+        capture(s), capture(""), Vector.empty, 1L, "fixture")
+      val target = FlutterAnalyzeTarget(_workspace, "local")
+      val report = s"[warning] unused (${root.resolve("lib/a.dart")}:3:2)"
+      val summary = "1 issue found. (ran in 1.2s)\n"
+      val clean = "No issues found! (ran in 0.1s)\n"
+      When("fresh analysis bytes are decoded")
+      val observed = FlutterOutputDecoder.observe(FlutterExecutionResult(target, FlutterOperation.Analyze,
+        receipt(summary), FlutterOutput.AnalysisReport(report.getBytes(java.nio.charset.StandardCharsets.UTF_8).toVector)), root)
+      Then("the location is relative and unspecified fields remain absent")
+      observed match {
+        case FlutterObservation.Analysis(value) =>
+          value.diagnostics.map(_.path) shouldBe Vector("lib/a.dart")
+          value.diagnostics.head.code shouldBe None
+          value.diagnostics.head.length shouldBe None
+        case other => fail(s"unexpected observation: $other")
+      }
+      FlutterOutputDecoder.observe(FlutterExecutionResult(target, FlutterOperation.Analyze, receipt(summary),
+        FlutterOutput.AnalysisReport("bad".getBytes.toVector)), root).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      FlutterOutputDecoder.observe(FlutterExecutionResult(target, FlutterOperation.Analyze, receipt(clean),
+        FlutterOutput.AnalysisReport(Vector.empty)), root) shouldBe FlutterObservation.Analysis(FlutterAnalysisObservation(FlutterDiagnosticPolicy.Default, Vector.empty))
+      FlutterOutputDecoder.observe(FlutterExecutionResult(target, FlutterOperation.Analyze, receipt("2 issues found. (ran in 1.2s)\n"),
+        FlutterOutput.AnalysisReport(report.getBytes(java.nio.charset.StandardCharsets.UTF_8).toVector)), root).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      FlutterOutputDecoder.observe(FlutterExecutionResult(target, FlutterOperation.Analyze, receipt(summary + summary),
+        FlutterOutput.AnalysisReport(report.getBytes(java.nio.charset.StandardCharsets.UTF_8).toVector)), root).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      FlutterOutputDecoder.observe(FlutterExecutionResult(target, FlutterOperation.Analyze, receipt(summary.stripSuffix("\n")),
+        FlutterOutput.AnalysisReport(report.getBytes(java.nio.charset.StandardCharsets.UTF_8).toVector)), root).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      val errbytes = summary.getBytes(java.nio.charset.StandardCharsets.UTF_8).toVector
+      val stderrreceipt = receipt("").copy(stderr = ProcessExecutionCapture(errbytes, errbytes.size, false))
+      FlutterOutputDecoder.observe(FlutterExecutionResult(target, FlutterOperation.Analyze, stderrreceipt,
+        FlutterOutput.AnalysisReport(report.getBytes(java.nio.charset.StandardCharsets.UTF_8).toVector)), root) shouldBe observed
+      FlutterOutputDecoder.observe(FlutterExecutionResult(target, FlutterOperation.Analyze, receipt(summary + "Failed to save output to file\n"),
+        FlutterOutput.AnalysisReport(report.getBytes(java.nio.charset.StandardCharsets.UTF_8).toVector)), root).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      val truncated = receipt("").copy(stdout = ProcessExecutionCapture(Vector.empty, 1L, true))
+      FlutterOutputDecoder.observe(FlutterExecutionResult(target, FlutterOperation.Analyze, truncated,
+        FlutterOutput.AnalysisReport(Vector.empty)), root).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      FlutterOutputDecoder.observe(FlutterExecutionResult(target, FlutterOperation.Analyze, receipt("")), root)
+        .isInstanceOf[FlutterObservation.Unverified] shouldBe true
+    }
+
+    "correlate visible cases and reject late events or mismatched completion" in {
+      Given("a machine stream with a hidden loader and an explicitly selected file")
+      val root = java.nio.file.Path.of("/tmp/flutter-observation")
+      val target = FlutterTestTarget(_workspace, "local", FlutterTestSelection.Files(Vector(_path("test/a.dart"))))
+      val lines = Vector(
+        """{"type":"start","protocolVersion":"0.1.1"}""",
+        s"""{"type":"suite","suite":{"id":0,"path":"${root.resolve("test/a.dart")}"}}""",
+        """{"type":"allSuites","count":1}""",
+        """{"type":"testStart","test":{"id":1,"suiteID":0,"name":"loading","groupIDs":[]}}""",
+        """[{"event":"test.startedProcess","params":{"vmServiceUri":null}}]""",
+        """{"type":"testDone","testID":1,"result":"success","skipped":false,"hidden":true}""",
+        """{"type":"testStart","test":{"id":2,"suiteID":0,"name":"one","groupIDs":[]}}""",
+        """{"type":"testDone","testID":2,"result":"success","skipped":false,"hidden":false}""",
+        """{"type":"done","success":true}""")
+      def observe(s: String, exit: Int = 0): FlutterObservation = {
+        val bytes = s.getBytes(java.nio.charset.StandardCharsets.UTF_8).toVector
+        val empty = ProcessExecutionCapture(Vector.empty, 0, false)
+        val process = ProcessExecutionResult(ProcessExecutionTermination.Exited(exit), ProcessExecutionCapture(bytes, bytes.size, false), empty, Vector.empty, 1L, "fixture")
+        FlutterOutputDecoder.observe(FlutterExecutionResult(target, FlutterOperation.Test, process), root)
+      }
+      When("the stream is decoded")
+      val stream = lines.mkString("", "\n", "\n")
+      val result = observe(stream)
+      Then("only the visible selected case is counted")
+      result match {
+        case FlutterObservation.Test(value) =>
+          value.passed shouldBe 1
+          value.cases.map(_.name) shouldBe Vector("one")
+          value.selectionCovered shouldBe true
+        case other => fail(s"unexpected observation: $other")
+      }
+      observe(stream + lines.last + "\n").isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      observe(stream, 1).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      observe(stream.stripSuffix("\n")).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      observe(lines.dropRight(1).mkString("", "\n", "\n")).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      observe(stream.replace("\"testID\":2", "\"testID\":9")).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      observe(stream.replace("\"count\":1", "\"count\":2")).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      observe(stream.replace("test/a.dart", "test/foreign.dart")).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      observe(stream.replace("\"name\":\"one\"", "\"name\":\"" + ("x" * 8193) + "\""))
+        .isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      observe(stream.replace(lines(7) + "\n", lines(7) + "\n" + lines(7) + "\n")).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      observe(stream.replace(lines(7), "not-json")).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      observe(stream.replace("\"groupIDs\":[]", "\"groupIDs\":[99]")).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      val group = """{"type":"group","group":{"id":3,"suiteID":0,"parentID":null,"testCount":1}}"""
+      val grouped = stream.replace(lines(6), group + "\n" + lines(6).replace("\"groupIDs\":[]", "\"groupIDs\":[3]"))
+      observe(grouped).isInstanceOf[FlutterObservation.Test] shouldBe true
+      observe(grouped.replace("\"testCount\":1", "\"testCount\":2")).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      observe(grouped.replace(",\"testCount\":1", "")).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      observe(grouped.replace("\"testCount\":1", "\"testCount\":\"1\"")).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      observe(grouped.replace("\"groupIDs\":[3]", "\"groupIDs\":[\"3\"]")).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      observe(grouped.replace("\"testCount\":1", "\"testCount\":-1")).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      val secondStart = lines(6).replace("\"id\":2", "\"id\":4").replace("\"one\"", "\"two\"")
+        .replace("\"groupIDs\":[]", "\"groupIDs\":[3]")
+      val secondDone = lines(7).replace("\"testID\":2", "\"testID\":4")
+      val two = grouped.replace("\"testCount\":1", "\"testCount\":2")
+        .replace(lines.last, secondStart + "\n" + secondDone + "\n" + lines.last)
+      observe(two).isInstanceOf[FlutterObservation.Test] shouldBe true
+      observe(two.replace(secondStart + "\n" + secondDone + "\n", "")).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      val nested = """{"type":"group","group":{"id":5,"suiteID":0,"parentID":3,"testCount":1}}"""
+      val nestedStream = two.replace(secondStart, nested + "\n" + secondStart.replace("[3]", "[3,5]"))
+      observe(nestedStream).isInstanceOf[FlutterObservation.Test] shouldBe true
+      observe(nestedStream.replace("[3,5]", "[5]")).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      observe(nestedStream.replace("\"parentID\":3", "\"parentID\":99")).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      val lateerror = """{"type":"error","testID":2,"error":"late"}"""
+      observe(stream + lateerror + "\n").isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      observe(stream.replace(lines(7), lateerror + "\n" + lines(7))).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      val zero = Vector(lines.head, """{"type":"allSuites","count":0}""", lines.last).mkString("", "\n", "\n")
+      observe(zero) match {
+        case FlutterObservation.Test(value) =>
+          value.cases shouldBe empty
+          value.selectionCovered shouldBe false
+        case other => fail(s"unexpected observation: $other")
+      }
+      val skipped = stream.replace("\"testID\":2,\"result\":\"success\",\"skipped\":false", "\"testID\":2,\"result\":\"success\",\"skipped\":true")
+      observe(skipped) match {
+        case FlutterObservation.Test(value) => value.skipped shouldBe 1
+        case other => fail(s"unexpected observation: $other")
+      }
+      val failed = stream.replace("\"testID\":2,\"result\":\"success\"", "\"testID\":2,\"result\":\"failure\"")
+        .replace("\"success\":true}", "\"success\":false}")
+      observe(failed, 1) match {
+        case FlutterObservation.Test(value) => value.failed shouldBe 1
+        case other => fail(s"unexpected observation: $other")
+      }
+      val failedline = lines(7).replace("\"result\":\"success\"", "\"result\":\"failure\"")
+      observe(failed.replace(failedline, lateerror + "\n" + failedline), 1) match {
+        case FlutterObservation.Test(value) => value.successful shouldBe false
+        case other => fail(s"unexpected observation: $other")
+      }
+    }
+
+    "report only bounded fresh build capture" in {
+      Given("a fresh invocation work area containing one generated file")
+      val base = java.nio.file.Files.createDirectories(java.nio.file.Path.of("target", "flutter-output-fixtures").toAbsolutePath)
+      val root = java.nio.file.Files.createTempDirectory(base, "build-")
+      val area = new ProcessExecutionWorkArea(root)
+      val limits = ProcessExecutionLimits(artifactBytes = Some(1024L), workAreaBytes = Some(1024L), artifactCount = Some(8L))
+      val target = FlutterBuildTarget(_workspace, "local")
+      val capture = ProcessExecutionCapture(Vector.empty, 0L, false)
+      val process = ProcessExecutionResult(ProcessExecutionTermination.Exited(0), capture, capture, Vector.empty, 1L, "fixture")
+      try {
+        When("the output is captured before and after creation")
+        val missing = FlutterOutputCapture.capture(area, FlutterOperation.Build, limits)
+        val dir = java.nio.file.Files.createDirectory(root.resolve(FlutterOutputCapture.BuildName))
+        java.nio.file.Files.writeString(dir.resolve("index.html"), "fixture")
+        val output = FlutterOutputCapture.capture(area, FlutterOperation.Build, limits)
+        Then("missing output is unverified and the fresh file has its own digest")
+        missing shouldBe FlutterOutput.Unavailable
+        FlutterOutputDecoder.observe(FlutterExecutionResult(target, FlutterOperation.Build, process, output), root) match {
+          case FlutterObservation.Build(value) =>
+            value.files.map(_.relativePath) shouldBe Vector("index.html")
+            value.files.head.size shouldBe 7L
+            value.files.head.sha256 should fullyMatch regex "[0-9a-f]{64}"
+          case other => fail(s"unexpected observation: $other")
+        }
+        FlutterOutputDecoder.observe(FlutterExecutionResult(target, FlutterOperation.Build,
+          process.copy(termination = ProcessExecutionTermination.Exited(1)), output), root)
+          .isInstanceOf[FlutterObservation.Unverified] shouldBe true
+        FlutterOutputDecoder.observe(FlutterExecutionResult(target, FlutterOperation.Build,
+          process.copy(termination = ProcessExecutionTermination.TimedOut), output), root)
+          .isInstanceOf[FlutterObservation.Unverified] shouldBe true
+        FlutterOutputCapture.capture(area, FlutterOperation.Build, limits.copy(artifactBytes = Some(1L))) shouldBe FlutterOutput.Unavailable
+        java.nio.file.Files.createSymbolicLink(dir.resolve("link"), dir.resolve("index.html"))
+        FlutterOutputCapture.capture(area, FlutterOperation.Build, limits) shouldBe FlutterOutput.Unavailable
+        val summary = "1 issue found. (ran in 0.1s)\n".getBytes(java.nio.charset.StandardCharsets.UTF_8).toVector
+        val report = s"[info] link (${dir.resolve("link")}:1:1)".getBytes(java.nio.charset.StandardCharsets.UTF_8).toVector
+        val analysisprocess = process.copy(stdout = ProcessExecutionCapture(summary, summary.size, false))
+        FlutterOutputDecoder.observe(FlutterExecutionResult(FlutterAnalyzeTarget(_workspace, "local"), FlutterOperation.Analyze,
+          analysisprocess, FlutterOutput.AnalysisReport(report)), root).isInstanceOf[FlutterObservation.Unverified] shouldBe true
+      } finally {
+        area.close()
+      }
+    }
+  }
+
   "Flutter execution boundaries" should {
     "reject oversized effective arguments and retain owner-observed prelaunch outcomes" in {
       Given("a disposable SDK, admitted workspace and bounded host and grant")
@@ -59,8 +240,23 @@ final class FlutterExecutionSpec extends AnyWordSpec with Matchers with GivenWhe
         Then("the driver records a known no-launch result")
         expanded.toOption.map(_.termination) shouldBe Some(ProcessExecutionTermination.NotStarted)
 
-        Given("an admitted SDK that becomes unavailable")
+        Given("the admitted analysis binding and retained raw process evidence")
         val ordinary = apolicy.resolveFlutterC(selected, grant).toOption.get
+        val diagnostic = s"[info] fixture (${checkout.resolve("lib/main.dart")}:1:1)"
+        val summary = "1 issue found. (ran in 0.1s)\n".getBytes(java.nio.charset.StandardCharsets.UTF_8).toVector
+        val empty = ProcessExecutionCapture(Vector.empty, 0L, false)
+        val raw = ProcessExecutionResult(ProcessExecutionTermination.Exited(0), ProcessExecutionCapture(summary, summary.size, false),
+          empty, Vector.empty, 1L, "fixture")
+        When("the interpreter attributes the report through that binding")
+        val attributed = FlutterExecutionAdmission.observe(ordinary, FlutterExecutionResult(FlutterAnalyzeTarget(_workspace, "local"),
+          FlutterOperation.Analyze, raw, FlutterOutput.AnalysisReport(diagnostic.getBytes(java.nio.charset.StandardCharsets.UTF_8).toVector)))
+        Then("the raw process is unchanged and the location is workspace relative")
+        attributed.processResult shouldBe raw
+        attributed.observation match {
+          case FlutterObservation.Analysis(value) => value.diagnostics.head.path shouldBe "lib/main.dart"
+          case other => fail(s"unexpected observation: $other")
+        }
+        Given("an admitted SDK that becomes unavailable")
         java.nio.file.Files.delete(executable)
         When("the driver observes the missing executable")
         val missing = driver.startC(ordinary, area).flatMap(_.awaitC)
