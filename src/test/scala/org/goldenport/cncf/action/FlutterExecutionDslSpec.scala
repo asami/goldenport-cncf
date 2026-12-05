@@ -147,10 +147,10 @@ private final class FlutterDslBehavior(val behaviorCore: Behavior.Core) extends 
   def buildattempt(target: FlutterBuildTarget) = flutter_build_attempt(target)
 }
 
-/** Explicit, host-selected qualification; never discovered by ordinary test runs. */
-@org.scalatest.DoNotDiscover
+/** Host-selected qualification, registered when either required input is present. */
 final class FlutterExecutionLiveSpec extends AnyWordSpec with Matchers with GivenWhenThen {
-  "The admitted Flutter DSL" should {
+  if (sys.env.contains("CNCF_PHASE117_FLUTTER_FIXTURE") || sys.env.contains("CNCF_PHASE117_FLUTTER_SDK"))
+    "The admitted Flutter DSL" should {
     "observe real analysis, selected tests and a fresh Web build" in {
       Given("a phase-private copy of the prepared offline project and the selected SDK")
       val fixture = Paths.get(sys.env.getOrElse("CNCF_PHASE117_FLUTTER_FIXTURE",

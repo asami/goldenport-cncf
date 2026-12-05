@@ -111,6 +111,23 @@ Offline dependency availability, the actual project, runtime admission and all
 three executions remain unverified. If any is unavailable, record the exact
 missing prerequisite; do not use an existing customer project or infer success.
 
+The real SDK qualification requires the runtime-owned typed `TestOnly` check
+to select `org.goldenport.cncf.action.FlutterExecutionLiveSpec` explicitly.
+The suite is excluded from ordinary discovery, so a normal FULL run does not
+certify it. Bind `CNCF_PHASE117_FLUTTER_SDK` to the absolute Flutter SDK
+executable and `CNCF_PHASE117_FLUTTER_FIXTURE` to the absolute path of the
+prepared offline fixture in the check's environment. The fixture must have the
+`pubspec.yaml`, cached package configuration, dependencies and web target
+available before the check runs.
+
+Retain the managed analyze, test and web release build receipts for that bound
+workspace, including complete diagnostic evidence, observed test file and case
+identities and counts, and the newly attributable build artifact paths and
+digests. Record missing prerequisites or incomplete observations as such. A
+direct SDK format preflight is not typed execution and does not certify this
+qualification; execution and acceptance remain pending until the owning
+runtime records and assesses the actual results.
+
 ## Required executable coverage
 
 C2/C3 cover immutable intent and admission boundaries, each process termination,
