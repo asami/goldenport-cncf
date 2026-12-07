@@ -25,7 +25,8 @@ import org.scalatest.wordspec.AnyWordSpec
  *  version Apr. 25, 2026
  *  version Jul. 31, 2026
  *  version Aug. 15, 2026
- * @version Oct. 22, 2026
+ *  version Oct. 22, 2026
+ * @version Dec.  8, 2026
  * @author  ASAMI, Tomoharu
  */
 final class CncfRuntimeConfigFileSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -248,6 +249,109 @@ final class CncfRuntimeConfigFileSpec extends AnyWordSpec with Matchers with Giv
     }
 
     "configuration source precedence" which {
+    "retain Home file provenance when starting outside a checkout or in Home itself" in _with_workspace("textus-home-origin") { workspace =>
+      Given("a Home configuration file and a directory under Home with no project marker")
+      val home = workspace.resolve("home")
+      val outside = Files.createDirectories(home.resolve("outside"))
+      val configdir = Files.createDirectories(home.resolve(".textus"))
+      val config = Files.writeString(configdir.resolve("config.json"), """{"example.mode":"home"}""")
+      val key = "example.mode"
+      val value = ConfigurationValue.StringValue("home")
+
+      When("the runtime resolves configuration from both directories")
+      val resolved = Vector(outside, home).map { cwd =>
+        CncfRuntime._resolve_configuration_snapshot(cwd, environment = Map.empty)
+          .getOrElse(fail(s"Missing configuration snapshot for $cwd")).resolved
+      }
+
+      Then("each resolution retains the value and its original Home file provenance")
+      resolved.foreach { configuration =>
+        configuration.configuration.get(key) shouldBe Some(value)
+        val trace = configuration.trace.get(key).getOrElse(fail(s"Missing trace at $key"))
+        trace.finalValue shouldBe value
+        trace.origin shouldBe ConfigurationOrigin.Home
+        trace.sourceType shouldBe Some("file")
+        trace.sourceId shouldBe Some(config.toString)
+        trace.history shouldBe empty
+      }
+    }
+
+    "retain the precedence and provenance of distinct Project and CWD files" in _with_workspace("textus-distinct-config-origins") { workspace =>
+      Given("separate Home, nested project and working directory files with overlapping settings")
+      val home = workspace.resolve("home")
+      val homeconfigdir = Files.createDirectories(home.resolve(".textus"))
+      Files.writeString(homeconfigdir.resolve("config.json"), """{"example.mode":"home"}""")
+      val project = home.resolve("project")
+      val projectconfigdir = Files.createDirectories(project.resolve(".textus"))
+      val projectconfig = Files.writeString(
+        projectconfigdir.resolve("config.json"),
+        """{"example.mode":"project","example.same":"shared","example.projectOnly":"retained"}"""
+      )
+      val cwd = Files.createDirectories(project.resolve("child"))
+      val cwdconfig = Files.writeString(cwd.resolve(".textus.conf"), "example.same = shared\n")
+
+      When("the runtime resolves configuration from the child directory")
+      val resolved = CncfRuntime._resolve_configuration_snapshot(cwd, environment = Map.empty)
+        .getOrElse(fail("Missing configuration snapshot")).resolved
+
+      Then("Project overrides Home and CWD supplies the provenance of the repeated value")
+      val mode = resolved.trace.get("example.mode").getOrElse(fail("Missing mode trace"))
+      mode.finalValue shouldBe ConfigurationValue.StringValue("project")
+      mode.origin shouldBe ConfigurationOrigin.Project
+      mode.sourceId shouldBe Some(projectconfig.toString)
+      mode.history.map(_.origin) shouldBe List(ConfigurationOrigin.Home)
+      val same = resolved.trace.get("example.same").getOrElse(fail("Missing repeated value trace"))
+      same.finalValue shouldBe ConfigurationValue.StringValue("shared")
+      same.origin shouldBe ConfigurationOrigin.Cwd
+      same.sourceId shouldBe Some(cwdconfig.toString)
+      same.history.map(_.sourceId) shouldBe List(Some(projectconfig.toString))
+      resolved.configuration.get("example.projectOnly") shouldBe Some(ConfigurationValue.StringValue("retained"))
+    }
+
+    "keep Arguments provenance for an explicitly supplied Home file" in _with_workspace("textus-explicit-home-file") { workspace =>
+      Given("a standard Home file that project discovery can also reach")
+      val home = workspace.resolve("home")
+      val cwd = Files.createDirectories(home.resolve("outside"))
+      val configdir = Files.createDirectories(home.resolve(".textus"))
+      val config = Files.writeString(configdir.resolve("config.json"), """{"example.mode":"home"}""")
+
+      When("the same file is also supplied through the explicit configuration argument")
+      val resolved = CncfRuntime._resolve_configuration_snapshot(
+        cwd,
+        Array(s"--textus.config.file=$config"),
+        environment = Map.empty
+      ).getOrElse(fail("Missing configuration snapshot")).resolved
+
+      Then("the value still has Arguments file provenance")
+      val trace = resolved.trace.get("example.mode").getOrElse(fail("Missing mode trace"))
+      trace.finalValue shouldBe ConfigurationValue.StringValue("home")
+      trace.origin shouldBe ConfigurationOrigin.Arguments
+      trace.sourceType shouldBe Some("file")
+      trace.sourceId shouldBe Some(config.toString)
+    }
+
+    "retain CWD provenance when the directory is explicitly selected as test Home" in _with_workspace("textus-test-home-cwd-origin") { workspace =>
+      Given("a working directory distinct from JVM Home with a standard configuration file")
+      val cwd = Files.createDirectories(workspace.resolve("alternate"))
+      val configdir = Files.createDirectories(cwd.resolve(".textus"))
+      val config = Files.writeString(configdir.resolve("config.json"), """{"example.mode":"alternate"}""")
+
+      When("the runtime resolves configuration with that directory explicitly selected as test Home")
+      val resolved = CncfRuntime._resolve_configuration_snapshot(
+        cwd,
+        Array(s"--${RuntimeConfig.TEST_HOME_PATH_KEY}=$cwd"),
+        environment = Map.empty
+      ).getOrElse(fail("Missing configuration snapshot")).resolved
+
+      Then("the shared file keeps its existing CWD provenance")
+      RuntimeConfig.getString(resolved, RuntimeConfig.TEST_HOME_PATH_KEY) shouldBe Some(cwd.toString)
+      val trace = resolved.trace.get("example.mode").getOrElse(fail("Missing mode trace"))
+      trace.finalValue shouldBe ConfigurationValue.StringValue("alternate")
+      trace.origin shouldBe ConfigurationOrigin.Cwd
+      trace.sourceType shouldBe Some("file")
+      trace.sourceId shouldBe Some(config.toString)
+    }
+
     "resolve an explicit YAML config file passed as a Textus CLI framework option" in _with_workspace("textus-runtime-config") { cwd =>
       Given("an explicit YAML configuration file")
       val config = cwd.resolve("runtime.yaml")

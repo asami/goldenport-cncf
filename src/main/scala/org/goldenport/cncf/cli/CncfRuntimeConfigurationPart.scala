@@ -32,7 +32,8 @@ import org.goldenport.cncf.config.RuntimeTestDescriptor
  *  version Jun. 29, 2026
  *  version Jul. 30, 2026
  *  version Aug. 19, 2026
- * @version Oct.  3, 2026
+ *  version Oct.  3, 2026
+ * @version Dec.  8, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cli] trait CncfRuntimeConfigurationPart {
@@ -199,10 +200,19 @@ private[cli] trait CncfRuntimeConfigurationPart {
         rank = ConfigurationSource.Rank.Cwd,
         loader = loader
       )
+    val homesources = home ++ testhomesources
+    val homepaths = home.collect {
+      case file: ConfigurationSource.File => file.path.toAbsolutePath.normalize()
+    }.toSet
+    // Project discovery and CWD can point to the inherited Home directory.
+    val localfilesources = (project ++ current :+ currenttextuscompat).filterNot {
+      case file: ConfigurationSource.File => homepaths.contains(file.path.toAbsolutePath.normalize())
+      case _ => false
+    }
     val envsource = ConfigurationSource.env(environment, applicationname).toVector
     val argsource = ConfigurationSource.args(args).toVector
     ConfigurationSources(_deduplicate_runtime_sources(
-      home ++ testhomesources ++ project ++ current ++ Vector(currenttextuscompat) ++ envsource ++ argsource
+      homesources ++ localfilesources ++ envsource ++ argsource
     ))
   }
 
