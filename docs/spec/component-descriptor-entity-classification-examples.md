@@ -5,6 +5,12 @@ Date: 2026-04-13
 This document records generated-style component descriptor examples for entity
 authorization classification.
 
+> **Public vocabulary revision proposal (2026-12-07):** See the
+> [Entity classification proposal](../notes/entity-classification-and-event-boundaries-proposal.md).
+> The six public values proposed there have no execution-unit kind. Legacy input
+> compatibility remains internal. The examples below do not declare support
+> for the proposed public-projection changes in the current implementation.
+
 ## Master Entity
 
 `Product` is stable master/reference data.
