@@ -16,6 +16,32 @@ Required executable evidence is assigned in the evidence matrix below. A named
 specification is evidence only after that file exists and its relevant
 examples pass.
 
+## Responsibility Scope: Entity, Event, and Observability
+
+In the standard Entity model, the committed Entity record is authoritative
+for current business state. An admitted business transition MUST update the
+modeled state attributes through the applicable mutation contract. A standard
+read uses the stored Entity state and MUST NOT require replay of an event
+stream to reconstruct it.
+
+A persistent Domain Event records a fact that occurred in the business
+domain, such as payment confirmation. The selected event path defines its
+history and delivery guarantees. [Managed Event History](managed-event-history.md)
+provides bounded lookup for indexed transactional events. The presence of an
+event record alone MUST NOT be treated as proof that a particular Entity
+revision committed. Where an operation couples a state update with event persistence or
+delivery, the guarantees are those of the selected mutation and event
+contracts. This section adds no cross-store atomicity or delivery guarantee.
+
+Observability records execution behavior and outcomes, not authoritative
+business state or Domain Event history. Logs, traces, metrics, and
+[operational audit of event persistence](event-persistence-operational-audit-contract.md)
+MUST NOT substitute for a committed Entity record or required Domain Event.
+
+Event Sourcing is optional application behavior, not a standard CNCF
+guarantee. An opting-in application owns its event-as-source contract and
+state reconstruction, including replay, event schema evolution, and migration.
+
 ## Entity Revision (R1)
 
 Every newly persisted revision-managed Entity MUST have one framework-owned

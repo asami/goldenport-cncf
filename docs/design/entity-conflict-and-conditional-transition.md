@@ -21,6 +21,26 @@ This design is the canonical concurrency baseline for Entity and Aggregate
 root mutation. Explicit repair, force overwrite, merge workflow, and
 conflict-resolution UI are outside this design.
 
+## Entity State, Domain Events, and Observability
+
+CNCF uses an event-driven architecture with directly persisted Entity state
+as its standard model. A business operation checks the permitted transition
+and persists the changed Entity attributes. The Entity store answers what the
+current committed state is. Persistent Domain Events record business facts
+that occurred and support history and downstream processing. Observability
+records how execution behaved, for example through logs, traces, metrics, or
+operational audit. Observability is not an authority for business state or
+business history.
+
+When business history is required, prefer a persistent Domain Event over a
+second Entity that merely duplicates the fact. Model a separate Entity when
+it needs independent domain identity, references, constraints, or operations
+that the event contract does not provide.
+
+Event Sourcing is outside the standard architecture. Applications may
+implement it on CNCF foundations and own the event-as-source contract,
+reconstruction, replay, event schema evolution, and migration.
+
 ## Runtime Boundary
 
 ```text
