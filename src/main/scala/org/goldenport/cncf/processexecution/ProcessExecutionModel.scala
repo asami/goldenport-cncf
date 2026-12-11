@@ -10,7 +10,7 @@ import org.goldenport.cncf.workspace.{WorkspaceBinding, WorkspaceExecutionAdmiss
  *  version Jul. 22, 2026
  *  version Oct. 28, 2026
  *  version Nov. 20, 2026
- * @version Dec.  5, 2026
+ * @version Dec. 11, 2026
  * @author  ASAMI, Tomoharu
  */
 final case class ProcessCapabilityId private (value: String) {
@@ -351,7 +351,8 @@ final class ProcessProgramDefinition private (
   private[processexecution] val _git_purpose_input: Boolean = false,
   private[processexecution] val _validation_check_metadata: Option[ValidationCheckProgramMetadata] = None,
   private[cncf] val _packaged_scala_tool: Boolean = false,
-  private[processexecution] val _flutter_metadata: Option[FlutterProgramMetadata] = None
+  private[processexecution] val _flutter_metadata: Option[FlutterProgramMetadata] = None,
+  private[cncf] val _scala_tool_metadata: Option[ScalaToolProgramMetadata] = None
 ) {
   def validateRequestC(
     request: ProcessExecutionRequest,
@@ -362,6 +363,7 @@ final class ProcessProgramDefinition private (
       _ <- _sbt_metadata.fold(Consequence.unit)(_ => SbtExecutionAdmission.validateRequestC(request))
       _ <- _validation_check_metadata.fold(Consequence.unit)(_ => ValidationCheckExecutionAdmission.validateRequestC(request))
       _ <- _flutter_metadata.fold(Consequence.unit)(_ => FlutterExecutionAdmission.validateRequestC(request))
+      _ <- _scala_tool_metadata.fold(Consequence.unit)(m => ScalaToolExecutionAdmission.validateRequestC(m, request))
       _ <- validateGitRequestC(request)
       _ <- argumentPolicy.validateC(request.arguments, limits)
       _ <- _validate_working_directory_c(request)
@@ -580,13 +582,14 @@ object ProcessProgramDefinition {
     sbt: Option[SbtProgramMetadata] = None,
     git: Option[GitProgramMetadata] = None,
     check: Option[ValidationCheckProgramMetadata] = None,
-    flutter: Option[FlutterProgramMetadata] = None
+    flutter: Option[FlutterProgramMetadata] = None,
+    scalaTool: Option[ScalaToolProgramMetadata] = None
   ): ProcessProgramDefinition =
     new ProcessProgramDefinition(definition.capability, definition.safeProgramIdentity,
       definition._executable_location, definition.fixedArguments, definition.argumentPolicy,
       definition.maximumLimits, definition.allowedArtifacts, definition.allowsWorkingDirectory,
       definition.allowedInputFiles, definition.allowedInputFilePaths, definition.allowedResourceTrees,
-      definition._environment, sbt, git, _validation_check_metadata = check, _flutter_metadata = flutter)
+      definition._environment, sbt, git, _validation_check_metadata = check, _flutter_metadata = flutter, _scala_tool_metadata = scalaTool)
 
   private val _safe_identity_pattern = "[a-z][a-z0-9-]{0,63}".r
 
@@ -599,12 +602,13 @@ object ProcessProgramDefinition {
     val sbt = definition._sbt_metadata.map(x => if (x.binding eq original) x.copy(binding = replacement) else x)
     val git = definition._git_metadata.map(x => if (x.binding eq original) x.copy(binding = replacement) else x)
     val flutter = definition._flutter_metadata.map(x => if (x.binding eq original) x.copy(binding = replacement) else x)
+    val scalatool = definition._scala_tool_metadata.map(x => if (x.binding eq original) x.copy(binding = replacement, target = None, input = Vector.empty) else x)
     new ProcessProgramDefinition(definition.capability, definition.safeProgramIdentity,
       definition._executable_location, definition.fixedArguments, definition.argumentPolicy,
       definition.maximumLimits, definition.allowedArtifacts, definition.allowsWorkingDirectory,
       definition.allowedInputFiles, definition.allowedInputFilePaths, definition.allowedResourceTrees,
       definition._environment, sbt, git, definition._git_purpose_input, definition._validation_check_metadata,
-      definition._packaged_scala_tool, flutter)
+      definition._packaged_scala_tool, flutter, scalatool)
   }
 
   private[processexecution] def withoutGitLazyFetch(definition: ProcessProgramDefinition): ProcessProgramDefinition =
@@ -991,6 +995,17 @@ final class ProcessExecutionAdmission private (
       effectiveLimits = GitProgramDefinition.intersectLimits(admitted.effectiveLimits, limits)))
   } yield execution
 
+  private[cncf] def admitScalaToolForScopeC(scope: ScopeContext, binding: WorkspaceBinding,
+    target: ScalaToolTarget, operation: ScalaToolOperation): Consequence[ResolvedProcessExecution] = for {
+    owner <- WorkspaceExecutionAdmission.componentIdC(scope)
+    admission <- componentadmissions.flatMap(_.get(owner)).map(Consequence.success).getOrElse(
+      Consequence.argumentPolicyViolation("scalaTool", "scala-tool.execution.component-grant", "actual component capability grant", "unapproved"))
+    definition <- policy.scalaToolDefinitionC(binding, target.profile, operation)
+    grant <- admission._grant_c(definition.capability)
+    narrowed <- ScalaToolProgramDefinition.specializeC(definition, target)
+    result <- policy.resolveScalaToolC(narrowed, grant)
+  } yield result
+
   /** Semantic admission requires actual component grants, including for single-scope test services. */
   private[cncf] def admitFlutterForScopeC(scope: ScopeContext, binding: WorkspaceBinding,
     target: FlutterTarget, operation: FlutterOperation): Consequence[ResolvedProcessExecution] = for {
@@ -1272,7 +1287,7 @@ final class ProcessExecutionPolicy private (
             (validation && git.kind.permission == WorkspacePermission.ReadOnly)))
       } || (validation && definition._sbt_metadata.exists { sbt =>
         (sbt.binding eq original) && sbt.operation != SbtOperation.PublishLocal && sbt.operation != SbtOperation.ScopedPublish
-      })
+      }) || (validation && definition._scala_tool_metadata.exists(x => x.binding eq original))
     }.toVector
     ProcessExecutionPolicy.createC(definitions.map { definition =>
       val rebound = ProcessProgramDefinition.rebindWorkspace(definition, original, replacement)
@@ -1298,6 +1313,8 @@ final class ProcessExecutionPolicy private (
           "capability", "validation-check.execution.semantic-only", "protected typed validation check admission", "generic request")
       _ <- if (definition._flutter_metadata.isEmpty) Consequence.unit else
         Consequence.argumentPolicyViolation("capability", "flutter.execution.semantic-only", "protected typed Flutter admission", "generic request")
+      _ <- if (definition._scala_tool_metadata.isEmpty) Consequence.unit else
+        Consequence.argumentPolicyViolation("capability", "scala-tool.execution.semantic-only", "protected typed Scala tool admission", "generic request")
       execution <- _resolve_c(request, grant, definition)
     } yield execution
 
@@ -1335,6 +1352,20 @@ final class ProcessExecutionPolicy private (
       )
     }
   }
+
+  private[processexecution] def scalaToolDefinitionC(binding: WorkspaceBinding, profile: String,
+    operation: ScalaToolOperation): Consequence[ProcessProgramDefinition] =
+    _definitions.values.filter(_._scala_tool_metadata.exists(x => (x.binding eq binding) &&
+      x.declaration.profile == profile && x.declaration.operation == operation)).toVector match {
+      case Vector(definition) => Consequence.success(definition)
+      case _ => Consequence.argumentPolicyViolation("scalaTool", "scala-tool.execution.program-definition",
+        "one definition for the admitted workspace, profile and operation", "unavailable")
+    }
+
+  private[processexecution] def resolveScalaToolC(definition: ProcessProgramDefinition,
+    grant: ProcessExecutionGrant): Consequence[ResolvedProcessExecution] =
+    _resolve_c(ProcessExecutionRequest(definition.capability,
+      input = ProcessExecutionInput.Bytes(definition._scala_tool_metadata.get.input)), grant, definition)
 
   private[processexecution] def flutterDefinitionC(binding: WorkspaceBinding, profile: String,
     operation: FlutterOperation): Consequence[ProcessProgramDefinition] = {

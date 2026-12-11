@@ -46,6 +46,7 @@ import org.goldenport.cncf.processexecution.{
   ValidationCheckExecutionAttempt,
   GitExecutionAdmission, GitTarget, GitManagedWorktreeSelection, GitObjectId, GitManagedWorktreeAttempt, GitManagedWorktreeInstance, GitManagedWorktreeRetirementAttempt, GitIdentifiedManagedWorktreeAttempt, GitOperation
 }
+import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceSnapshot, ScalaToolExecutionAdmission, ScalaToolExecutionAttempt, ScalaToolExecutionResult, ScalaToolTarget, ScalaToolOperation, ScalaToolWire}
 import org.goldenport.cncf.processexecution.{FlutterExecutionAdmission, FlutterExecutionAttempt, FlutterExecutionResult, FlutterOperation, FlutterOutput, FlutterOutputCapture, FlutterTarget}
 import org.goldenport.configuration.ConfigurationValue
 import org.goldenport.record.Record
@@ -68,7 +69,7 @@ import org.simplemodeling.model.directive.Update
  *  version Oct. 27, 2026
  *  version Oct. 29, 2026
  *  version Nov. 21, 2026
- * @version Dec.  5, 2026
+ * @version Dec. 11, 2026
  * @author  ASAMI, Tomoharu
  */
 final class UnitOfWorkInterpreter(uow: UnitOfWork) {
@@ -1394,6 +1395,9 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
           }
         }
 
+    case UnitOfWorkOp.ProcessExec(execution) if execution.definition._scala_tool_metadata.nonEmpty =>
+      Consequence.operationIllegal("process_exec", "Scala tools require their typed UoW operation")
+
     case UnitOfWorkOp.ProcessExec(execution) =>
       SbtExecutionAdmission.validateGenericExecutionC(execution).flatMap(_ =>
         GitExecutionAdmission.validateGenericExecutionC(execution)).flatMap(_ =>
@@ -1494,6 +1498,26 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
           _with_process_execution_calltree(execution) {
             _execute_process_c(execution)
           }.map(result => SbtExecutionAdmission.decode(target, operation, execution, result))
+        }
+      }
+
+    case UnitOfWorkOp.ScalaToolBind(target) =>
+      _with_calltree("uow:scala-tool:bind") { ScalaToolWorkspaceSnapshot.bindC(uow.executionContext, target) }
+
+    case UnitOfWorkOp.ScalaToolExec(target, operation) =>
+      _with_calltree("uow:scala-tool:execute") {
+        ScalaToolExecutionAdmission.resolveC(uow.executionContext, target, operation)
+          .flatMap(_execute_scala_tool_c(target, operation, _))
+      }
+
+    case UnitOfWorkOp.ScalaToolExecAttempt(target, operation) =>
+      _with_calltree("uow:scala-tool:attempt") {
+        ScalaToolExecutionAdmission.resolveC(uow.executionContext, target, operation) match {
+          case Consequence.Failure(conclusion) =>
+            Consequence.success[ScalaToolExecutionAttempt](ScalaToolExecutionAttempt.AdmissionRejected(target, operation, conclusion))
+          case Consequence.Success(execution) =>
+            _execute_scala_tool_c(target, operation, execution).map[ScalaToolExecutionAttempt](ScalaToolExecutionAttempt.Observed(_))
+              .recoverWith(conclusion => Consequence.success[ScalaToolExecutionAttempt](ScalaToolExecutionAttempt.Uncertain(target, operation, conclusion)))
         }
       }
 
@@ -2641,6 +2665,32 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
     }
     _record_process_execution(execution, driver, result, startednanos)
     result
+  }
+
+  private def _execute_scala_tool_c(target: ScalaToolTarget, operation: ScalaToolOperation,
+    execution: ResolvedProcessExecution): Consequence[ScalaToolExecutionResult] = {
+    val started = System.nanoTime()
+    var driver = Option.empty[ProcessExecutionDriver]
+    var unchanged = false
+    var mirror = Option.empty[java.nio.file.Path]
+    val process = _with_process_execution_calltree(execution) {
+      try ProcessExecutionDriver.resolveC(uow.executionContext.cncfCore.scope).flatMap { resolved =>
+        driver = Some(resolved)
+        ProcessExecutionWorkArea.allocateC(uow.executionContext.cncfCore.scope.workAreaSpace).flatMap { area =>
+          ScalaToolWorkspaceSnapshot.materializeC(execution.definition._scala_tool_metadata.get, area) match {
+            case Consequence.Failure(conclusion) => area.close(); Consequence.Failure(conclusion)
+            case Consequence.Success(_) =>
+              mirror = Some(area.root.resolve("project"))
+              _execute_process_in_workspace_c(resolved, execution, area, (_, _) => {
+                unchanged = ScalaToolWorkspaceSnapshot.verifyC(target.workspace).isSuccess
+              })
+          }
+        }
+      } catch { case NonFatal(e) => Consequence.Failure(Conclusion.from(e)) }
+    }
+    _record_process_execution(execution, driver, process, started)
+    process.map { result => ScalaToolExecutionResult(target, operation, result,
+      ScalaToolWire.observe(target, operation, result, mirror, unchanged)) }
   }
 
   private def _execute_flutter_c(target: FlutterTarget, operation: FlutterOperation,

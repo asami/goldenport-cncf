@@ -8,6 +8,7 @@ import cats.syntax.flatMap.*
 import cats.syntax.functor.*
 import io.circe.Json
 import org.goldenport.Consequence
+import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceTarget, ScalaToolWorkspaceReference, ScalaToolTarget, ScalaToolOperation, ScalaToolExecutionResult, ScalaToolExecutionAttempt, MetalsCodeActionsTarget, ScalafixPreviewTarget, ScalafmtPreviewTarget}
 import org.goldenport.ConsequenceT
 import org.goldenport.observation.Cause
 import org.goldenport.observation.Descriptor
@@ -154,7 +155,7 @@ import org.goldenport.cncf.processexecution.{FlutterAnalyzeTarget, FlutterTestTa
  * @since   Sep. 28, 2026
  *  version Oct. 28, 2026
  *  version Nov. 20, 2026
- * @version Dec.  5, 2026
+ * @version Dec. 11, 2026
  * @author  ASAMI, Tomoharu
  */
 trait BehaviorProcessExecutionPart extends BehaviorFeaturePart { self: Behavior.Core.Holder =>
@@ -340,6 +341,26 @@ trait BehaviorProcessExecutionPart extends BehaviorFeaturePart { self: Behavior.
 
   protected final def validation_check_attempt(target: ValidationCheckTarget): ExecUowM[ValidationCheckExecutionAttempt] =
     ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ValidationCheckExecAttempt(target, ValidationCheckOperation.Run)))
+
+  protected final def scala_tool_bind(target: ScalaToolWorkspaceTarget): ExecUowM[ScalaToolWorkspaceReference] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ScalaToolBind(target)))
+
+  protected final def metals_code_actions(target: MetalsCodeActionsTarget): ExecUowM[ScalaToolExecutionResult] =
+    _scala_tool_exec(target, ScalaToolOperation.MetalsCodeActions)
+  protected final def scalafix_preview(target: ScalafixPreviewTarget): ExecUowM[ScalaToolExecutionResult] =
+    _scala_tool_exec(target, ScalaToolOperation.ScalafixPreview)
+  protected final def scalafmt_preview(target: ScalafmtPreviewTarget): ExecUowM[ScalaToolExecutionResult] =
+    _scala_tool_exec(target, ScalaToolOperation.ScalafmtPreview)
+  protected final def metals_code_actions_attempt(target: MetalsCodeActionsTarget): ExecUowM[ScalaToolExecutionAttempt] =
+    _scala_tool_attempt(target, ScalaToolOperation.MetalsCodeActions)
+  protected final def scalafix_preview_attempt(target: ScalafixPreviewTarget): ExecUowM[ScalaToolExecutionAttempt] =
+    _scala_tool_attempt(target, ScalaToolOperation.ScalafixPreview)
+  protected final def scalafmt_preview_attempt(target: ScalafmtPreviewTarget): ExecUowM[ScalaToolExecutionAttempt] =
+    _scala_tool_attempt(target, ScalaToolOperation.ScalafmtPreview)
+  private def _scala_tool_exec(target: ScalaToolTarget, operation: ScalaToolOperation): ExecUowM[ScalaToolExecutionResult] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ScalaToolExec(target, operation)))
+  private def _scala_tool_attempt(target: ScalaToolTarget, operation: ScalaToolOperation): ExecUowM[ScalaToolExecutionAttempt] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ScalaToolExecAttempt(target, operation)))
 
   protected final def sbt_compile(target: SbtTarget): ExecUowM[SbtExecutionResult] =
     _sbt_exec(target, SbtOperation.Compile)

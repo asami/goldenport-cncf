@@ -11,10 +11,16 @@ import org.goldenport.cncf.workspace.*
  * @since   Oct.  7, 2026
  *  version Oct. 28, 2026
  *  version Nov. 20, 2026
- * @version Dec.  5, 2026
+ * @version Dec. 11, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cncf] final case class WorkspaceRuntimeDeclaration(identity: WorkspaceId, root: Path)
+
+private[cncf] final case class ScalaToolRuntimeDeclaration(target: WorkspaceId, profile: String,
+  operation: ScalaToolOperation, capability: ProcessCapabilityId, identity: String,
+  pythonExecutable: Path, sandboxExecutable: Path, toolExecutable: Path, toolArguments: Vector[String],
+  bspExecutable: Option[Path], bspArguments: Vector[String], rules: Vector[ScalaToolRule],
+  writableCaches: Vector[Path], limits: ProcessExecutionLimits, environment: Map[String, String])
 
 private[cncf] final case class FlutterRuntimeDeclaration(target: WorkspaceId, profile: String,
   operation: FlutterOperation, capability: ProcessCapabilityId, identity: String,
@@ -96,7 +102,8 @@ private[cncf] final class RuntimeProcessExecutionPlan private (
   val validationCheckDeclarations: Vector[ValidationCheckRuntimeDeclaration] = Vector.empty,
   val candidatePolicies: Vector[SessionCandidateWorkspacePolicy] = Vector.empty,
   val workspaceInitializations: Vector[WorkspaceRootInitialization] = Vector.empty,
-  val flutterDeclarations: Vector[FlutterRuntimeDeclaration] = Vector.empty
+  val flutterDeclarations: Vector[FlutterRuntimeDeclaration] = Vector.empty,
+  val scalaToolDeclarations: Vector[ScalaToolRuntimeDeclaration] = Vector.empty
 ) {
   /** Packaged defaults are active admission only. The host plan codec keeps its own declarations. */
   private[cncf] def withPackagedScalaToolsC(owner: ComponentId,
@@ -105,7 +112,7 @@ private[cncf] final class RuntimeProcessExecutionPlan private (
       new RuntimeProcessExecutionPlan(programs, grants, updated, schemaVersion,
         workspaceDeclarations, workspaceGrants, sbtDeclarations, gitDeclarations, gitRepositoryDeclarations,
         workspaceAdmissionOption, _io_default_omissions, validationCheckDeclarations, candidatePolicies,
-        workspaceInitializations, flutterDeclarations)
+        workspaceInitializations, flutterDeclarations, scalaToolDeclarations)
     }
 
   private[cncf] def _with_io_default_omissions(
@@ -113,7 +120,7 @@ private[cncf] final class RuntimeProcessExecutionPlan private (
   ): RuntimeProcessExecutionPlan =
     new RuntimeProcessExecutionPlan(programs, grants, admission, schemaVersion,
       workspaceDeclarations, workspaceGrants, sbtDeclarations, gitDeclarations,
-      gitRepositoryDeclarations, workspaceAdmissionOption, omissions, validationCheckDeclarations, candidatePolicies, workspaceInitializations, flutterDeclarations)
+      gitRepositoryDeclarations, workspaceAdmissionOption, omissions, validationCheckDeclarations, candidatePolicies, workspaceInitializations, flutterDeclarations, scalaToolDeclarations)
 }
 
 private[cncf] object RuntimeProcessExecutionPlan {
@@ -237,6 +244,7 @@ private[cncf] object RuntimeProcessExecutionPlan {
     val gitrepositories = declaration.gitRepositoryDeclarations
     val validationchecks = declaration.validationCheckDeclarations
     val flutterdeclarations = declaration.flutterDeclarations
+    val scalatooldeclarations = declaration.scalaToolDeclarations
     val candidatepolicies = declaration.candidatePolicies
     val schema = declaration.schemaVersion
     for {
@@ -248,12 +256,12 @@ private[cncf] object RuntimeProcessExecutionPlan {
         p.argumentPolicy.admission == ProcessArgumentAdmission.Template &&
         p.allowedInputFiles == p.allowedInputFilePaths.keySet && p.allowedResourceTrees.isEmpty)) Consequence.unit
       else Consequence.configurationInvalid("Runtime process V1 requires complete templates and path declarations without resource-tree or grant-limit extensions")
-    _ <- if (!Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9).contains(schema) || programs.forall { p =>
+    _ <- if (!Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9, RuntimeProcessExecutionPlanCodec.SCHEMA_V10).contains(schema) || programs.forall { p =>
       val path = Paths.get(p._executable_location)
       path.isAbsolute && Files.isRegularFile(path) && Files.isExecutable(path)
     }) Consequence.unit else Consequence.configurationInvalid("Runtime executable is unavailable")
     expanded <- _expand_repositories_c(programs, grants, sbtdeclarations, gitdeclarations, gitrepositories,
-      workspacegrants, validationchecks, flutterdeclarations)
+      workspacegrants, validationchecks, flutterdeclarations, scalatooldeclarations)
     allgit = gitdeclarations ++ expanded
     effectivegrants = grants.map { case (owner, values) => owner -> values.flatMap { grant =>
       gitrepositories.find(_.capability == grant.capability) match {
@@ -266,6 +274,7 @@ private[cncf] object RuntimeProcessExecutionPlan {
         gitdeclarations.map(x => (x.target, x.operation, x.selectionId)).distinct.size == gitdeclarations.size &&
         validationchecks.map(x => x.target -> x.checkIdentity).distinct.size == validationchecks.size &&
         flutterdeclarations.map(x => (x.target, x.profile, x.operation)).distinct.size == flutterdeclarations.size &&
+        scalatooldeclarations.map(x => (x.target, x.profile, x.operation)).distinct.size == scalatooldeclarations.size &&
         grants.keys.forall(owner => owner != null && ComponentId.parseC(owner.name).isSuccess) &&
         workspacedeclarations.forall(x => WorkspaceId.parseC(x.identity.value).isSuccess) &&
         workspacegrants.forall(g => g.componentId != null && ComponentId.parseC(g.componentId.name).isSuccess) &&
@@ -305,7 +314,7 @@ private[cncf] object RuntimeProcessExecutionPlan {
         val sourceRoot = roots(source).toRealPath()
         parent == roots(managed.parent) && !parent.startsWith(sourceRoot) && !sourceRoot.startsWith(parent)
       } catch { case NonFatal(_) => false }
-      val valid = physical && Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9).contains(schema) && selections.size == 1 &&
+      val valid = physical && Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9, RuntimeProcessExecutionPlanCodec.SCHEMA_V10).contains(schema) && selections.size == 1 &&
         matches.exists(g => g.operation == GitOperationKind.ReconnectManagedWorktree && allowed.contains(g.capability)) &&
         !validationchecks.exists(_.target == managed.alias) &&
         !declaration.workspaceInitializations.exists(x => x.alias == managed.alias || x.parent == managed.alias) &&
@@ -318,7 +327,7 @@ private[cncf] object RuntimeProcessExecutionPlan {
         })
       if (valid) Consequence.unit else Consequence.configurationInvalid("Invalid managed provider source, alias, selection or grant")
     } }
-    _ <- if ((sbtdeclarations.map(_.target) ++ allgit.map(_.target) ++ validationchecks.map(_.target) ++ flutterdeclarations.map(_.target))
+    _ <- if ((sbtdeclarations.map(_.target) ++ allgit.map(_.target) ++ validationchecks.map(_.target) ++ flutterdeclarations.map(_.target) ++ scalatooldeclarations.map(_.target))
         .forall(id => workspacedeclarations.exists(_.identity == id))) Consequence.unit
       else Consequence.argumentPolicyViolation("workspaceId", "workspace.execution.binding", "registered logical workspace", "unknown")
     sbttagged <- sbtdeclarations.foldLeft(Consequence.success(Vector.empty[(WorkspaceId, PreparedSbtProgram)])) { (prior, declaration) => for {
@@ -352,12 +361,23 @@ private[cncf] object RuntimeProcessExecutionPlan {
       definition <- FlutterProgramDefinition.prepareC(declaration.profile, declaration.operation, declaration.capability,
         declaration.identity, declaration.executable, declaration.limits, declaration.environment)
     } yield values :+ (declaration.target -> definition) }
-    tagged = sbttagged.map(_._2.definition) ++ gittagged.map(_._2.definition) ++ checktagged.map(_._2.definition) ++ fluttertagged.map(_._2.definition)
-    _ <- if (Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9).contains(schema))
+    scalatooltagged <- scalatooldeclarations.foldLeft(Consequence.success(Vector.empty[(WorkspaceId, PreparedScalaToolProgram)])) { (prior, declaration) => for {
+      values <- prior
+      _ <- if (declaration.writableCaches.forall { cache => workspacedeclarations.forall { workspace =>
+        try {
+          val actual = cache.toRealPath()
+          val root = if (Files.exists(workspace.root)) workspace.root.toRealPath() else workspace.root.toAbsolutePath.normalize()
+          !actual.startsWith(root) && !root.startsWith(actual)
+        } catch { case NonFatal(_) => false }
+      } }) Consequence.unit else Consequence.configurationInvalid("Scala tool caches must be outside every admitted workspace")
+      definition <- ScalaToolProgramDefinition.prepareC(declaration)
+    } yield values :+ (declaration.target -> definition) }
+    tagged = sbttagged.map(_._2.definition) ++ gittagged.map(_._2.definition) ++ checktagged.map(_._2.definition) ++ fluttertagged.map(_._2.definition) ++ scalatooltagged.map(_._2.definition)
+    _ <- if (Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9, RuntimeProcessExecutionPlanCodec.SCHEMA_V10).contains(schema))
       (programs ++ tagged).foldLeft(Consequence.unit)((prior, definition) =>
         prior.flatMap(_ => ProcessProgramDefinition.validatePreparedArgumentsC(definition)))
       else Consequence.unit
-    _ <- if (!Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V6, RuntimeProcessExecutionPlanCodec.SCHEMA_V7, RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9).contains(schema) ||
+    _ <- if (!Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V6, RuntimeProcessExecutionPlanCodec.SCHEMA_V7, RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9, RuntimeProcessExecutionPlanCodec.SCHEMA_V10).contains(schema) ||
         (programs ++ tagged).map(_.safeProgramIdentity).distinct.size == (programs ++ tagged).size)
       Consequence.unit else Consequence.configurationInvalid("Runtime process safe identities must be unique across all program families")
     policy <- ProcessExecutionPolicy.createC(programs ++ tagged)
@@ -373,12 +393,15 @@ private[cncf] object RuntimeProcessExecutionPlan {
       } && flutterdeclarations.filter(_.capability == grant.capability).forall { declaration =>
         workspacegrants.exists(g => g.componentId == owner && g.workspaceId == declaration.target &&
           g.permission == WorkspacePermission.Manage)
+      } && scalatooldeclarations.filter(_.capability == grant.capability).forall { declaration =>
+        workspacegrants.exists(g => g.componentId == owner && g.workspaceId == declaration.target &&
+          g.permission == WorkspacePermission.Manage)
       } && gitdeclarations.filter(_.capability == grant.capability).forall { declaration =>
         workspacegrants.exists(g => g.componentId == owner && g.workspaceId == declaration.target &&
           (g.permission == WorkspacePermission.Manage || g.permission == declaration.operation.permission))
       }
     } }) Consequence.unit else Consequence.configurationInvalid("Build process grants require the same owner's Manage workspace grant")
-  } yield RuntimeSemanticPreparation(declaration, effectivegrants, sbttagged, gittagged, checktagged, fluttertagged)
+  } yield RuntimeSemanticPreparation(declaration, effectivegrants, sbttagged, gittagged, checktagged, fluttertagged, scalatooltagged)
   }
 
   def bindPreparedC(prepared: RuntimeSemanticPreparation): Consequence[RuntimeProcessExecutionPlan] = {
@@ -404,13 +427,14 @@ private[cncf] object RuntimeProcessExecutionPlan {
         else Consequence.success(ProcessProgramDefinition.bindPrepared(program.definition, git = Some(program.parameters.bind(binding)))))
       checks <- _bind_c_(prepared.checks, workspace, (program: PreparedValidationCheckProgram, binding: WorkspaceBinding) => program.bindC(binding))
       flutter <- _bind_c_(prepared.flutter, workspace, (program: PreparedFlutterProgram, binding: WorkspaceBinding) => program.bindC(binding))
-      policy <- ProcessExecutionPolicy.createC(declaration.programs ++ sbt ++ git ++ checks ++ flutter)
+      scalatools <- _bind_c_(prepared.scalaTools, workspace, (program: PreparedScalaToolProgram, binding: WorkspaceBinding) => program.bindC(binding))
+      policy <- ProcessExecutionPolicy.createC(declaration.programs ++ sbt ++ git ++ checks ++ flutter ++ scalatools)
       admission <- ProcessExecutionAdmission.forComponentsC(policy, prepared.effectivegrants)
     } yield new RuntimeProcessExecutionPlan(declaration.programs, declaration.grants, admission,
       declaration.schemaVersion, declaration.workspaceDeclarations, declaration.workspaceGrants,
       declaration.sbtDeclarations, declaration.gitDeclarations, declaration.gitRepositoryDeclarations, Some(workspace),
       validationCheckDeclarations = declaration.validationCheckDeclarations, candidatePolicies = declaration.candidatePolicies,
-      workspaceInitializations = declaration.workspaceInitializations, flutterDeclarations = declaration.flutterDeclarations)
+      workspaceInitializations = declaration.workspaceInitializations, flutterDeclarations = declaration.flutterDeclarations, scalaToolDeclarations = declaration.scalaToolDeclarations)
   }
 
   private def _expand_repositories_c(
@@ -421,7 +445,8 @@ private[cncf] object RuntimeProcessExecutionPlan {
     repositories: Vector[GitRepositoryRuntimeDeclaration],
     workspacegrants: Vector[WorkspaceGrant],
     validationchecks: Vector[ValidationCheckRuntimeDeclaration],
-    flutterdeclarations: Vector[FlutterRuntimeDeclaration]
+    flutterdeclarations: Vector[FlutterRuntimeDeclaration],
+    scalatooldeclarations: Vector[ScalaToolRuntimeDeclaration]
   ): Consequence[Vector[GitRuntimeDeclaration]] = for {
     _ <- if (repositories.forall(x => x.capability != null &&
         x.capability.print.matches("[a-z][a-z0-9-]{0,31}") && x.identity != null &&
@@ -444,11 +469,11 @@ private[cncf] object RuntimeProcessExecutionPlan {
         None, None, None, repository.limits, executable._2) }
     } yield expanded }
     declaredcapabilities = programs.map(_.capability) ++ sbtdeclarations.map(_.capability) ++
-      gitdeclarations.map(_.capability) ++ validationchecks.map(_.capability) ++ flutterdeclarations.map(_.capability) ++
+      gitdeclarations.map(_.capability) ++ validationchecks.map(_.capability) ++ flutterdeclarations.map(_.capability) ++ scalatooldeclarations.map(_.capability) ++
       repositories.map(_.capability)
     capabilities = declaredcapabilities ++ expanded.map(_.capability)
     identities = programs.map(_.safeProgramIdentity) ++ sbtdeclarations.map(_.identity) ++
-      gitdeclarations.map(_.identity) ++ validationchecks.map(_.identity) ++ flutterdeclarations.map(_.identity) ++
+      gitdeclarations.map(_.identity) ++ validationchecks.map(_.identity) ++ flutterdeclarations.map(_.identity) ++ scalatooldeclarations.map(_.identity) ++
       repositories.map(_.identity) ++ expanded.map(_.identity)
     publiccapabilities = declaredcapabilities.toSet
     _ <- if (repositories.isEmpty || (capabilities.distinct.size == capabilities.size && identities.distinct.size == identities.size))

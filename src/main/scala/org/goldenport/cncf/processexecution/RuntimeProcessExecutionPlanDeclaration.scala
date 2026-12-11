@@ -7,7 +7,7 @@ import org.goldenport.configuration.{ConfigurationValue, ConfigurationValueCodec
 
 /*
  * @since   Nov. 16, 2026
- * @version Dec.  5, 2026
+ * @version Dec. 11, 2026
  */
 /** Parsed host data. It contains neither workspace bindings nor process admission. */
 private[cncf] final case class RuntimeProcessExecutionPlanDeclaration(
@@ -23,7 +23,8 @@ private[cncf] final case class RuntimeProcessExecutionPlanDeclaration(
   candidatePolicies: Vector[SessionCandidateWorkspacePolicy] = Vector.empty,
   workspaceInitializations: Vector[WorkspaceRootInitialization] = Vector.empty,
   private[cncf] val _io_default_omissions: Map[(String, Int), Set[String]] = Map.empty,
-  flutterDeclarations: Vector[FlutterRuntimeDeclaration] = Vector.empty
+  flutterDeclarations: Vector[FlutterRuntimeDeclaration] = Vector.empty,
+  scalaToolDeclarations: Vector[ScalaToolRuntimeDeclaration] = Vector.empty
 ) {
   /** The caller has already checked selection and trusted provenance. */
   def admitC(initialize: Boolean): Consequence[RuntimeProcessExecutionPlan] =
@@ -31,7 +32,7 @@ private[cncf] final case class RuntimeProcessExecutionPlanDeclaration(
       RuntimeProcessExecutionPlan.createC(programs, grants).map(_._with_io_default_omissions(_io_default_omissions))
     else for {
       prepared <- RuntimeProcessExecutionPlan.prepareSemanticC(this)
-      _ <- if (Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9).contains(schemaVersion))
+      _ <- if (Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9, RuntimeProcessExecutionPlanCodec.SCHEMA_V10).contains(schemaVersion))
         WorkspaceRootInitialization.prepareC(workspaceDeclarations.map(x => x.identity -> x.root),
           workspaceGrants, candidatePolicies, workspaceInitializations).flatMap { roots =>
           if (initialize) roots.initializeC else roots.verifyExistingC
@@ -46,7 +47,7 @@ private[cncf] object RuntimeProcessExecutionPlanDeclaration {
     RuntimeProcessExecutionPlanDeclaration(plan.programs, plan.grants, plan.schemaVersion,
       plan.workspaceDeclarations, plan.workspaceGrants, plan.sbtDeclarations, plan.gitDeclarations,
       plan.gitRepositoryDeclarations, plan.validationCheckDeclarations, plan.candidatePolicies,
-      plan.workspaceInitializations, plan._io_default_omissions, plan.flutterDeclarations)
+      plan.workspaceInitializations, plan._io_default_omissions, plan.flutterDeclarations, plan.scalaToolDeclarations)
 }
 
 private[cncf] object RuntimeProcessExecutionPlanDeclarationCodec
@@ -66,5 +67,6 @@ private[cncf] final case class RuntimeSemanticPreparation(
   sbt: Vector[(WorkspaceId, PreparedSbtProgram)],
   git: Vector[(WorkspaceId, PreparedGitProgram)],
   checks: Vector[(WorkspaceId, PreparedValidationCheckProgram)],
-  flutter: Vector[(WorkspaceId, PreparedFlutterProgram)]
+  flutter: Vector[(WorkspaceId, PreparedFlutterProgram)],
+  scalaTools: Vector[(WorkspaceId, PreparedScalaToolProgram)]
 )

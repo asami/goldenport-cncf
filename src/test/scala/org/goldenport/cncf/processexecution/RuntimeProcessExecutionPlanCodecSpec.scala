@@ -20,7 +20,7 @@ import org.scalacheck.{Gen, Prop, Test}
  * @since   Oct.  7, 2026
  *  version Oct. 29, 2026
  *  version Nov. 20, 2026
- * @version Dec.  5, 2026
+ * @version Dec. 11, 2026
  * @author  ASAMI, Tomoharu
  */
 final class RuntimeProcessExecutionPlanCodecSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -1604,4 +1604,48 @@ final class RuntimeProcessExecutionPlanCodecSpec extends AnyWordSpec with Matche
       readplan.workspaceAdmissionOption.isDefined shouldBe true
     }
   }
+
+  "Scala tool V10 host declarations" should {
+    "round-trip per-tool grants and reject unknown capabilities, wrong-owner Manage and unsafe cache roots" in {
+      Given("available provisioned interpreter, tool and confinement executables")
+      assume(Files.isExecutable(Paths.get("/usr/bin/python3")) && Files.isExecutable(Paths.get("/usr/bin/sandbox-exec")),
+        "The first Scala-tool confinement profile is Darwin")
+      val root = _directory()
+      val id = _take(WorkspaceId.parseC("scala-project"))
+      val limits = _limits.copy(argumentCount = Some(32L), argumentBytes = Some(131072L),
+        stdinBytes = Some(1048576L), stdoutBytes = Some(1048576L), stderrBytes = Some(1048576L), workAreaBytes = Some(8388608L))
+      val declarations = ScalaToolOperation.values.toVector.map { operation => ScalaToolRuntimeDeclaration(
+        id, "local", operation, _take(ProcessCapabilityId.parseC("scala-" + operation.wireName)),
+        "scala-" + operation.wireName, Paths.get("/usr/bin/python3"), Paths.get("/usr/bin/sandbox-exec"),
+        Paths.get("/usr/bin/true"), Vector.empty, Some(Paths.get("/usr/bin/true")), Vector.empty,
+        Vector.empty, Vector.empty, limits, Map.empty)
+      }
+      val declaration = RuntimeProcessExecutionPlanDeclaration(Vector.empty,
+        Map(_owner -> declarations.map(d => ProcessExecutionGrant(d.capability))), RuntimeProcessExecutionPlanCodec.SCHEMA_V10,
+        Vector(WorkspaceRuntimeDeclaration(id, root)), Vector(WorkspaceGrant(_owner, id, WorkspacePermission.Manage)),
+        scalaToolDeclarations = declarations)
+      def _decode_(value: RuntimeProcessExecutionPlanDeclaration): Consequence[RuntimeProcessExecutionPlan] =
+        RuntimeProcessExecutionPlanDeclarationCodec.encode(value).flatMap(RuntimeProcessExecutionPlanCodec.decode)
+      try {
+        When("the ordinary host codec prepares and binds all three operations")
+        val plan = _take(_decode_(declaration))
+        Then("each declaration and explicit process grant survives round-trip unchanged")
+        plan.scalaToolDeclarations shouldBe declarations
+        _take(RuntimeProcessExecutionPlanCodec.encode(plan)) shouldBe _take(RuntimeProcessExecutionPlanDeclarationCodec.encode(declaration))
+        _take(plan.withPackagedScalaToolsC(_owner, Vector.empty)).scalaToolDeclarations shouldBe declarations
+        plan.admission.admitC(ProcessExecutionRequest(declarations.head.capability)).isSuccess shouldBe false
+        When("a declaration attempts to substitute authority or widen writable roots")
+        val invalid = Vector(declaration.copy(grants = Map(_owner -> Vector(ProcessExecutionGrant(_capability)))),
+          declaration.copy(workspaceGrants = Vector(WorkspaceGrant(_owner, id, WorkspacePermission.ReadOnly))),
+          declaration.copy(workspaceGrants = Vector(WorkspaceGrant(ComponentId("org.example.Other"), id, WorkspacePermission.Manage))),
+          declaration.copy(scalaToolDeclarations = declarations :+ declarations.head),
+          declaration.copy(scalaToolDeclarations = declarations.updated(0, declarations.head.copy(writableCaches = Vector(root)))))
+        Then("the public declaration path refuses each before any tool starts")
+        invalid.foreach(value => _decode_(value).isSuccess shouldBe false)
+      } finally Using.resource(Files.walk(root)) { stream =>
+        stream.sorted(Comparator.reverseOrder[Path]()).iterator().asScala.foreach(path => Files.deleteIfExists(path))
+      }
+    }
+  }
+
 }

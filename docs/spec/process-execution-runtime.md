@@ -70,6 +70,14 @@ on the shared Manage workspace and an independent actual component capability
 grant. Generic `admitC` and `resolveC` reject those definitions. Public request,
 resolved execution and terminal result shapes remain unchanged.
 
+[Typed Scala tool execution](typed-scala-tool-execution.md) adds opt-in V10
+workspace-bound Metals, Scalafix and Scalafmt previews. Its independent
+operation grants and source snapshot admission share the ordinary lifecycle;
+tagged definitions remain unavailable through generic Process execution.
+Preview tools run in a confined WorkArea project mirror. Actual mirror BSP
+identities and original-source mappings are retained separately, and the
+consumer keeps edit application and validation acceptance.
+
 The effective limit is the strictest compatible value among the runtime maximum,
 program-definition maximum, component/provider grant, and request override. A
 request may tighten a limit but MUST NOT widen any granted limit. Every

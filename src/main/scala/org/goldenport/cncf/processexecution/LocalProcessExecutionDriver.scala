@@ -12,7 +12,7 @@ import org.goldenport.Consequence
  * @since   Jul. 17, 2026
  *  version Jul. 18, 2026
  *  version Oct. 28, 2026
- * @version Dec.  5, 2026
+ * @version Dec. 11, 2026
  * @author  ASAMI, Tomoharu
  */
 /**
@@ -41,7 +41,7 @@ final class LocalProcessExecutionDriver(
   def startC(execution: ResolvedProcessExecution): Consequence[ProcessExecutionHandle] =
     if (execution.definition._flutter_metadata.nonEmpty)
       Consequence.operationIllegal("flutter", "Flutter execution requires an invocation WorkArea")
-    else if (_closed.get && execution.definition._sbt_metadata.isEmpty && execution.definition._flutter_metadata.isEmpty)
+    else if (_closed.get && execution.definition._sbt_metadata.isEmpty && execution.definition._flutter_metadata.isEmpty && execution.definition._scala_tool_metadata.isEmpty)
       Consequence.serviceUnavailable("Local Process Execution driver is closed")
     else
       for {
@@ -55,7 +55,7 @@ final class LocalProcessExecutionDriver(
     execution: ResolvedProcessExecution,
     workArea: ProcessExecutionWorkArea
   ): Consequence[ProcessExecutionHandle] =
-    if (_closed.get && execution.definition._sbt_metadata.isEmpty && execution.definition._flutter_metadata.isEmpty)
+    if (_closed.get && execution.definition._sbt_metadata.isEmpty && execution.definition._flutter_metadata.isEmpty && execution.definition._scala_tool_metadata.isEmpty)
       Consequence.serviceUnavailable("Local Process Execution driver is closed")
     else
       for {
@@ -75,7 +75,7 @@ final class LocalProcessExecutionDriver(
   private def _sbt_prelaunch_c(
     execution: ResolvedProcessExecution
   ): Consequence[Option[ProcessExecutionHandle]] =
-    if (execution.definition._sbt_metadata.isEmpty && execution.definition._flutter_metadata.isEmpty)
+    if (execution.definition._sbt_metadata.isEmpty && execution.definition._flutter_metadata.isEmpty && execution.definition._scala_tool_metadata.isEmpty)
       Consequence.success(None)
     else {
       val startedat = System.nanoTime()
@@ -91,6 +91,8 @@ final class LocalProcessExecutionDriver(
     }
 
   private def _validate_sbt_c(execution: ResolvedProcessExecution): Consequence[Unit] =
+    execution.definition._scala_tool_metadata.fold(Consequence.unit)(m =>
+      ScalaToolExecutionAdmission.validateRequestC(m, execution.request)).flatMap { _ =>
     execution.definition._flutter_metadata.fold(Consequence.unit)(_ =>
       FlutterExecutionAdmission.validateRequestC(execution.request).flatMap { _ =>
         val metadata = execution.definition._flutter_metadata.get
@@ -112,11 +114,16 @@ final class LocalProcessExecutionDriver(
     }}
     }
 
+    }
+
   private def _working_directory_c(
     execution: ResolvedProcessExecution,
     workarea: Option[ProcessExecutionWorkArea]
   ): Consequence[Option[Path]] =
-    execution.definition._flutter_metadata match {
+    execution.definition._scala_tool_metadata match {
+      case Some(_) => workarea.map(area => Consequence.success(Some(area.root.resolve("project"))))
+        .getOrElse(Consequence.operationIllegal("scala_tool", "Scala tools require a managed project WorkArea"))
+      case None => execution.definition._flutter_metadata match {
       case Some(metadata) => metadata.binding.workingDirectoryC.map(Some(_))
       case None => execution.definition._validation_check_metadata match {
       case Some(metadata) => metadata.binding.workingDirectoryC.map(Some(_))
@@ -130,6 +137,8 @@ final class LocalProcessExecutionDriver(
         }
       }
     }}
+    }
+
     }
 
   /** Package-visible diagnostic seam for controlled local-driver specifications. */
@@ -226,7 +235,18 @@ final class LocalProcessExecutionDriver(
     val startedat = System.nanoTime()
     val abandoned = new AtomicBoolean(false)
     val launched = new AtomicReference[Process](null)
-    val arguments = if (execution.definition._flutter_metadata.nonEmpty) workarea match {
+    val scalaprofile = execution.definition._scala_tool_metadata match {
+      case Some(metadata) => workarea.map(ScalaToolProgramDefinition.sandboxC(metadata, _))
+        .getOrElse(Consequence.configurationInvalid("Scala tool WorkArea unavailable")) match {
+          case Consequence.Success(value) => Some(value)
+          case Consequence.Failure(_) => return Consequence.success(_completed_handle(execution, startedat, ProcessExecutionTermination.NotStarted))
+        }
+      case None => None
+    }
+    val arguments = if (scalaprofile.nonEmpty) execution.effectiveArguments.map {
+      case ScalaToolProgramDefinition.SandboxToken => scalaprofile.get
+      case value => value
+    } else if (execution.definition._flutter_metadata.nonEmpty) workarea match {
       case Some(area) => execution.effectiveArguments.map {
         case FlutterProgramDefinition.ReportToken => area.root.resolve(FlutterOutputCapture.ReportName).toString
         case FlutterProgramDefinition.BuildToken => area.root.resolve(FlutterOutputCapture.BuildName).toString
@@ -234,7 +254,7 @@ final class LocalProcessExecutionDriver(
       }
       case None => execution.effectiveArguments
     } else execution.effectiveArguments
-    if (execution.definition._flutter_metadata.nonEmpty &&
+    if ((execution.definition._flutter_metadata.nonEmpty || execution.definition._scala_tool_metadata.nonEmpty) &&
       ProcessArgumentPolicy(Vector.empty, permittedArgumentVectors = Set(arguments))
         .validateC(arguments, execution.effectiveLimits).toOption.isEmpty)
       return Consequence.success(_completed_handle(execution, startedat, ProcessExecutionTermination.NotStarted))
