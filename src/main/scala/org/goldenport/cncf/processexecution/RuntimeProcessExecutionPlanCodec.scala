@@ -16,7 +16,7 @@ import org.goldenport.configuration.{ConfigurationValue, ConfigurationValueCodec
  * @since   Oct.  7, 2026
  *  version Oct. 28, 2026
  *  version Nov. 20, 2026
- * @version Dec. 11, 2026
+ * @version Dec. 12, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValueCodec[RuntimeProcessExecutionPlan] {
@@ -236,8 +236,16 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
       }
     }
 
-  private def _scala_tool_program(json: Json): Either[String, ScalaToolRuntimeDeclaration] = for {
-    obj <- _fields(json, Set("target", "profile", "operation", "capability", "identity", "pythonExecutable",
+  private def _scala_tool_program(json: Json): Either[String, ScalaToolRuntimeDeclaration] = {
+    // Application no longer consumes either deprecated bridge field. Preserve the old wire shape.
+    val normalized = if (json.hcursor.get[String]("operation").toOption.exists(name =>
+      ScalaToolOperation.values.exists(op => op.isApplication && op.wireName == name)))
+      json.mapObject { obj =>
+        val python = if (obj("pythonExecutable").forall(_.isNull)) obj.add("pythonExecutable", Json.fromString("/unused/legacy-python")) else obj
+        if (python("sandboxExecutable").isEmpty) python.add("sandboxExecutable", Json.Null) else python
+      } else json
+    for {
+    obj <- _fields(normalized, Set("target", "profile", "operation", "capability", "identity", "pythonExecutable",
       "sandboxExecutable", "toolExecutable", "toolArguments", "bspExecutable", "bspArguments", "rules", "writableCaches", "limits", "environment"))
     targettext <- _string(obj, "target")
     target <- _valid(WorkspaceId.parseC(targettext))
@@ -250,8 +258,11 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
     identity <- _string(obj, "identity")
     pythontext <- _string(obj, "pythonExecutable")
     python <- _absolute_path(pythontext)
-    sandboxtext <- _string(obj, "sandboxExecutable")
-    sandbox <- _absolute_path(sandboxtext)
+    sandbox <- obj("sandboxExecutable") match {
+      case Some(value) if value.isNull && operation.isApplication => Right(python)
+      case Some(value) => value.asString.toRight("Sandbox requires an absolute path for preview; null is allowed only for application").flatMap(_absolute_path)
+      case _ => Left("Missing Scala tool sandbox field")
+    }
     tooltext <- _string(obj, "toolExecutable")
     tool <- _absolute_path(tooltext)
     arguments <- _string_array(obj, "toolArguments")
@@ -273,6 +284,7 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
     environment <- _string_map(obj("environment").get)
   } yield ScalaToolRuntimeDeclaration(target, profile, operation, capability, identity, python, sandbox,
     tool, arguments, bsp, bsparguments, rules, caches, limits, environment)
+  }
 
   private def _scala_tool_json(x: ScalaToolRuntimeDeclaration): Json = Json.obj(
     "target" -> Json.fromString(x.target.print), "profile" -> Json.fromString(x.profile),

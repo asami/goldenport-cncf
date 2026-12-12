@@ -22,7 +22,7 @@ import org.goldenport.cncf.blob.{
 import org.goldenport.cncf.embedded.{EmbeddedDataStore, EmbeddedStatement, EmbeddedUpdateResult}
 import org.goldenport.cncf.processexecution.{GitExecutionResult, GitOperation, GitTarget, ProcessExecutionResult, ResolvedProcessExecution, SbtExecutionAttempt, SbtExecutionResult, SbtOperation, SbtTarget}
 import org.goldenport.cncf.processexecution.{ValidationCheckExecutionAttempt, ValidationCheckExecutionResult, ValidationCheckOperation, ValidationCheckTarget}
-import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceTarget, ScalaToolWorkspaceReference, ScalaToolTarget, ScalaToolOperation, ScalaToolExecutionResult, ScalaToolExecutionAttempt}
+import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceTarget, ScalaToolWorkspaceReference, ScalaToolTarget, ScalaToolOperation, ScalaToolExecutionResult, ScalaToolExecutionAttempt, ScalaToolEffectReceipt, ScalaToolRestorationResult}
 import org.goldenport.cncf.processexecution.{FlutterTarget, FlutterOperation, FlutterExecutionResult, FlutterExecutionAttempt}
 import org.goldenport.cncf.operation.evaluation.OperationEvaluationSupplementalIntent
 import org.goldenport.cncf.oauth.OAuthConnectionRequest
@@ -51,7 +51,7 @@ import org.goldenport.cncf.resource.{ResourceTreeSelection, ResourceTreeQueryLim
  *  version Oct. 27, 2026
  *  version Oct. 29, 2026
  *  version Nov. 21, 2026
- * @version Dec. 11, 2026
+ * @version Dec. 12, 2026
  * @author  ASAMI, Tomoharu
  */
 sealed trait UnitOfWorkOp[A]
@@ -167,6 +167,10 @@ object UnitOfWorkOp {
     execution: ResolvedProcessExecution
   ) extends UnitOfWorkOp[ProcessExecutionResult]
 
+  final case class ProcessDialogue(execution: ResolvedProcessExecution,
+    protocol: org.goldenport.cncf.processexecution.ProcessExecutionDialogue => org.goldenport.Consequence[Unit])
+    extends UnitOfWorkOp[org.goldenport.cncf.processexecution.ProcessExecutionDialogueResult]
+
   final case class ValidationCheckExec(
     target: ValidationCheckTarget,
     operation: ValidationCheckOperation
@@ -187,6 +191,7 @@ object UnitOfWorkOp {
     operation: SbtOperation
   ) extends UnitOfWorkOp[SbtExecutionAttempt]
 
+  final case class ScalaToolRestore(receipt: ScalaToolEffectReceipt) extends UnitOfWorkOp[ScalaToolRestorationResult]
   final case class ScalaToolBind(target: ScalaToolWorkspaceTarget) extends UnitOfWorkOp[ScalaToolWorkspaceReference]
   final case class ScalaToolExec(target: ScalaToolTarget, operation: ScalaToolOperation) extends UnitOfWorkOp[ScalaToolExecutionResult]
   final case class ScalaToolExecAttempt(target: ScalaToolTarget, operation: ScalaToolOperation) extends UnitOfWorkOp[ScalaToolExecutionAttempt]

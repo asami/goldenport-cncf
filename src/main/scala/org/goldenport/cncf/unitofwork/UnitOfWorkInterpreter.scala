@@ -36,6 +36,7 @@ import org.goldenport.cncf.processexecution.{
   ProcessExecutionDriver,
   ProcessExecutionHandle,
   ProcessExecutionResult,
+  ProcessExecutionTermination,
   ProcessExecutionWorkArea,
   ProcessExternalEffectPolicy,
   ResolvedProcessExecution,
@@ -46,7 +47,7 @@ import org.goldenport.cncf.processexecution.{
   ValidationCheckExecutionAttempt,
   GitExecutionAdmission, GitTarget, GitManagedWorktreeSelection, GitObjectId, GitManagedWorktreeAttempt, GitManagedWorktreeInstance, GitManagedWorktreeRetirementAttempt, GitIdentifiedManagedWorktreeAttempt, GitOperation
 }
-import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceSnapshot, ScalaToolExecutionAdmission, ScalaToolExecutionAttempt, ScalaToolExecutionResult, ScalaToolTarget, ScalaToolOperation, ScalaToolWire}
+import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceSnapshot, ScalaToolExecutionAdmission, ScalaToolExecutionAttempt, ScalaToolExecutionResult, ScalaToolTarget, ScalaToolOperation, ScalaToolWire, ScalaToolApplyTarget, ScalaToolEffects, ScalaToolEffectReceipt}
 import org.goldenport.cncf.processexecution.{FlutterExecutionAdmission, FlutterExecutionAttempt, FlutterExecutionResult, FlutterOperation, FlutterOutput, FlutterOutputCapture, FlutterTarget}
 import org.goldenport.configuration.ConfigurationValue
 import org.goldenport.record.Record
@@ -69,7 +70,7 @@ import org.simplemodeling.model.directive.Update
  *  version Oct. 27, 2026
  *  version Oct. 29, 2026
  *  version Nov. 21, 2026
- * @version Dec. 11, 2026
+ * @version Dec. 12, 2026
  * @author  ASAMI, Tomoharu
  */
 final class UnitOfWorkInterpreter(uow: UnitOfWork) {
@@ -1387,6 +1388,16 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
         ProcessExternalEffectPolicy.rejectOrdinaryShellC
       }
 
+    case UnitOfWorkOp.ProcessDialogue(execution, protocol) =>
+      if (execution.definition._scala_tool_metadata.nonEmpty || execution.definition._packaged_scala_tool)
+        Consequence.operationIllegal("process_dialogue", "Scala tools require their typed UoW operation")
+      else SbtExecutionAdmission.validateGenericExecutionC(execution).flatMap(_ =>
+        GitExecutionAdmission.validateGenericExecutionC(execution)).flatMap(_ =>
+        ValidationCheckExecutionAdmission.validateGenericExecutionC(execution)).flatMap(_ =>
+        ProcessExternalEffectPolicy.validateGenericDefinitionC(execution.definition)).flatMap { _ =>
+        _execute_process_dialogue_c(execution, protocol)
+      }
+
     case UnitOfWorkOp.ProcessExec(execution) if execution.definition._packaged_scala_tool =>
       ProcessExecutionAdmission.revalidatePackagedScalaToolC(uow.executionContext.cncfCore.scope, execution)
         .flatMap { admitted =>
@@ -1501,6 +1512,9 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
         }
       }
 
+    case UnitOfWorkOp.ScalaToolRestore(receipt) =>
+      _with_calltree("uow:scala-tool:restore") { ScalaToolEffects.restoreC(uow.executionContext, receipt) }
+
     case UnitOfWorkOp.ScalaToolBind(target) =>
       _with_calltree("uow:scala-tool:bind") { ScalaToolWorkspaceSnapshot.bindC(uow.executionContext, target) }
 
@@ -1516,8 +1530,12 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
           case Consequence.Failure(conclusion) =>
             Consequence.success[ScalaToolExecutionAttempt](ScalaToolExecutionAttempt.AdmissionRejected(target, operation, conclusion))
           case Consequence.Success(execution) =>
-            _execute_scala_tool_c(target, operation, execution).map[ScalaToolExecutionAttempt](ScalaToolExecutionAttempt.Observed(_))
-              .recoverWith(conclusion => Consequence.success[ScalaToolExecutionAttempt](ScalaToolExecutionAttempt.Uncertain(target, operation, conclusion)))
+            val attempt = if (operation.isApplication)
+              org.goldenport.cncf.processexecution.ScalaToolApplication.executeAttemptC(
+                target.asInstanceOf[ScalaToolApplyTarget], operation, execution, _execute_scala_tool_command_c)
+            else _execute_scala_tool_c(target, operation, execution)
+              .map[ScalaToolExecutionAttempt](ScalaToolExecutionAttempt.Observed(_))
+            attempt.recoverWith(conclusion => Consequence.success[ScalaToolExecutionAttempt](ScalaToolExecutionAttempt.Uncertain(target, operation, conclusion)))
         }
       }
 
@@ -2667,12 +2685,77 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
     result
   }
 
+  private def _execute_process_dialogue_c(execution: ResolvedProcessExecution,
+    protocol: org.goldenport.cncf.processexecution.ProcessExecutionDialogue => Consequence[Unit]
+  ): Consequence[org.goldenport.cncf.processexecution.ProcessExecutionDialogueResult] = {
+    import org.goldenport.cncf.processexecution.{ProcessExecutionDialogueDriver, ProcessExecutionDialogueResult}
+    val started = System.nanoTime()
+    var driver = Option.empty[ProcessExecutionDriver]
+    var protocolfailure = Option.empty[Conclusion]
+    val process = _with_process_execution_calltree(execution) {
+      ProcessExecutionDriver.resolveC(uow.executionContext.cncfCore.scope).flatMap {
+        case resolved: ProcessExecutionDialogueDriver =>
+          driver = Some(resolved)
+          ProcessExecutionWorkArea.allocateC(uow.executionContext.cncfCore.scope.workAreaSpace).flatMap { area =>
+            var registration = Option.empty[UnitOfWorkResourceRegistration]
+            try for {
+              _ <- area.materializeInputsC(execution)
+              _ <- area.prepareOutputsC(execution)
+              handle <- resolved.startDialogueC(execution, area)
+              result <- {
+                val jobregistration = uow.executionContext.jobContext.cancellationScope.map(_.register(handle.cancelC))
+                try uow.registerResourceC(_process_execution_resource(handle, area)).recoverWith { c =>
+                  handle.cancelC; handle.awaitC
+                  Consequence.Failure(c)
+                }.flatMap { resource =>
+                  registration = Some(resource)
+                  val channel = new org.goldenport.cncf.processexecution.ProcessExecutionDialogue {
+                    def writeC(bytes: Vector[Byte]): Consequence[Unit] = handle.writeC(bytes)
+                    def readC(maximumBytes: Int): Consequence[Vector[Byte]] = handle.readC(maximumBytes)
+                    def closeInputC: Consequence[Unit] = handle.closeInputC
+                  }
+                  val observed = try protocol(channel) catch { case NonFatal(e) => Consequence.Failure(Conclusion.from(e)) }
+                  observed match {
+                    case Consequence.Failure(c) => protocolfailure = Some(c); handle.cancelC
+                    case _ => ()
+                  }
+                  handle.closeInputC match {
+                    case Consequence.Failure(c) => protocolfailure = Some(protocolfailure.fold(c)(_ ++ c)); handle.cancelC
+                    case _ => ()
+                  }
+                  handle.awaitC.flatMap { native =>
+                    area.close(); resource.close(); registration = None
+                    Consequence.success(native)
+                  }
+                } finally jobregistration.foreach(_.close())
+              }
+            } yield result
+            finally if (registration.isEmpty) area.close()
+          }
+        case _ => Consequence.serviceUnavailable("Process Execution driver does not support bounded dialogue")
+      }
+    }
+    _record_process_execution(execution, driver, process, started)
+    process.map(result => ProcessExecutionDialogueResult(result, protocolfailure))
+  }
+
+  private def _execute_scala_tool_command_c(command: ResolvedProcessExecution,
+    protocol: Option[org.goldenport.cncf.processexecution.ProcessExecutionDialogue => Consequence[Unit]]
+  ): Consequence[org.goldenport.cncf.processexecution.ProcessExecutionDialogueResult] = protocol match {
+    case Some(value) => _execute_process_dialogue_c(command, value)
+    case None => _with_process_execution_calltree(command) { _execute_process_c(command) }
+      .map(result => org.goldenport.cncf.processexecution.ProcessExecutionDialogueResult(result, None))
+  }
+
   private def _execute_scala_tool_c(target: ScalaToolTarget, operation: ScalaToolOperation,
     execution: ResolvedProcessExecution): Consequence[ScalaToolExecutionResult] = {
+    if (operation.isApplication) return org.goldenport.cncf.processexecution.ScalaToolApplication.executeC(
+      target.asInstanceOf[ScalaToolApplyTarget], operation, execution, _execute_scala_tool_command_c)
     val started = System.nanoTime()
     var driver = Option.empty[ProcessExecutionDriver]
     var unchanged = false
     var mirror = Option.empty[java.nio.file.Path]
+    var effects = Option.empty[ScalaToolEffectReceipt]
     val process = _with_process_execution_calltree(execution) {
       try ProcessExecutionDriver.resolveC(uow.executionContext.cncfCore.scope).flatMap { resolved =>
         driver = Some(resolved)
@@ -2680,17 +2763,27 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
           ScalaToolWorkspaceSnapshot.materializeC(execution.definition._scala_tool_metadata.get, area) match {
             case Consequence.Failure(conclusion) => area.close(); Consequence.Failure(conclusion)
             case Consequence.Success(_) =>
-              mirror = Some(area.root.resolve("project"))
+              mirror = if (operation.isApplication) execution.definition._scala_tool_metadata.get.binding.workingDirectoryC.toOption else Some(area.root.resolve("project"))
               _execute_process_in_workspace_c(resolved, execution, area, (_, _) => {
-                unchanged = ScalaToolWorkspaceSnapshot.verifyC(target.workspace).isSuccess
+                if (operation.isApplication) {
+                  effects = Some(ScalaToolEffects.observe(target.asInstanceOf[ScalaToolApplyTarget], operation))
+                  unchanged = effects.exists(_.complete)
+                } else unchanged = ScalaToolWorkspaceSnapshot.verifyC(target.workspace).isSuccess
               })
           }
         }
       } catch { case NonFatal(e) => Consequence.Failure(Conclusion.from(e)) }
     }
     _record_process_execution(execution, driver, process, started)
-    process.map { result => ScalaToolExecutionResult(target, operation, result,
-      ScalaToolWire.observe(target, operation, result, mirror, unchanged)) }
+    process.map { result =>
+      if (result.termination == ProcessExecutionTermination.TerminationUnconfirmed)
+        effects = effects.map(e => new ScalaToolEffectReceipt(e.target, e.operation, e.changes, false, e.binding, e.unobservedFiles))
+      val observation = ScalaToolWire.observe(target, operation, result, mirror, unchanged)
+      val consistent = effects.forall(e => ScalaToolEffects.corresponds(e, observation))
+      ScalaToolExecutionResult.withEffects(target, operation, result,
+        if (consistent) observation else org.goldenport.cncf.processexecution.ScalaToolObservation(
+          org.goldenport.cncf.processexecution.ScalaToolDisposition.Unverified, "tool-result-does-not-match-observed-effect"), effects)
+    }
   }
 
   private def _execute_flutter_c(target: FlutterTarget, operation: FlutterOperation,

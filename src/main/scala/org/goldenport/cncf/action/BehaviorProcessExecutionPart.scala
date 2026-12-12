@@ -8,7 +8,7 @@ import cats.syntax.flatMap.*
 import cats.syntax.functor.*
 import io.circe.Json
 import org.goldenport.Consequence
-import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceTarget, ScalaToolWorkspaceReference, ScalaToolTarget, ScalaToolOperation, ScalaToolExecutionResult, ScalaToolExecutionAttempt, MetalsCodeActionsTarget, ScalafixPreviewTarget, ScalafmtPreviewTarget}
+import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceTarget, ScalaToolWorkspaceReference, ScalaToolTarget, ScalaToolOperation, ScalaToolExecutionResult, ScalaToolExecutionAttempt, MetalsCodeActionsTarget, ScalafixPreviewTarget, ScalafmtPreviewTarget, ScalaToolApplyTarget, ScalaToolEffectReceipt, ScalaToolRestorationResult}
 import org.goldenport.ConsequenceT
 import org.goldenport.observation.Cause
 import org.goldenport.observation.Descriptor
@@ -155,7 +155,7 @@ import org.goldenport.cncf.processexecution.{FlutterAnalyzeTarget, FlutterTestTa
  * @since   Sep. 28, 2026
  *  version Oct. 28, 2026
  *  version Nov. 20, 2026
- * @version Dec. 11, 2026
+ * @version Dec. 12, 2026
  * @author  ASAMI, Tomoharu
  */
 trait BehaviorProcessExecutionPart extends BehaviorFeaturePart { self: Behavior.Core.Holder =>
@@ -357,6 +357,20 @@ trait BehaviorProcessExecutionPart extends BehaviorFeaturePart { self: Behavior.
     _scala_tool_attempt(target, ScalaToolOperation.ScalafixPreview)
   protected final def scalafmt_preview_attempt(target: ScalafmtPreviewTarget): ExecUowM[ScalaToolExecutionAttempt] =
     _scala_tool_attempt(target, ScalaToolOperation.ScalafmtPreview)
+  protected final def metals_apply(target: ScalaToolApplyTarget): ExecUowM[ScalaToolExecutionResult] =
+    _scala_tool_exec(target, ScalaToolOperation.MetalsApply)
+  protected final def scalafix_apply(target: ScalaToolApplyTarget): ExecUowM[ScalaToolExecutionResult] =
+    _scala_tool_exec(target, ScalaToolOperation.ScalafixApply)
+  protected final def scalafmt_apply(target: ScalaToolApplyTarget): ExecUowM[ScalaToolExecutionResult] =
+    _scala_tool_exec(target, ScalaToolOperation.ScalafmtApply)
+  protected final def metals_apply_attempt(target: ScalaToolApplyTarget): ExecUowM[ScalaToolExecutionAttempt] =
+    _scala_tool_attempt(target, ScalaToolOperation.MetalsApply)
+  protected final def scalafix_apply_attempt(target: ScalaToolApplyTarget): ExecUowM[ScalaToolExecutionAttempt] =
+    _scala_tool_attempt(target, ScalaToolOperation.ScalafixApply)
+  protected final def scalafmt_apply_attempt(target: ScalaToolApplyTarget): ExecUowM[ScalaToolExecutionAttempt] =
+    _scala_tool_attempt(target, ScalaToolOperation.ScalafmtApply)
+  protected final def scala_tool_restore(receipt: ScalaToolEffectReceipt): ExecUowM[ScalaToolRestorationResult] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ScalaToolRestore(receipt)))
   private def _scala_tool_exec(target: ScalaToolTarget, operation: ScalaToolOperation): ExecUowM[ScalaToolExecutionResult] =
     ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ScalaToolExec(target, operation)))
   private def _scala_tool_attempt(target: ScalaToolTarget, operation: ScalaToolOperation): ExecUowM[ScalaToolExecutionAttempt] =
@@ -449,6 +463,14 @@ trait BehaviorProcessExecutionPart extends BehaviorFeaturePart { self: Behavior.
     execution: ResolvedProcessExecution
   )(using uow: UnitOfWork): ProcessExecutionResult =
     exec_or_throw(_op_process_exec(execution))
+
+  /** Same admitted child, bounded byte dialogue; the consumer owns its protocol. */
+  protected final def process_dialogue(request: ProcessExecutionRequest)(
+    protocol: org.goldenport.cncf.processexecution.ProcessExecutionDialogue => Consequence[Unit]
+  ): ExecUowM[org.goldenport.cncf.processexecution.ProcessExecutionDialogueResult] =
+    exec_from(ProcessExecutionAdmission.resolveC(execution_context.cncfCore.scope, request)).flatMap { execution =>
+      ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ProcessDialogue(execution, protocol)))
+    }
 
   private def _op_process_exec(
     execution: ResolvedProcessExecution

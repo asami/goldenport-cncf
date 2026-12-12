@@ -12,7 +12,7 @@ import org.goldenport.Consequence
  * @since   Jul. 17, 2026
  *  version Jul. 18, 2026
  *  version Oct. 28, 2026
- * @version Dec. 11, 2026
+ * @version Dec. 12, 2026
  * @author  ASAMI, Tomoharu
  */
 /**
@@ -24,7 +24,7 @@ final class LocalProcessExecutionDriver(
   val safeIdentity: String = "local-process",
   private[processexecution] val _launcher: LocalProcessLauncher = LocalProcessLauncher.local,
   progress: ProcessExecutionProgress = ProcessExecutionProgress.none
-) extends ProcessExecutionDriver with AutoCloseable {
+) extends ProcessExecutionDialogueDriver with AutoCloseable {
   // Retain the original JVM constructor as well as existing Scala call forms.
   def this(safeIdentity: String, launcher: LocalProcessLauncher) =
     this(safeIdentity, launcher, ProcessExecutionProgress.none)
@@ -70,6 +70,25 @@ final class LocalProcessExecutionDriver(
           } yield launched
         }
       } yield handle
+
+  def startDialogueC(execution: ResolvedProcessExecution,
+    workArea: ProcessExecutionWorkArea): Consequence[ProcessExecutionDialogueHandle] =
+    if (_closed.get) Consequence.serviceUnavailable("Local Process Execution driver is closed")
+    else if (execution.request.input != ProcessExecutionInput.Empty)
+      Consequence.argumentFormatError("input", "empty initial input for bounded dialogue", "nonempty")
+    else for {
+      _ <- _validate_sbt_c(execution)
+      terminal <- _sbt_prelaunch_c(execution)
+      handle <- terminal match {
+        case Some(value) => Consequence.success(value)
+        case None => _working_directory_c(execution, Some(workArea)).flatMap(directory =>
+          _launch_c(execution, directory, None, Some(workArea), dialogue = true))
+      }
+      result <- handle match {
+        case value: ProcessExecutionDialogueHandle => Consequence.success(value)
+        case _ => Consequence.serviceUnavailable("Process driver did not provide dialogue support")
+      }
+    } yield result
 
   /** Only owner-observed facts before submission can confirm a tagged build never started. */
   private def _sbt_prelaunch_c(
@@ -121,6 +140,7 @@ final class LocalProcessExecutionDriver(
     workarea: Option[ProcessExecutionWorkArea]
   ): Consequence[Option[Path]] =
     execution.definition._scala_tool_metadata match {
+      case Some(metadata) if metadata.declaration.operation.isApplication => metadata.binding.workingDirectoryC.map(Some(_))
       case Some(_) => workarea.map(area => Consequence.success(Some(area.root.resolve("project"))))
         .getOrElse(Consequence.operationIllegal("scala_tool", "Scala tools require a managed project WorkArea"))
       case None => execution.definition._flutter_metadata match {
@@ -230,12 +250,14 @@ final class LocalProcessExecutionDriver(
     execution: ResolvedProcessExecution,
     workingdirectory: Option[Path],
     inputfile: Option[Path],
-    workarea: Option[ProcessExecutionWorkArea]
+    workarea: Option[ProcessExecutionWorkArea],
+    dialogue: Boolean = false
   ): Consequence[ProcessExecutionHandle] = {
     val startedat = System.nanoTime()
     val abandoned = new AtomicBoolean(false)
     val launched = new AtomicReference[Process](null)
     val scalaprofile = execution.definition._scala_tool_metadata match {
+      case Some(metadata) if metadata.declaration.operation.isApplication => None
       case Some(metadata) => workarea.map(ScalaToolProgramDefinition.sandboxC(metadata, _))
         .getOrElse(Consequence.configurationInvalid("Scala tool WorkArea unavailable")) match {
           case Consequence.Success(value) => Some(value)
@@ -243,7 +265,12 @@ final class LocalProcessExecutionDriver(
         }
       case None => None
     }
-    val arguments = if (scalaprofile.nonEmpty) execution.effectiveArguments.map {
+    val application = execution.definition._scala_tool_metadata.exists(_.declaration.operation.isApplication)
+    val arguments = if (application) execution.effectiveArguments.map {
+      case ScalaToolProgramDefinition.WorkAreaToken => workarea.get.root.toString
+      case ScalaToolProgramDefinition.SocketRootToken => workarea.get.scalaToolSocketRootC.toOption.get.toString
+      case value => value
+    } else if (scalaprofile.nonEmpty) execution.effectiveArguments.map {
       case ScalaToolProgramDefinition.SandboxToken => scalaprofile.get
       case value => value
     } else if (execution.definition._flutter_metadata.nonEmpty) workarea match {
@@ -292,6 +319,7 @@ final class LocalProcessExecutionDriver(
         inputfile,
         workarea,
         progress,
+        dialogue,
         () => _termination_unconfirmed.set(true),
         () => {
           _active_processes.remove(process)
@@ -452,7 +480,10 @@ private[processexecution] object LocalProcessLauncher {
 
 private final class CompletedProcessExecutionHandle(
   result: ProcessExecutionResult
-) extends ProcessExecutionHandle {
+) extends ProcessExecutionDialogueHandle {
+  def writeC(bytes: Vector[Byte]): Consequence[Unit] = Consequence.serviceUnavailable("Process did not start")
+  def readC(maximumBytes: Int): Consequence[Vector[Byte]] = Consequence.serviceUnavailable("Process did not start")
+  def closeInputC: Consequence[Unit] = Consequence.unit
   def awaitC: Consequence[ProcessExecutionResult] = Consequence.success(result)
   def cancelC: Consequence[Unit] = Consequence.unit
 }
@@ -464,10 +495,19 @@ private final class LocalProcessExecutionHandle(
   inputfile: Option[Path],
   workarea: Option[ProcessExecutionWorkArea],
   progress: ProcessExecutionProgress,
+  dialogue: Boolean,
   onunconfirmed: () => Unit,
   onterminal: () => Unit
-) extends ProcessExecutionHandle {
-  private val _io_executor = Executors.newFixedThreadPool(3, new DaemonThreadFactory("cncf-process-io"))
+) extends ProcessExecutionDialogueHandle {
+  private val _io_executor = Executors.newFixedThreadPool(if (dialogue) 4 else 3, new DaemonThreadFactory("cncf-process-io"))
+  private val _dialogue_queue = new java.util.concurrent.LinkedBlockingQueue[Vector[Byte]]()
+  private var _pending = Vector.empty[Byte]
+  private val _capture_failure = new AtomicReference[Throwable](null)
+  private val _read_lock = new AnyRef
+  private val _write_lock = new AnyRef
+  private var _written = 0L
+  private val _input_closed = new AtomicBoolean(false)
+  private val _timed_out = new AtomicBoolean(false)
   private val _cancelled = new AtomicBoolean(false)
   private val _finished = new AtomicBoolean(false)
   private val _termination_started = new AtomicBoolean(false)
@@ -485,10 +525,61 @@ private final class LocalProcessExecutionHandle(
     def call(): ProcessExecutionCapture =
       _read_capture(process.getErrorStream, execution.effectiveLimits.stderrBytes.get, ProcessExecutionStream.Stderr)
   })
-  private val _stdin_future = _io_executor.submit(new Callable[Unit] {
+  private val _stdin_future = if (dialogue) None else Some(_io_executor.submit(new Callable[Unit] {
     def call(): Unit =
       _write_input(process.getOutputStream, execution.request.input, inputfile)
-  })
+  }))
+  // Dialogue consumers may be waiting for bytes, rather than awaiting process exit.
+  private val _deadline_future = if (!dialogue) None else Some(_io_executor.submit(new Runnable {
+    def run(): Unit = try {
+      if (!process.waitFor(_remaining_execution_timeout_millis, TimeUnit.MILLISECONDS)) {
+        _timed_out.set(true)
+        _terminate_process()
+      }
+    } catch { case _: InterruptedException => () }
+  }))
+
+  def writeC(bytes: Vector[Byte]): Consequence[Unit] = _write_lock.synchronized {
+    if (!dialogue || _input_closed.get || _finished.get || bytes == null)
+      Consequence.operationIllegal("process_dialogue", "Dialogue input is closed or unavailable")
+    else if (bytes.size.toLong > execution.effectiveLimits.stdinBytes.get - _written) {
+      cancelC
+      Consequence.argumentLimitExceeded("stdin", execution.effectiveLimits.stdinBytes.get, _written + bytes.size, "process.dialogue")
+    } else try {
+      _written += bytes.size
+      val future = _io_executor.submit(new Callable[Unit] {
+        def call(): Unit = { process.getOutputStream.write(bytes.toArray); process.getOutputStream.flush() }
+      })
+      try { future.get(_remaining_execution_timeout_millis, TimeUnit.MILLISECONDS); Consequence.unit }
+      catch {
+        case e: TimeoutException => future.cancel(true); _timed_out.set(true); _terminate_process(); Consequence.Failure(org.goldenport.Conclusion.from(e))
+        case NonFatal(e) => future.cancel(true); cancelC; Consequence.Failure(org.goldenport.Conclusion.from(e))
+      }
+    } catch { case NonFatal(e) => Consequence.Failure(org.goldenport.Conclusion.from(e)) }
+  }
+
+  def readC(maximumBytes: Int): Consequence[Vector[Byte]] = _read_lock.synchronized {
+    if (!dialogue || maximumBytes <= 0 || maximumBytes > 65536 || _finished.get)
+      Consequence.argumentFormatError("maximumBytes", "active dialogue read bound 1..65536", maximumBytes.toString)
+    else try {
+      if (_pending.isEmpty) {
+        val next = _dialogue_queue.poll(_remaining_execution_timeout_millis, TimeUnit.MILLISECONDS)
+        if (next == null) { _timed_out.set(true); _terminate_process(); throw new TimeoutException("Dialogue read deadline") }
+        _pending = next
+        if (next.isEmpty && _capture_failure.get != null) throw _capture_failure.get
+        if (next.isEmpty) _dialogue_queue.offer(Vector.empty)
+      }
+      val value = _pending.take(maximumBytes)
+      _pending = _pending.drop(value.size)
+      Consequence.success(value)
+    } catch { case NonFatal(e) => Consequence.Failure(org.goldenport.Conclusion.from(e)) }
+  }
+
+  def closeInputC: Consequence[Unit] =
+    if (_input_closed.compareAndSet(false, true)) try { process.getOutputStream.close(); Consequence.unit }
+      catch { case NonFatal(e) => Consequence.Failure(org.goldenport.Conclusion.from(e)) }
+    else Consequence.unit
+
   @volatile private var _result: Option[ProcessExecutionResult] = None
 
   def awaitC: Consequence[ProcessExecutionResult] = synchronized {
@@ -537,7 +628,7 @@ private final class LocalProcessExecutionHandle(
         }
       val stdout = _await_capture(_stdout_future)
       val stderr = _await_capture(_stderr_future)
-      _await_input(_stdin_future)
+      _stdin_future.foreach(_await_input)
       val completed = _termination_lock.synchronized {
         _result_c(_confirmed_termination(termination), stdout, stderr).map { result =>
           _complete(result)
@@ -673,6 +764,8 @@ private final class LocalProcessExecutionHandle(
         val accepted = math.min(remaining, read.toLong).toInt
         if (accepted > 0) {
           output.write(buffer, 0, accepted)
+          if (dialogue && streamkind == ProcessExecutionStream.Stdout)
+            _dialogue_queue.offer(buffer.take(accepted).toVector)
           captured += accepted.toLong
         }
         if (accepted < read) {
@@ -689,7 +782,9 @@ private final class LocalProcessExecutionHandle(
       // bounded portion has already been captured.
       case _: IOException if _termination_started.get =>
         ProcessExecutionCapture(output.toByteArray.toVector, captured, truncated)
+      case NonFatal(e) => _capture_failure.compareAndSet(null, e); throw e
     } finally {
+      if (dialogue && streamkind == ProcessExecutionStream.Stdout) _dialogue_queue.offer(Vector.empty)
       stream.close()
     }
   }
@@ -732,6 +827,7 @@ private final class LocalProcessExecutionHandle(
     if (_termination_started.get || _cancelled.get || _output_limit_stream.get != null) {
       _terminate_process()
       if (!_termination_confirmed) ProcessExecutionTermination.TerminationUnconfirmed
+      else if (_timed_out.get) ProcessExecutionTermination.TimedOut
       else if (_cancelled.get) ProcessExecutionTermination.Cancelled
       else Option(_output_limit_stream.get).map(ProcessExecutionTermination.OutputLimitExceeded.apply).getOrElse(termination)
     } else termination

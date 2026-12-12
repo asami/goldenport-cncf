@@ -1,6 +1,6 @@
 /**
  * @since   Dec. 11, 2026
- * @version Dec. 11, 2026
+ * @version Dec. 12, 2026
  */
 package org.goldenport.cncf.processexecution
 
@@ -45,6 +45,48 @@ final class ScalaToolExecutionSpec extends AnyWordSpec with Matchers with GivenW
       "disposition" -> Json.fromString(if (text.nonEmpty) "changed" else "unchanged"),
       "proposedText" -> text.fold(Json.Null)(Json.fromString))))
 
+  "Local BSP source and classpath evidence" should {
+    "keep nonexistent directory declarations separate from positive source membership" in {
+      Given("a real selected source, an absent in-root source directory and a separately owned root")
+      val root = _root().toRealPath()
+      val source = root.resolve("src/main/scala/Main.scala")
+      Files.createDirectories(source.getParent)
+      Files.writeString(source, "object Main\n")
+      val missing = root.resolve("src/main/scala-3")
+      val outside = _root().toRealPath()
+      When("BSP declares existing and absent directories using equivalent local URI spellings")
+      val actual = ScalaToolLocalPaths.sourceC(root, source.getParent.toUri.toString.replace("file:///", "file:/"), directory = true)
+      val absent = ScalaToolLocalPaths.sourceC(root, missing.toUri.toString, directory = true)
+      Then("only the existing directory supplies membership evidence and a missing file still refuses")
+      actual.toOption.get shouldBe Some(source.getParent)
+      actual.toOption.get.exists(source.startsWith(_)) shouldBe true
+      absent.toOption.get shouldBe None
+      ScalaToolLocalPaths.sourceC(root, missing.toUri.toString, directory = false).isSuccess shouldBe false
+      ScalaToolLocalPaths.sourceC(root, outside.resolve("absent").toUri.toString, directory = true).isSuccess shouldBe false
+      When("an existing ancestor is a link or an entry is foreign, relative or malformed")
+      Files.createSymbolicLink(root.resolve("linked"), outside)
+      val rejected = Vector(root.resolve("linked/absent").toUri.toString, "file:relative", "https://example.invalid/source",
+        "file://foreign-host" + missing.toString, missing.toUri.toString + "?query=1", missing.toUri.toString + "#fragment",
+        "file:///bad%zz", root.toUri.toString + "src/../absent")
+      Then("none can supply source membership even as an absent directory declaration")
+      rejected.foreach(uri => ScalaToolLocalPaths.sourceC(root, uri, directory = true).isSuccess shouldBe false)
+    }
+
+    "convert observed local classpath URIs into unambiguous CLI paths without a workspace-only restriction" in {
+      Given("an actual dependency outside the source root with a space in its filename")
+      val dependency = _root().toRealPath().resolve("dependency with space.jar")
+      Files.write(dependency, Vector[Byte](1, 2, 3).toArray)
+      When("the authenticated BSP classpath contains a local URI or absolute filesystem spelling")
+      val inputs = Vector(dependency.toUri.toString, dependency.toString)
+      Then("the CLI receives the actual local path rather than a file URI joined with path separators")
+      inputs.foreach(value => ScalaToolLocalPaths.classpathC(value).toOption.get shouldBe dependency)
+      val rejected = Vector("relative.jar", "https://example.invalid/dependency.jar", "file://foreign-host" + dependency.toString,
+        dependency.toUri.toString + "#fragment", dependency.toUri.toString + "?query=1", "file:relative.jar", "file:///bad%zz",
+        dependency.toString + java.io.File.pathSeparator + dependency.toString)
+      rejected.foreach(value => ScalaToolLocalPaths.classpathC(value).isSuccess shouldBe false)
+    }
+  }
+
   "Scala tool workspace snapshots" should {
     "prune generated directories, preserve configuration and reject source drift and symlinks" in {
       Given("a project with source, build configuration and generated output")
@@ -82,6 +124,23 @@ final class ScalaToolExecutionSpec extends AnyWordSpec with Matchers with GivenW
       ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe false
       val binding = WorkspaceBinding.createC(_workspace, root).toOption.get
       ScalaToolWorkspaceSnapshot.readBoundedC(binding, _path("Main.scala"), 1L).isSuccess shouldBe false
+    }
+  }
+
+  "Current Metals diagnostic identity" should {
+    "collapse only completely identical entries within the same selected publication" in {
+      Given("the observed sbt diagnostic repeated twice and distinct diagnostic variants")
+      val selected = io.circe.parser.parse("""{"range":{"start":{"line":0,"character":33},"end":{"line":0,"character":39}},"message":"Not found: Future"}""").toOption.get
+      val observed = selected.mapObject(_.add("severity", Json.fromInt(1)).add("code", Json.fromString("6"))
+        .add("source", Json.fromString("sbt")).add("relatedInformation", Json.arr()))
+      val different = observed.mapObject(_.add("code", Json.fromString("other")))
+      When("complete JSON-equal entries are compared after the publication URI/version check")
+      val repeated = ScalaToolApplication.matchingDiagnostics(Vector(observed, observed), selected)
+      Then("one observation remains, while a distinct complete diagnostic remains ambiguous")
+      repeated shouldBe Vector(observed)
+      ScalaToolApplication.matchingDiagnostics(Vector(observed, different, observed), selected) shouldBe Vector(observed, different)
+      ScalaToolApplication.matchingDiagnostics(Vector(different), observed) shouldBe empty
+      ScalaToolApplication.matchingDiagnostics(Vector.empty, selected) shouldBe empty
     }
   }
 
@@ -135,4 +194,98 @@ final class ScalaToolExecutionSpec extends AnyWordSpec with Matchers with GivenW
       Test.check(Test.Parameters.default.withMinSuccessfulTests(40), property).passed shouldBe true
     }
   }
+
+  "Observed worktree effects" should {
+    "retain original bytes and a unified delta and reject every different concurrent postimage" in {
+      Given("an explicit formatter write intent and its immutable source preimage")
+      val root = _root()
+      val path = _path("Main.scala")
+      val original = "object Main{val n=1}\n"
+      val formatted = "object Main { val n = 1 }\n"
+      Files.writeString(root.resolve(path.value), original)
+      Files.writeString(root.resolve(".scalafmt.conf"), "version = 3.8.6\n")
+      val reference = _reference(root)
+      val target = ScalaToolApplyTarget(ScalafmtPreviewTarget(reference, "local", Vector(path), _path(".scalafmt.conf")), Vector(path))
+      When("the runtime observes the actual changed bytes")
+      Files.writeString(root.resolve(path.value), formatted)
+      val receipt = ScalaToolEffects.observe(target, ScalaToolOperation.ScalafmtApply)
+      Then("the receipt is recoverable and explicitly restores the matching postimage")
+      receipt.complete shouldBe true
+      receipt.changes.head.originalBytes shouldBe Some(original.getBytes(UTF_8).toVector)
+      receipt.changes.head.appliedDiff should include("@@ -1,1 +1,1 @@")
+      ScalaToolEffects.restoreBoundC(receipt).toOption.get.disposition shouldBe ScalaToolRestorationDisposition.Restored
+      Files.readString(root.resolve(path.value)) shouldBe original
+      When("an interrupted tool deletes the selected file")
+      val fresh = _reference(root)
+      val deleteintent = ScalaToolApplyTarget(ScalafmtPreviewTarget(fresh, "local", Vector(path), _path(".scalafmt.conf")), Vector(path))
+      Files.delete(root.resolve(path.value))
+      val deleted = ScalaToolEffects.observe(deleteintent, ScalaToolOperation.ScalafmtApply)
+      deleted.changes.head.postSha256 shouldBe None
+      ScalaToolEffects.restoreBoundC(deleted).toOption.get.disposition shouldBe ScalaToolRestorationDisposition.Restored
+      Files.readString(root.resolve(path.value)) shouldBe original
+      When("arbitrary later source edits precede another restore request")
+      val property = Prop.forAll(Gen.alphaNumStr.suchThat(_ != formatted)) { current =>
+        Files.writeString(root.resolve(path.value), current)
+        val result = ScalaToolEffects.restoreBoundC(receipt).toOption.get
+        result.disposition == ScalaToolRestorationDisposition.Conflict && Files.readString(root.resolve(path.value)) == current
+      }
+      Then("no mismatching postimage is overwritten")
+      Test.check(Test.Parameters.default.withMinSuccessfulTests(40), property).passed shouldBe true
+    }
+
+    "retain observable modifications and deletion when an unrelated entry prevents full inventory" in {
+      Given("two admitted sources, a build file and their recoverable preimages")
+      val root = _root()
+      Files.writeString(root.resolve("Main.scala"), "object Before\n")
+      Files.writeString(root.resolve("Deleted.scala"), "object Deleted\n")
+      Files.writeString(root.resolve("build.sbt"), "original build\n")
+      Files.writeString(root.resolve(".scalafmt.conf"), "version = 3.8.6\n")
+      val reference = _reference(root)
+      val paths = Vector(_path("Main.scala"), _path("Deleted.scala"))
+      val target = ScalaToolApplyTarget(ScalafmtPreviewTarget(reference, "local", paths, _path(".scalafmt.conf")), paths)
+      When("a tool changes one source, deletes another and leaves an unreadable linked build entry")
+      Files.writeString(root.resolve("Main.scala"), "object After\n")
+      Files.delete(root.resolve("Deleted.scala"))
+      Files.delete(root.resolve("build.sbt"))
+      Files.createSymbolicLink(root.resolve("build.sbt"), root.resolve("Main.scala"))
+      val receipt = ScalaToolEffects.observe(target, ScalaToolOperation.ScalafmtApply)
+      Then("known effects retain actual bounded unified deltas and unknown post-state is distinct from absence")
+      receipt.complete shouldBe false
+      receipt.changes.map(_.path.value).toSet shouldBe Set("Main.scala", "Deleted.scala")
+      val changed = receipt.changes.find(_.path.value == "Main.scala").get
+      changed.originalBytes shouldBe Some("object Before\n".getBytes(UTF_8).toVector)
+      changed.appliedDiff should include("-object Before\n+object After\n")
+      changed.postSha256 shouldBe Some(ScalaToolWorkspaceSnapshot.sha256("object After\n".getBytes(UTF_8).toVector))
+      val deleted = receipt.changes.find(_.path.value == "Deleted.scala").get
+      deleted.originalBytes shouldBe Some("object Deleted\n".getBytes(UTF_8).toVector)
+      deleted.postSha256 shouldBe None
+      deleted.appliedDiff should include("--- a/Deleted.scala\n+++ /dev/null\n")
+      deleted.appliedDiff should include("@@ -1,1 +0,0 @@\n-object Deleted\n")
+      receipt.unobservedFiles.map(_.path.value) shouldBe Vector("build.sbt")
+      receipt.unobservedFiles.head.originalBytes shouldBe "original build\n".getBytes(UTF_8).toVector
+      ScalaToolEffects.restoreBoundC(receipt).toOption.get.disposition shouldBe ScalaToolRestorationDisposition.Uncertain
+      Files.notExists(root.resolve("Deleted.scala")) shouldBe true
+      Files.isSymbolicLink(root.resolve("build.sbt")) shouldBe true
+    }
+
+    "retain out-of-scope partial effects as uncertain and refuse restoration" in {
+      Given("a selected Scala file and an independently owned build file")
+      val root = _root()
+      Files.writeString(root.resolve("Main.scala"), "object Main\n")
+      Files.writeString(root.resolve("build.sbt"), "original\n")
+      Files.writeString(root.resolve(".scalafmt.conf"), "version = 3.8.6\n")
+      val reference = _reference(root)
+      val target = ScalaToolApplyTarget(ScalafmtPreviewTarget(reference, "local", Vector(_path("Main.scala")), _path(".scalafmt.conf")), Vector(_path("Main.scala")))
+      When("a tool failure leaves both admitted and unadmitted effects")
+      Files.writeString(root.resolve("Main.scala"), "object Partial\n")
+      Files.writeString(root.resolve("build.sbt"), "concurrent\n")
+      val receipt = ScalaToolEffects.observe(target, ScalaToolOperation.ScalafmtApply)
+      Then("every observed delta is retained and no automatic rollback is attempted")
+      receipt.complete shouldBe false
+      receipt.changes.map(_.path.value).toSet shouldBe Set("Main.scala", "build.sbt")
+      ScalaToolEffects.restoreBoundC(receipt).toOption.get.disposition shouldBe ScalaToolRestorationDisposition.Uncertain
+      Files.readString(root.resolve("build.sbt")) shouldBe "concurrent\n"
+    }
+  }
+
 }

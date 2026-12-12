@@ -20,7 +20,7 @@ import org.scalacheck.{Gen, Prop, Test}
  * @since   Oct.  7, 2026
  *  version Oct. 29, 2026
  *  version Nov. 20, 2026
- * @version Dec. 11, 2026
+ * @version Dec. 12, 2026
  * @author  ASAMI, Tomoharu
  */
 final class RuntimeProcessExecutionPlanCodecSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -1642,6 +1642,54 @@ final class RuntimeProcessExecutionPlanCodecSpec extends AnyWordSpec with Matche
           declaration.copy(scalaToolDeclarations = declarations.updated(0, declarations.head.copy(writableCaches = Vector(root)))))
         Then("the public declaration path refuses each before any tool starts")
         invalid.foreach(value => _decode_(value).isSuccess shouldBe false)
+      } finally Using.resource(Files.walk(root)) { stream =>
+        stream.sorted(Comparator.reverseOrder[Path]()).iterator().asScala.foreach(path => Files.deleteIfExists(path))
+      }
+    }
+  }
+
+
+  "Explicit Scala tool write declarations" should {
+    "admit ordinary V10 application grants without a sandbox and preserve component Manage boundaries" in {
+      Given("a fixed provisioned direct tool and unused legacy bridge paths")
+      assume(Files.isExecutable(Paths.get("/usr/bin/python3")))
+      val root = _directory()
+      val id = _take(WorkspaceId.parseC("write-project"))
+      val capability = _take(ProcessCapabilityId.parseC("scala-write"))
+      val limits = _limits.copy(argumentCount = Some(32L), argumentBytes = Some(131072L),
+        stdinBytes = Some(1048576L), stdoutBytes = Some(1048576L), stderrBytes = Some(1048576L), workAreaBytes = Some(8388608L))
+      val tool = ScalaToolRuntimeDeclaration(id, "local", ScalaToolOperation.ScalafmtApply,
+        capability, "scala-write", Paths.get("/usr/bin/python3"), Paths.get("/missing/sandbox"),
+        Paths.get("/usr/bin/true"), Vector.empty, None, Vector.empty, Vector.empty, Vector.empty, limits, Map.empty)
+      val declaration = RuntimeProcessExecutionPlanDeclaration(Vector.empty,
+        Map(_owner -> Vector(ProcessExecutionGrant(capability))), RuntimeProcessExecutionPlanCodec.SCHEMA_V10,
+        Vector(WorkspaceRuntimeDeclaration(id, root)), Vector(WorkspaceGrant(_owner, id, WorkspacePermission.Manage)),
+        scalaToolDeclarations = Vector(tool))
+      def _decode_(value: RuntimeProcessExecutionPlanDeclaration): Consequence[RuntimeProcessExecutionPlan] =
+        RuntimeProcessExecutionPlanDeclarationCodec.encode(value).flatMap(RuntimeProcessExecutionPlanCodec.decode)
+      try {
+        When("the regular schema admits the explicitly selected write operation")
+        val plan = _take(_decode_(declaration))
+        Then("the ordinary fixed command is selected and generic execution remains refused")
+        plan.scalaToolDeclarations.head.operation shouldBe ScalaToolOperation.ScalafmtApply
+        plan.admission.admitC(ProcessExecutionRequest(capability)).isSuccess shouldBe false
+        val wire = io.circe.parser.parse(_take(RuntimeProcessExecutionPlanDeclarationCodec.encode(declaration)) match {
+          case org.goldenport.configuration.ConfigurationValue.StringValue(text) => text
+          case other => fail(s"Expected normal JSON configuration, got $other")
+        }).toOption.get
+        val nullable = wire.mapObject(_.add("scalaToolPrograms", Json.arr(
+          wire.hcursor.downField("scalaToolPrograms").downArray.focus.get.mapObject(_.add("sandboxExecutable", Json.Null)))))
+        _decode(nullable).isSuccess shouldBe true
+        val direct = nullable.mapObject(_.add("scalaToolPrograms", Json.arr(
+          nullable.hcursor.downField("scalaToolPrograms").downArray.focus.get.mapObject(_.remove("pythonExecutable").remove("sandboxExecutable")))))
+        _decode(direct).isSuccess shouldBe true
+
+        When("the same process grant is paired with read-only or different-owner workspace permission")
+        val denied = Vector(declaration.copy(workspaceGrants = Vector(WorkspaceGrant(_owner, id, WorkspacePermission.ReadOnly))),
+          declaration.copy(workspaceGrants = Vector(WorkspaceGrant(ComponentId("org.example.Other"), id, WorkspacePermission.Manage))),
+          declaration.copy(grants = Map(_owner -> Vector(ProcessExecutionGrant(_capability)))))
+        Then("none obtains write authority")
+        denied.foreach(value => _decode_(value).isSuccess shouldBe false)
       } finally Using.resource(Files.walk(root)) { stream =>
         stream.sorted(Comparator.reverseOrder[Path]()).iterator().asScala.foreach(path => Files.deleteIfExists(path))
       }

@@ -71,12 +71,30 @@ grant. Generic `admitC` and `resolveC` reject those definitions. Public request,
 resolved execution and terminal result shapes remain unchanged.
 
 [Typed Scala tool execution](typed-scala-tool-execution.md) adds opt-in V10
-workspace-bound Metals, Scalafix and Scalafmt previews. Its independent
-operation grants and source snapshot admission share the ordinary lifecycle;
-tagged definitions remain unavailable through generic Process execution.
-Preview tools run in a confined WorkArea project mirror. Actual mirror BSP
-identities and original-source mappings are retained separately, and the
-consumer keeps edit application and validation acceptance.
+workspace-bound Metals, Scalafix and Scalafmt previews, plus separately declared
+`metals-apply`, `scalafix-apply` and `scalafmt-apply` operations. Each application
+has its own actual component capability grant and workspace Manage permission;
+a preview or packaged compatibility grant supplies no worktree write authority.
+Previews use confined WorkArea mirrors. Explicit application uses the actual
+admitted worktree, fixed tools and the ordinary finite process lifecycle without
+a preview copy or Darwin sandbox prerequisite. Runtime-owned effect receipts
+retain original bytes, actual deltas and postimage hashes. The separate typed
+restoration operation rechecks that authority and every postimage before
+restoring; mismatch preserves concurrent changes. Tagged definitions remain
+unavailable through generic Process execution.
+
+The public `process_dialogue(request)(protocol)` DSL uses the same admitted
+command and UoW lifecycle for successive standard-input writes/flushes and
+standard-output reads. `ProcessExecutionDialogue` exposes bounded bytes only;
+the consumer owns framing. A `ProcessExecutionDialogueDriver` opts into this
+extension without changing existing drivers. Unsupported drivers refuse before
+launch. The local driver keeps stderr separate, retains the ordinary raw
+`ProcessExecutionResult`, and enforces cumulative stdin/stdout limits, an
+independent deadline, cancellation and owned process-tree termination. EOF is
+an empty read; stream failure is not EOF. The callback's failure is retained
+separately in `ProcessExecutionDialogueResult.protocolFailure`. The callback
+receives no process, host stream or execution handle. Ordinary one-shot input
+continues to flush and close stdin.
 
 The effective limit is the strictest compatible value among the runtime maximum,
 program-definition maximum, component/provider grant, and request override. A

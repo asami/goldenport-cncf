@@ -1,6 +1,6 @@
 /**
  * @since   Dec. 11, 2026
- * @version Dec. 11, 2026
+ * @version Dec. 12, 2026
  */
 package org.goldenport.cncf.processexecution
 
@@ -19,11 +19,21 @@ import org.goldenport.cncf.context.ExecutionContext
 import org.goldenport.cncf.workspace.*
 
 enum ScalaToolOperation {
-  case MetalsCodeActions, ScalafixPreview, ScalafmtPreview
+  case MetalsCodeActions, ScalafixPreview, ScalafmtPreview, MetalsApply, ScalafixApply, ScalafmtApply
   def wireName: String = this match {
     case MetalsCodeActions => "metals-code-actions"
     case ScalafixPreview => "scalafix-preview"
     case ScalafmtPreview => "scalafmt-preview"
+    case MetalsApply => "metals-apply"
+    case ScalafixApply => "scalafix-apply"
+    case ScalafmtApply => "scalafmt-apply"
+  }
+  def isApplication: Boolean = this == MetalsApply || this == ScalafixApply || this == ScalafmtApply
+  def previewOperation: ScalaToolOperation = this match {
+    case MetalsApply => MetalsCodeActions
+    case ScalafixApply => ScalafixPreview
+    case ScalafmtApply => ScalafmtPreview
+    case other => other
   }
 }
 
@@ -64,6 +74,34 @@ final case class ScalafixPreviewTarget(workspace: ScalaToolWorkspaceReference, p
 final case class ScalafmtPreviewTarget(workspace: ScalaToolWorkspaceReference, profile: String,
   files: Vector[WorkspaceRelativePath], configuration: WorkspaceRelativePath) extends ScalaToolTarget
 
+/** Separate write intent: preview targets and grants never authorize application. */
+final case class ScalaToolApplyTarget(tool: ScalaToolTarget, authorizedPaths: Vector[WorkspaceRelativePath],
+  actionTitle: Option[String] = None) extends ScalaToolTarget {
+  def workspace: ScalaToolWorkspaceReference = tool.workspace
+  def profile: String = tool.profile
+}
+final case class ScalaToolFileEffect(path: WorkspaceRelativePath, originalBytes: Option[Vector[Byte]],
+  originalSha256: Option[String], postSha256: Option[String], appliedDiff: String)
+/** A known preimage whose post-state could not be read; absence is never inferred from a read failure. */
+final case class ScalaToolUnobservedFile(path: WorkspaceRelativePath, originalBytes: Vector[Byte], originalSha256: String)
+/** The constructor is runtime-owned; original bytes remain available even after WorkArea disposal. */
+final class ScalaToolEffectReceipt private[cncf] (
+  val target: ScalaToolApplyTarget, val operation: ScalaToolOperation,
+  val changes: Vector[ScalaToolFileEffect], val complete: Boolean,
+  private[cncf] val binding: WorkspaceBinding,
+  val unobservedFiles: Vector[ScalaToolUnobservedFile] = Vector.empty
+)
+enum ScalaToolRestorationDisposition { case Restored, NoChange, Conflict, Uncertain }
+final case class ScalaToolRestorationResult(disposition: ScalaToolRestorationDisposition,
+  restoredPaths: Vector[WorkspaceRelativePath], conflictPaths: Vector[WorkspaceRelativePath])
+
+private[cncf] object ScalaToolTargets {
+  def underlying(target: ScalaToolTarget): ScalaToolTarget = target match {
+    case t: ScalaToolApplyTarget => t.tool
+    case other => other
+  }
+}
+
 final case class ScalaToolTextEdit(path: WorkspaceRelativePath, sourceSha256: String,
   range: ScalaToolRange, newText: String)
 final case class ScalaToolCodeAction(title: String, kind: Option[String], edits: Vector[ScalaToolTextEdit])
@@ -80,12 +118,36 @@ final case class ScalaToolObservation(disposition: ScalaToolDisposition, reason:
   engineVersion: Option[String] = None, project: Option[ScalaToolProjectEvidence] = None,
   actions: Vector[ScalaToolCodeAction] = Vector.empty, files: Vector[ScalaToolFilePreview] = Vector.empty,
   rule: Option[String] = None, configurationSha256: Option[String] = None)
-final case class ScalaToolExecutionResult(target: ScalaToolTarget, operation: ScalaToolOperation,
-  processResult: ProcessExecutionResult, observation: ScalaToolObservation)
+/** The original four-field preview constructor, extractor and copy contract is retained. */
+case class ScalaToolExecutionResult(target: ScalaToolTarget, operation: ScalaToolOperation,
+  processResult: ProcessExecutionResult, observation: ScalaToolObservation) {
+  def effectReceipt: Option[ScalaToolEffectReceipt] = None
+  def processReceipts: Vector[ProcessExecutionResult] = Vector(processResult)
+  def protocolFailure: Option[Conclusion] = None
+}
+private[cncf] final class ScalaToolAppliedExecutionResult(target: ScalaToolTarget, operation: ScalaToolOperation,
+  processResult: ProcessExecutionResult, observation: ScalaToolObservation, receipt: ScalaToolEffectReceipt,
+  override val processReceipts: Vector[ProcessExecutionResult] = Vector.empty,
+  override val protocolFailure: Option[Conclusion] = None)
+  extends ScalaToolExecutionResult(target, operation, processResult, observation) {
+  override val effectReceipt: Option[ScalaToolEffectReceipt] = Some(receipt)
+}
+object ScalaToolExecutionResult {
+  private[cncf] def withEffects(target: ScalaToolTarget, operation: ScalaToolOperation,
+    processResult: ProcessExecutionResult, observation: ScalaToolObservation,
+    effects: Option[ScalaToolEffectReceipt]): ScalaToolExecutionResult = effects match {
+    case Some(receipt) => new ScalaToolAppliedExecutionResult(target, operation, processResult, observation, receipt)
+    case None => ScalaToolExecutionResult(target, operation, processResult, observation)
+  }
+}
+
 enum ScalaToolExecutionAttempt {
   case Observed(result: ScalaToolExecutionResult)
   case AdmissionRejected(target: ScalaToolTarget, operation: ScalaToolOperation, conclusion: Conclusion)
   case Uncertain(target: ScalaToolTarget, operation: ScalaToolOperation, conclusion: Conclusion)
+  /** No terminal result is invented when an invoked process has unavailable evidence. */
+  case UncertainEffects(target: ScalaToolApplyTarget, operation: ScalaToolOperation, conclusion: Conclusion,
+    effectReceipt: ScalaToolEffectReceipt, processReceipts: Vector[ProcessExecutionResult])
 }
 
 private[cncf] final case class ScalaToolSnapshotFile(path: String, bytes: Vector[Byte], sha256: String)
@@ -161,7 +223,11 @@ private[cncf] object ScalaToolWorkspaceSnapshot {
           else if (!attrs.isDirectory || attrs.isSymbolicLink) throw new IllegalArgumentException("Linked project directory")
           else FileVisitResult.CONTINUE
         override def visitFile(path: Path, attrs: BasicFileAttributes): FileVisitResult = {
-          if (!_omitted(path.getFileName.toString)) {
+          val instruction = attrs.isSymbolicLink && path.getParent == root &&
+            Map("AGENT.md" -> "ai/directive/core/AGENT.md", "AGENTS.md" -> "ai/directive/core/AGENT.md",
+              "RULE.md" -> "ai/directive/core/RULE.md").get(path.getFileName.toString)
+              .contains(Files.readSymbolicLink(path).toString)
+          if (!_omitted(path.getFileName.toString) && !instruction) {
             if (!attrs.isRegularFile || attrs.isSymbolicLink) throw new IllegalArgumentException("Nonregular project input")
             count += 1
             if (count > _maximum_files || attrs.size > _maximum_bytes - total)
@@ -192,7 +258,7 @@ private[cncf] object ScalaToolWorkspaceSnapshot {
     _ <- verifyC(target.workspace)
     _ <- if (target.workspace.files.map(_.bytes.size.toLong).sum <= metadata.declaration.limits.workAreaBytes.get)
       Consequence.unit else Consequence.configurationInvalid("Scala tool project exceeds the admitted WorkArea bound")
-    _ <- try {
+    _ <- if (metadata.declaration.operation.isApplication) Consequence.unit else try {
       val root = area.root.resolve("project")
       Files.createDirectory(root)
       target.workspace.files.foreach { file =>
@@ -202,8 +268,8 @@ private[cncf] object ScalaToolWorkspaceSnapshot {
       }
       Consequence.unit
     } catch { case NonFatal(_) => Consequence.serviceUnavailable("Scala tool project snapshot cannot be materialized") }
-    _ <- target match {
-      case t: ScalafixPreviewTarget => t.semanticDb.fold(Consequence.unit) { semantic =>
+    _ <- ScalaToolTargets.underlying(target) match {
+      case t: ScalafixPreviewTarget if !metadata.declaration.operation.isApplication => t.semanticDb.fold(Consequence.unit) { semantic =>
         readBoundedC(metadata.binding, semantic.path, 16L * 1024L * 1024L).flatMap { bytes =>
           if (sha256(bytes) != semantic.sha256) Consequence.stateConflict("SemanticDB changed since selection")
           else if (bytes.size.toLong + target.workspace.files.map(_.bytes.size.toLong).sum > metadata.declaration.limits.workAreaBytes.get)
@@ -222,6 +288,166 @@ private[cncf] object ScalaToolWorkspaceSnapshot {
   } yield ()
 }
 
+/** Collect effects from disk independently of the tool's reported success. */
+private[cncf] object ScalaToolEffects {
+  def observe(target: ScalaToolApplyTarget, operation: ScalaToolOperation): ScalaToolEffectReceipt = {
+    val prior = target.workspace.files.map(f => f.path -> f).toMap
+    ScalaToolWorkspaceSnapshot.inventoryC(target.workspace.binding).toOption match {
+      case None =>
+        val unknown = Vector.newBuilder[ScalaToolUnobservedFile]
+        var remaining = 64L * 1024L * 1024L
+        val observed = prior.values.toVector.sortBy(_.path).flatMap { old =>
+          val path = WorkspaceRelativePath.parseC(old.path).toOption.get
+          val current = ScalaToolWorkspaceSnapshot.readBoundedC(target.workspace.binding, path, remaining).toOption
+          current match {
+            case Some(bytes) =>
+              remaining -= bytes.size
+              val after = ScalaToolSnapshotFile(old.path, bytes, ScalaToolWorkspaceSnapshot.sha256(bytes))
+              if (old.sha256 == after.sha256) None else Some(_file_effect(old.path, Some(old), Some(after)))
+            case None =>
+              val absent = target.workspace.binding.resolveRelativeC(path).toOption
+                .exists(actual => Files.notExists(actual, LinkOption.NOFOLLOW_LINKS))
+              if (absent) Some(_file_effect(old.path, Some(old), None))
+              else {
+                unknown += ScalaToolUnobservedFile(path, old.bytes, old.sha256)
+                None
+              }
+          }
+        }
+        new ScalaToolEffectReceipt(target, operation, observed, false, target.workspace.binding, unknown.result())
+      case Some(files) =>
+        val after = files.map(f => f.path -> f).toMap
+        val names = (prior.keySet ++ after.keySet).toVector.sorted.filter(p => prior.get(p).map(_.sha256) != after.get(p).map(_.sha256))
+        val changes = names.map(name => _file_effect(name, prior.get(name), after.get(name)))
+        new ScalaToolEffectReceipt(target, operation, changes,
+          names.forall(p => target.authorizedPaths.exists(_.value == p)), target.workspace.binding)
+    }
+  }
+
+  private def _file_effect(name: String, old: Option[ScalaToolSnapshotFile], current: Option[ScalaToolSnapshotFile]): ScalaToolFileEffect = {
+    def _text_(value: Option[ScalaToolSnapshotFile]): String = value.fold("")(f => new String(f.bytes.toArray, UTF_8))
+    def _lines_(value: Option[ScalaToolSnapshotFile], prefix: String): String =
+      _text_(value).linesIterator.map(prefix + _ + "\n").mkString +
+        (if (_text_(value).nonEmpty && !_text_(value).endsWith("\n")) "\\ No newline at end of file\n" else "")
+    val oldcount = _text_(old).linesIterator.size
+    val newcount = _text_(current).linesIterator.size
+    val hunk = s"@@ -${if (oldcount == 0) 0 else 1},$oldcount +${if (newcount == 0) 0 else 1},$newcount @@\n"
+    val oldname = if (old.isEmpty) "/dev/null" else s"a/$name"
+    val newname = if (current.isEmpty) "/dev/null" else s"b/$name"
+    ScalaToolFileEffect(WorkspaceRelativePath.parseC(name).toOption.get, old.map(_.bytes), old.map(_.sha256),
+      current.map(_.sha256), s"--- $oldname\n+++ $newname\n" + hunk + _lines_(old, "-") + _lines_(current, "+"))
+  }
+
+  def corresponds(receipt: ScalaToolEffectReceipt, observation: ScalaToolObservation): Boolean = {
+    if (observation.disposition == ScalaToolDisposition.Empty) receipt.changes.isEmpty
+    else if (observation.disposition != ScalaToolDisposition.Proposed) true
+    else {
+      val expected = ScalaToolTargets.underlying(receipt.target) match {
+        case _: MetalsCodeActionsTarget =>
+          val selected = observation.actions.filter(a => receipt.target.actionTitle.forall(_ == a.title))
+          if (selected.size != 1) None else {
+            selected.head.edits.groupBy(_.path).toVector.foldLeft(Option(Vector.empty[(WorkspaceRelativePath, String)])) {
+              case (prior, (path, edits)) => for {
+                values <- prior
+                text <- ScalaToolWire.editedText(receipt.target.workspace, path, edits)
+              } yield values :+ (path -> ScalaToolWorkspaceSnapshot.sha256(text.getBytes(UTF_8).toVector))
+            }
+          }
+        case _ => Some(observation.files.filter(_.disposition == "changed").flatMap(f =>
+          f.proposedText.map(text => f.path -> ScalaToolWorkspaceSnapshot.sha256(text.getBytes(UTF_8).toVector))))
+      }
+      expected.exists { values =>
+        values.nonEmpty && values.size == receipt.changes.size && values.forall { case (path, hash) =>
+          receipt.changes.exists(effect => effect.path == path && effect.postSha256.contains(hash))
+        }
+      }
+    }
+  }
+
+  def restoreC(context: ExecutionContext, receipt: ScalaToolEffectReceipt): Consequence[ScalaToolRestorationResult] = for {
+    _ <- if (receipt != null && receipt.operation.isApplication) Consequence.unit
+      else Consequence.argumentFormatError("receipt", "runtime-owned Scala tool effect receipt", "invalid")
+    workspace <- context.workspaceExecutionAdmissionOption.map(Consequence.success).getOrElse(
+      Consequence.serviceUnavailable("Workspace Execution admission is not configured"))
+    binding <- workspace.admitC(context.cncfCore.scope, receipt.target.workspace.target.workspaceId, WorkspacePermission.Manage)
+    _ <- if (binding eq receipt.binding) Consequence.unit else Consequence.stateConflict("Restoration belongs to another physical workspace binding")
+    admission <- context.cncfCore.scope.processExecutionAdmissionOption.map(Consequence.success).getOrElse(
+      Consequence.serviceUnavailable("Process Execution admission is not configured"))
+    _ <- admission.authorizeScalaToolRestoreC(context.cncfCore.scope, binding, receipt.target, receipt.operation)
+    result <- restoreBoundC(receipt)
+  } yield result
+
+  private[cncf] def restoreBoundC(receipt: ScalaToolEffectReceipt): Consequence[ScalaToolRestorationResult] = {
+    if (!receipt.complete) return Consequence.success(ScalaToolRestorationResult(
+      ScalaToolRestorationDisposition.Uncertain, Vector.empty, receipt.changes.map(_.path)))
+    val conflicts = receipt.changes.filter { effect =>
+      val current = ScalaToolWorkspaceSnapshot.readBoundedC(receipt.binding, effect.path, 64L * 1024L * 1024L).toOption
+      val absent = effect.postSha256.isEmpty && receipt.binding.resolveRelativeC(effect.path).toOption
+        .exists(path => Files.notExists(path, LinkOption.NOFOLLOW_LINKS))
+      (!absent && (effect.postSha256.isEmpty || current.map(ScalaToolWorkspaceSnapshot.sha256) != effect.postSha256)) ||
+        effect.originalBytes.isEmpty || effect.originalBytes.map(ScalaToolWorkspaceSnapshot.sha256) != effect.originalSha256
+    }.map(_.path)
+    if (conflicts.nonEmpty) Consequence.success(ScalaToolRestorationResult(
+      ScalaToolRestorationDisposition.Conflict, Vector.empty, conflicts))
+    else {
+      val restored = Vector.newBuilder[WorkspaceRelativePath]
+      var conflict = Vector.empty[WorkspaceRelativePath]
+      var uncertain = false
+      receipt.changes.foreach { effect => if (!uncertain && conflict.isEmpty) {
+        try {
+          val path = receipt.binding.resolveRelativeC(effect.path).toOption.get
+          if (effect.postSha256.isEmpty) {
+            Using.resource(Files.newByteChannel(path, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) { channel =>
+              val content = java.nio.ByteBuffer.wrap(effect.originalBytes.get.toArray)
+              while (content.hasRemaining) channel.write(content)
+            }
+            val readback = ScalaToolWorkspaceSnapshot.readBoundedC(receipt.binding, effect.path, 64L * 1024L * 1024L)
+              .toOption.map(ScalaToolWorkspaceSnapshot.sha256)
+            if (readback != effect.originalSha256) throw new IllegalStateException("Restoration readback mismatch")
+            restored += effect.path
+          } else {
+          val before = Files.readAttributes(path, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+          Using.resource(Files.newByteChannel(path, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) { channel =>
+            val bytes = new ByteArrayOutputStream
+            val buffer = java.nio.ByteBuffer.allocate(8192)
+            var count = channel.read(buffer)
+            while (count >= 0) {
+              if (bytes.size.toLong + count > 64L * 1024L * 1024L) throw new IllegalArgumentException("Restoration input bound")
+              bytes.write(buffer.array(), 0, count); buffer.clear(); count = channel.read(buffer)
+            }
+            val after = Files.readAttributes(path, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+            if (!before.isRegularFile || before.fileKey != after.fileKey ||
+              ScalaToolWorkspaceSnapshot.sha256(bytes.toByteArray.toVector) != effect.postSha256.get ||
+              !receipt.binding.resolveRelativeC(effect.path).isSuccess) conflict = Vector(effect.path)
+            else {
+              channel.position(0)
+              val content = java.nio.ByteBuffer.wrap(effect.originalBytes.get.toArray)
+              while (content.hasRemaining) channel.write(content)
+              channel.truncate(effect.originalBytes.get.size.toLong)
+              channel.position(0)
+              val readback = java.nio.ByteBuffer.allocate(effect.originalBytes.get.size)
+              while (readback.hasRemaining && channel.read(readback) >= 0) ()
+              if (readback.hasRemaining || ScalaToolWorkspaceSnapshot.sha256(readback.array().toVector) != effect.originalSha256.get)
+                throw new IllegalStateException("Restoration readback mismatch")
+              restored += effect.path
+            }
+          }
+          }
+        } catch {
+          case _: java.nio.file.FileAlreadyExistsException => conflict = Vector(effect.path)
+          case NonFatal(_) => uncertain = true
+        }
+      }}
+      val paths = restored.result()
+      Consequence.success(ScalaToolRestorationResult(
+        if (uncertain) ScalaToolRestorationDisposition.Uncertain
+        else if (conflict.nonEmpty) ScalaToolRestorationDisposition.Conflict
+        else if (paths.isEmpty) ScalaToolRestorationDisposition.NoChange else ScalaToolRestorationDisposition.Restored,
+        paths, conflict))
+    }
+  }
+}
+
 private[cncf] object ScalaToolExecutionAdmission {
   def validateC(target: ScalaToolTarget, operation: ScalaToolOperation): Consequence[Unit] = {
     def _diagnostic_(d: ScalaToolDiagnostic): Boolean = d != null && d.message != null && d.message.length <= 8192 &&
@@ -232,6 +458,21 @@ private[cncf] object ScalaToolExecutionAdmission {
     def _selection_(s: ScalaToolProjectSelection): Boolean = s != null && s.sourceSet != null &&
       s.buildTarget != null && s.buildTarget.nonEmpty && s.buildTarget.length <= 1024 && !s.buildTarget.exists(_.isControl) &&
       target.workspace.sources.exists(_.path == s.source)
+    if (operation.isApplication) return target match {
+      case t: ScalaToolApplyTarget if t.tool != null && !t.tool.isInstanceOf[ScalaToolApplyTarget] &&
+        t.authorizedPaths != null && t.authorizedPaths.nonEmpty && t.authorizedPaths.size <= 128 &&
+        t.authorizedPaths.distinct == t.authorizedPaths && t.authorizedPaths.forall(p => t.workspace.sources.exists(_.path == p)) &&
+        t.actionTitle.forall(x => x != null && x.nonEmpty && x.length <= 8192) =>
+        val selected = t.tool match {
+          case x: MetalsCodeActionsTarget => t.authorizedPaths.contains(x.selection.source)
+          case x: ScalafixPreviewTarget => t.authorizedPaths == Vector(x.selection.source) && t.actionTitle.isEmpty
+          case x: ScalafmtPreviewTarget => t.authorizedPaths == x.files && t.actionTitle.isEmpty
+          case _ => false
+        }
+        if (selected) validateC(t.tool, operation.previewOperation)
+        else Consequence.argumentPolicyViolation("scalaTool", "scala-tool.execution.write-scope", "exact selected Scala sources", "invalid")
+      case _ => Consequence.argumentPolicyViolation("scalaTool", "scala-tool.execution.write-intent", "explicit application target", "invalid")
+    }
     val valid = target != null && target.workspace != null && target.profile != null &&
       target.profile.matches("[a-z][a-z0-9-]{0,63}") && ((target, operation) match {
         case (t: MetalsCodeActionsTarget, ScalaToolOperation.MetalsCodeActions) => _selection_(t.selection) && _diagnostic_(t.diagnostic) && ScalaToolWire.rangeMatches(t.workspace, t.selection.source, t.diagnostic.range)
@@ -255,7 +496,7 @@ private[cncf] object ScalaToolExecutionAdmission {
     binding <- workspace.admitC(context.cncfCore.scope, target.workspace.target.workspaceId, WorkspacePermission.Manage)
     _ <- if (binding eq target.workspace.binding) ScalaToolWorkspaceSnapshot.verifyC(target.workspace)
       else Consequence.stateConflict("Scala tool selection belongs to a different physical workspace binding")
-    _ <- target match {
+    _ <- ScalaToolTargets.underlying(target) match {
       case t: ScalafixPreviewTarget => t.semanticDb.fold(Consequence.unit) { semantic =>
         ScalaToolWorkspaceSnapshot.readBoundedC(binding, semantic.path, 16L * 1024L * 1024L).flatMap { bytes =>
           if (ScalaToolWorkspaceSnapshot.sha256(bytes) == semantic.sha256) Consequence.unit
@@ -271,20 +512,24 @@ private[cncf] object ScalaToolExecutionAdmission {
 
   def validateRequestC(metadata: ScalaToolProgramMetadata, request: ProcessExecutionRequest): Consequence[Unit] =
     if (metadata.target.nonEmpty && request.arguments.isEmpty && request.workingDirectory.isEmpty && request.outputs.isEmpty &&
-      request.inputFiles.isEmpty && request.resourceTrees.isEmpty && request.input == ProcessExecutionInput.Bytes(metadata.input) &&
+      request.inputFiles.isEmpty && request.resourceTrees.isEmpty && request.input == (if (metadata.declaration.operation.isApplication) ProcessExecutionInput.Empty else ProcessExecutionInput.Bytes(metadata.input)) &&
       request.requestedLimits == ProcessExecutionLimits.empty) ScalaToolWorkspaceSnapshot.verifyC(metadata.target.get.workspace)
     else Consequence.argumentPolicyViolation("scalaTool", "scala-tool.execution.fixed-intent", "runtime-owned Scala tool intent", "unapproved")
 }
 
 private[cncf] object ScalaToolProgramDefinition {
   val SandboxToken = "__CNCF_SCALA_TOOL_SANDBOX__"
+  val WorkAreaToken = "__CNCF_SCALA_TOOL_WORKAREA__"
+  val SocketRootToken = "__CNCF_SCALA_TOOL_SOCKET_ROOT__"
 
   def prepareC(declaration: ScalaToolRuntimeDeclaration): Consequence[PreparedScalaToolProgram] = {
-    val paths = Vector(declaration.pythonExecutable, declaration.toolExecutable, declaration.sandboxExecutable) ++
+    val paths = Vector(declaration.toolExecutable) ++
+      (if (declaration.operation.isApplication) Vector.empty else Vector(declaration.pythonExecutable)) ++
+      (if (declaration.operation.isApplication) Vector.empty else Vector(declaration.sandboxExecutable)) ++
       declaration.bspExecutable.toVector
     val valid = paths.forall(p => p.isAbsolute && Files.isRegularFile(p) && Files.isExecutable(p)) &&
-      declaration.pythonExecutable.getFileName.toString.matches("python3(?:\\.[0-9]+)*") &&
-      declaration.sandboxExecutable.toString == "/usr/bin/sandbox-exec" &&
+      (declaration.operation.isApplication || declaration.pythonExecutable.getFileName.toString.matches("python3(?:\\.[0-9]+)*")) &&
+      (declaration.operation.isApplication || declaration.sandboxExecutable.toString == "/usr/bin/sandbox-exec") &&
       declaration.profile.matches("[a-z][a-z0-9-]{0,63}") &&
       declaration.rules.size <= 64 && declaration.writableCaches.size <= 16 &&
       Vector(declaration.toolArguments, declaration.bspArguments).forall(arguments => arguments.size <= 128 &&
@@ -292,14 +537,16 @@ private[cncf] object ScalaToolProgramDefinition {
         arguments.map(_.getBytes(UTF_8).length.toLong).sum <= declaration.limits.argumentBytes.getOrElse(0L)) &&
       declaration.rules.map(_.identity).distinct.size == declaration.rules.size &&
       declaration.rules.forall(_.identity.matches("[A-Za-z][A-Za-z0-9.]{0,127}")) &&
-      (declaration.operation == ScalaToolOperation.ScalafmtPreview || declaration.bspExecutable.nonEmpty) &&
+      (declaration.operation.previewOperation == ScalaToolOperation.ScalafmtPreview || declaration.bspExecutable.nonEmpty) &&
       declaration.writableCaches.forall(p => p.isAbsolute && Files.isDirectory(p) && !Files.isSymbolicLink(p))
     for {
       _ <- if (valid) Consequence.unit else Consequence.configurationInvalid("Scala tool requires explicit provisioned executables, supported confinement, BSP and bounded rule policy")
       _ <- declaration.limits.requireFiniteC
-      prefix = Vector("-p", SandboxToken, declaration.pythonExecutable.toString, "-I", "-B", "-c", ScalaToolBridge.source)
+      prefix = if (declaration.operation.isApplication) declaration.toolArguments
+        else Vector("-p", SandboxToken, declaration.pythonExecutable.toString, "-I", "-B", "-c", ScalaToolBridge.source)
+      executable = if (declaration.operation.isApplication) declaration.toolExecutable else declaration.sandboxExecutable
       definition <- ProcessProgramDefinition.fromRuntimeC(declaration.capability, declaration.identity,
-        declaration.sandboxExecutable.toString, prefix, ProcessArgumentPolicy(prefix), declaration.limits,
+        executable.toString, prefix, ProcessArgumentPolicy(prefix), declaration.limits,
         Set.empty, environment = declaration.environment)
     } yield PreparedScalaToolProgram(definition, declaration)
   }
@@ -307,7 +554,7 @@ private[cncf] object ScalaToolProgramDefinition {
   def specializeC(definition: ProcessProgramDefinition, target: ScalaToolTarget): Consequence[ProcessProgramDefinition] = {
     val metadata = definition._scala_tool_metadata.get
     val declaration = metadata.declaration
-    val ruleallowed = target match {
+    val ruleallowed = ScalaToolTargets.underlying(target) match {
       case t: ScalafixPreviewTarget => declaration.rules.find(_.identity == t.rule).exists(r => !r.semantic || t.semanticDb.nonEmpty)
       case _ => true
     }
@@ -355,7 +602,11 @@ private[cncf] object ScalaToolWire {
       .add("source", Json.fromString(selection.source.value)).add("buildTarget", Json.fromString(selection.buildTarget))
       .add("sourceSet", Json.fromString(selection.sourceSet.toString.toLowerCase(java.util.Locale.ROOT)))
       .add("diagnostic", _diagnostic(diagnostic)))
-    target match {
+    val application = target match {
+      case t: ScalaToolApplyTarget => Some(t)
+      case _ => None
+    }
+    val prepared = ScalaToolTargets.underlying(target) match {
       case t: MetalsCodeActionsTarget => _project_(t.selection, t.diagnostic)
       case t: ScalafixPreviewTarget => _project_(t.selection, t.diagnostic).mapObject(_
         .add("rule", Json.fromString(t.rule)).add("semantic", Json.fromBoolean(declaration.rules.find(_.identity == t.rule).exists(_.semantic)))
@@ -364,7 +615,11 @@ private[cncf] object ScalaToolWire {
       case t: ScalafmtPreviewTarget => base.mapObject(_.add("files", Json.fromValues(t.files.map(p => Json.fromString(p.value))))
         .add("configuration", Json.fromString(t.configuration.value))
         .add("configurationSha256", Json.fromString(t.workspace.files.find(_.path == t.configuration.value).get.sha256)))
+      case _ => throw new IllegalArgumentException("Unsupported nested Scala tool target")
     }
+    application.fold(prepared)(a => prepared.mapObject(_.add("apply", Json.fromBoolean(true))
+      .add("authorizedPaths", Json.fromValues(a.authorizedPaths.map(p => Json.fromString(p.value))))
+      .add("actionTitle", a.actionTitle.fold(Json.Null)(Json.fromString))))
   }
 
   def observe(target: ScalaToolTarget, operation: ScalaToolOperation, result: ProcessExecutionResult,
@@ -399,12 +654,12 @@ private[cncf] object ScalaToolWire {
       version <- cursor.get[Option[String]]("engineVersion").toOption.filter(_.forall(x => x.nonEmpty && x.length <= 512))
       project <- _project_evidence(target, json, mirror, disposition)
       actionvalues <- cursor.get[Vector[Json]]("actions").toOption.filter(_.size <= 64)
-      actions <- _sequence(actionvalues.map(_action(target.workspace, _, mirror)))
+      actions <- _sequence(actionvalues.map(decodeAction(target.workspace, _, mirror)))
       filevalues <- cursor.get[Vector[Json]]("files").toOption.filter(_.size <= 128)
       files <- _sequence(filevalues.map(_file(target.workspace, _)))
       rule <- cursor.get[Option[String]]("rule").toOption
       config <- cursor.get[Option[String]]("configurationSha256").toOption
-      _ <- Option.when(target match {
+      _ <- Option.when(ScalaToolTargets.underlying(target) match {
         case t: MetalsCodeActionsTarget => files.isEmpty && rule.isEmpty && config.isEmpty &&
           (disposition != ScalaToolDisposition.Proposed || actions.nonEmpty)
         case t: ScalafixPreviewTarget => actions.isEmpty && files.forall(_.path == t.selection.source) &&
@@ -413,6 +668,7 @@ private[cncf] object ScalaToolWire {
           config.contains(t.workspace.files.find(_.path == t.configuration.value).get.sha256) &&
           (if (files.nonEmpty) files.map(_.path) == t.files else !Set(ScalaToolDisposition.Proposed, ScalaToolDisposition.Empty).contains(disposition)) &&
           (disposition != ScalaToolDisposition.Proposed || files.exists(_.disposition == "changed"))
+        case _ => false
       })(())
       _ <- Option.when(disposition != ScalaToolDisposition.Empty || actions.isEmpty)(())
     } yield ScalaToolObservation(disposition, reason, version, project, actions, files, rule, config)
@@ -420,7 +676,7 @@ private[cncf] object ScalaToolWire {
 
   private def _project_evidence(target: ScalaToolTarget, json: Json, mirror: Option[Path],
     disposition: ScalaToolDisposition): Option[Option[ScalaToolProjectEvidence]] = {
-    val selection = target match {
+    val selection = ScalaToolTargets.underlying(target) match {
       case t: MetalsCodeActionsTarget => Some(t.selection)
       case t: ScalafixPreviewTarget => Some(t.selection)
       case _ => None
@@ -458,7 +714,7 @@ private[cncf] object ScalaToolWire {
     } yield ScalaToolRange(start, end)
   }
 
-  private def _action(reference: ScalaToolWorkspaceReference, json: Json, mirror: Option[Path]): Option[ScalaToolCodeAction] = for {
+  private[cncf] def decodeAction(reference: ScalaToolWorkspaceReference, json: Json, mirror: Option[Path]): Option[ScalaToolCodeAction] = for {
     _ <- Option.when(json.asObject.exists(_.keys.toSet == Set("title", "kind", "edits")))(())
     title <- json.hcursor.get[String]("title").toOption.filter(x => x.nonEmpty && x.length <= 8192)
     kind <- json.hcursor.get[Option[String]]("kind").toOption
@@ -482,6 +738,15 @@ private[cncf] object ScalaToolWire {
 
   def rangeMatches(reference: ScalaToolWorkspaceReference, path: WorkspaceRelativePath, range: ScalaToolRange): Boolean =
     _offsets(reference, path, range).nonEmpty
+
+  def editedText(reference: ScalaToolWorkspaceReference, path: WorkspaceRelativePath,
+    edits: Vector[ScalaToolTextEdit]): Option[String] = try {
+    val text = UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(reference.files.find(_.path == path.value).get.bytes.toArray)).toString
+    val offsets = edits.map(edit => _offsets(reference, path, edit.range).map { case (start, end) => (start, end, edit.newText) })
+    _sequence(offsets).map(_.sortBy(_._1).reverse.foldLeft(text) { case (current, (start, end, value)) =>
+      current.substring(0, start) + value + current.substring(end)
+    })
+  } catch { case NonFatal(_) => None }
 
   private def _offsets(reference: ScalaToolWorkspaceReference, path: WorkspaceRelativePath,
     range: ScalaToolRange): Option[(Int, Int)] = try {
@@ -516,7 +781,9 @@ private[cncf] object ScalaToolBridge {
 
 request = json.load(sys.stdin)
 root = pathlib.Path.cwd().resolve()
-area = root.parent
+root_identity = (root.stat().st_dev, root.stat().st_ino)
+application = request.get('apply', False)
+area = pathlib.Path(sys.argv[1]).resolve() if application else root.parent
 limit = min(request['maximumBytes'], 4194304)
 deadline = time.monotonic() + request['timeoutMillis'] / 1000
 children = []
@@ -525,7 +792,13 @@ environment = dict(os.environ)
 environment['TMPDIR'] = str(area / 'tmp')
 (area / 'tmp').mkdir()
 environment['COURSIER_MODE'] = 'offline'
-environment['JAVA_TOOL_OPTIONS'] = environment.get('JAVA_TOOL_OPTIONS', '') + ' -Djava.io.tmpdir=' + json.dumps(str(area / 'tmp'))
+# Both sbt's boot and steady-state IPC need a short local socket directory.
+socket_area = pathlib.Path(sys.argv[2]).resolve() if application else None
+if socket_area is not None:
+    environment['XDG_RUNTIME_DIR'] = str(socket_area)
+    environment['SBT_GLOBAL_SERVER_DIR'] = str(socket_area)
+    environment['TMPDIR'] = str(socket_area)
+environment['JAVA_TOOL_OPTIONS'] = environment.get('JAVA_TOOL_OPTIONS', '') + ' -Djava.io.tmpdir=' + (str(socket_area) if application else json.dumps(str(area / 'tmp')))
 
 class Unavailable(Exception): pass
 class Ineligible(Exception): pass
@@ -581,10 +854,20 @@ def bounded_run(command, data=b''):
         for thread in threads: thread.join(timeout=1)
     if errors or any(thread.is_alive() for thread in threads): raise ToolFailed('incomplete-tool-capture')
     if captures[1]: sys.stderr.buffer.write(captures[1]); sys.stderr.buffer.flush()
+    if application:
+        sys.stderr.write('CNCF-SCALA-TOOL-CHILD exited=' + str(child.returncode) + '\n')
+        if child.returncode != 0 and captures[0]: sys.stderr.buffer.write(captures[0])
+        sys.stderr.flush()
     return child.returncode, bytes(captures[0]).decode('utf-8', errors='strict')
 
 def path_for(name):
+    if (root.stat().st_dev, root.stat().st_ino) != root_identity:
+        raise ToolFailed('workspace-root-replaced')
     path = root / name
+    current = root
+    for part in path.relative_to(root).parts:
+        current = current / part
+        if current.is_symlink(): raise ToolFailed('linked-source-path')
     if path.is_symlink() or not path.is_file() or root not in path.resolve().parents:
         raise ToolFailed('crossed-or-unavailable-source')
     return path
@@ -614,6 +897,7 @@ class Rpc:
         self.errcapture = bytearray()
         self.pipeerrors = []
         self.closed = False
+        self.diagnostics = {}
         self.reader = threading.Thread(target=self.read, daemon=True)
         self.errreader = threading.Thread(target=self.stderr, daemon=True)
         rpcs.append(self)
@@ -659,6 +943,9 @@ class Rpc:
                 if self.total > 16 * limit: raise ToolFailed('rpc-session-limit')
                 value = json.loads(data.decode('utf-8', errors='strict'))
                 if not isinstance(value, dict) or value.get('jsonrpc') != '2.0': raise ToolFailed('rpc-envelope')
+                if value.get('method') == 'textDocument/publishDiagnostics':
+                    params = value.get('params', {})
+                    if isinstance(params.get('uri'), str): self.diagnostics[params['uri']] = params
                 self.messages.put(value)
         except Exception as error: self.messages.put(error)
 
@@ -712,10 +999,36 @@ class Rpc:
         if self.errcapture:
             sys.stderr.buffer.write(self.errcapture)
             sys.stderr.buffer.flush()
+        if application and self.diagnostics:
+            sys.stderr.write('CNCF-SCALA-TOOL-DIAGNOSTICS ' + json.dumps(self.diagnostics, separators=(',', ':')) + '\n')
+            sys.stderr.flush()
         if self.pipeerrors: raise ToolFailed(self.pipeerrors[0])
 
+created_bsp = None
+created_bsp_directory = False
 def prepare_bsp():
+    global created_bsp, created_bsp_directory
     directory = root / '.bsp'
+    if application:
+        if directory.is_symlink(): raise Ineligible('linked-bsp-directory')
+        if directory.exists():
+            entries = list(directory.iterdir())
+            if len(entries) > 1: raise Ineligible('ambiguous-existing-bsp-connections')
+            if entries:
+                path = entries[0]
+                if path.is_symlink() or not path.is_file(): raise Ineligible('unsupported-bsp-layout')
+                value = json.loads(path.read_text(encoding='utf-8'))
+                languages = value.get('languages')
+                if value.get('argv') != request['bsp'] or not isinstance(languages, list) or 'scala' not in languages or len(languages) != len(set(languages)) or not set(languages).issubset({'scala', 'java'}):
+                    raise Ineligible('unprovisioned-existing-bsp-connection')
+                return
+        else:
+            directory.mkdir()
+            created_bsp_directory = True
+        created_bsp = directory / 'cncf.json'
+        with created_bsp.open('x', encoding='utf-8') as output:
+            json.dump(dict(name='cncf', argv=request['bsp'], version='1', bspVersion='2.1.0', languages=['scala', 'java']), output)
+        return
     if directory.exists():
         # The copied project cannot select a second unprovisioned server.
         for path in directory.iterdir():
@@ -728,7 +1041,7 @@ def prepare_bsp():
 def project():
     selected = path_for(request['source'])
     source(request['source'])
-    prepare_bsp()
+    if not application: prepare_bsp()
     bsp = Rpc(request['bsp'])
     try:
         bsp.call('build/initialize', dict(displayName='CNCF Scala tools', version='1', bspVersion='2.1.0',
@@ -763,6 +1076,7 @@ def project():
             originalSourceUri=(pathlib.Path(request['originalRoot']) / request['source']).as_uri(),
             mirrorSourceUri=selected.as_uri(), sourceSet=request['sourceSet'], scalaVersion=version,
             compilerOptions=options[0]['options'], classpath=options[0]['classpath'])
+        if application: prepare_bsp()
         return evidence
     finally: bsp.shutdown('build/shutdown', 'build/exit')
 
@@ -803,6 +1117,38 @@ def edits(value):
     if len(result) > 256: raise ToolFailed('edit-count-limit')
     return result
 
+def apply_text(name, text):
+    if name not in request['authorizedPaths']: raise Ineligible('edit-outside-authorized-paths')
+    path = path_for(name)
+    source(name)  # compare original digest immediately before mutation
+    before = path.stat(follow_symlinks=False)
+    with os.fdopen(os.open(path, os.O_RDWR | os.O_NOFOLLOW), 'r+b') as output:
+        current = os.fstat(output.fileno())
+        if (current.st_dev, current.st_ino) != (before.st_dev, before.st_ino): raise ToolFailed('source-identity-changed')
+        if hashlib.sha256(output.read()).hexdigest() != request['sources'][name]: raise ToolFailed('source-changed-before-apply')
+        output.seek(0); output.write(text.encode('utf-8')); output.truncate(); output.flush(); os.fsync(output.fileno())
+
+def apply_action(action):
+    grouped = {}
+    for edit in action['edits']:
+        if edit['path'] not in request['authorizedPaths']: raise Ineligible('edit-outside-authorized-paths')
+        grouped.setdefault(edit['path'], []).append(edit)
+    outputs = {}
+    for name, values in grouped.items():
+        text = source(name)
+        lines = text.splitlines(keepends=True) or ['']
+        if text.endswith(('\n', '\r')): lines.append('')
+        def position(value):
+            return sum(len(line.encode('utf-16-le')) for line in lines[:value['line']]) + value['character'] * 2
+        encoded = text.encode('utf-16-le')
+        for edit in sorted(values, key=lambda x: position(x['range']['start']), reverse=True):
+            start, end = position(edit['range']['start']), position(edit['range']['end'])
+            encoded = encoded[:start] + edit['newText'].encode('utf-16-le') + encoded[end:]
+        outputs[name] = encoded.decode('utf-16-le')
+    changed = [(name, text) for name, text in outputs.items() if text != source(name)]
+    for name, text in changed: apply_text(name, text)
+    return bool(changed)
+
 def metals(observed):
     lsp = Rpc(request['tool'])
     try:
@@ -825,6 +1171,15 @@ def metals(observed):
         uri = (root / request['source']).as_uri()
         lsp.notify('textDocument/didOpen', dict(textDocument=dict(uri=uri, languageId='scala', version=1, text=source(request['source']))))
         diagnostic = {key: value for key, value in request['diagnostic'].items() if value is not None}
+        if application:
+            while True:
+                if lsp.pipeerrors: raise ToolFailed('diagnostic-capture-failure')
+                publication = lsp.diagnostics.get(uri, {})
+                if publication.get('version') not in (None, 1): raise Ineligible('stale-diagnostic-version')
+                found = [d for d in publication.get('diagnostics', []) if all(d.get(k) == v for k, v in diagnostic.items())]
+                if len(found) > 1: raise Ineligible('diagnostic-not-current-or-ambiguous')
+                if len(found) == 1: break
+                time.sleep(min(0.05, remaining()))
         actions = lsp.call('textDocument/codeAction', dict(textDocument=dict(uri=uri), range=diagnostic['range'],
             context=dict(diagnostics=[diagnostic], only=['quickfix'])))
         if actions is None: actions = []
@@ -841,7 +1196,14 @@ def metals(observed):
                 continue
             changes = edits(action['edit'])
             if changes: proposed.append(dict(title=action['title'], kind=action.get('kind'), edits=changes))
-        if proposed: return dict(status='proposed', reason='bounded-code-actions', engineVersion=version, actions=proposed)
+        if proposed:
+            if application:
+                selected = [a for a in proposed if request['actionTitle'] is None or a['title'] == request['actionTitle']]
+                if len(selected) != 1:
+                    return dict(status='unavailable', reason='action-selection-ambiguous-or-missing', engineVersion=version, actions=proposed)
+                if not apply_action(selected[0]):
+                    return dict(status='empty', reason='selected-action-noop', engineVersion=version)
+            return dict(status='proposed', reason='applied-code-action' if application else 'bounded-code-actions', engineVersion=version, actions=proposed)
         if unsupported: return dict(status='unavailable', reason='command-only-actions-not-executed', engineVersion=version)
         return dict(status='empty', reason='no-code-actions', engineVersion=version)
     finally: lsp.shutdown('shutdown', 'exit')
@@ -882,15 +1244,15 @@ def semanticdb():
     for document in documents:
         fields = list(protobuf_fields(document))
         if [value for field, value in fields if field == 1] != [4]: raise Ineligible('unsupported-semanticdb-schema')
-        values = {key: [value for field, value in fields if field == key] for key in (2, 3, 4)}
+        values = {key: [value for field, value in fields if field == key] for key in (2, 3, 11)}
         if len(values[2]) != 1: raise ToolFailed('semanticdb-document-uri')
         uri = values[2][0].decode('utf-8')
         if urllib.parse.unquote(uri) != request['source']: continue
         text = source(request['source'])
         md5 = hashlib.md5(text.encode('utf-8')).hexdigest()
         hastext = len(values[3]) == 1 and values[3][0].decode('utf-8') == text
-        hasmd5 = len(values[4]) == 1 and values[4][0].decode('ascii').lower() == md5
-        if not (hastext or hasmd5) or (values[3] and not hastext) or (values[4] and not hasmd5) or len(values[3]) > 1 or len(values[4]) > 1:
+        hasmd5 = len(values[11]) == 1 and values[11][0].decode('ascii').lower() == md5
+        if not (hastext or hasmd5) or (values[3] and not hastext) or (values[11] and not hasmd5) or len(values[3]) > 1 or len(values[11]) > 1:
             raise Ineligible('stale-semanticdb-source')
         matching.append(uri)
     if len(matching) != 1: raise Ineligible('semanticdb-source-not-unique')
@@ -904,8 +1266,10 @@ def scalafix(observed):
     semantic = semanticdb() if request['semantic'] else None
     code, version = bounded_run(request['tool'] + ['--version'])
     if code != 0 or not version.strip(): raise Unavailable('scalafix-version-unavailable')
-    args = ['--rules', request['rule'], '--stdout', '--scala-version', observed['scalaVersion'],
+    original = source(request['source'])
+    args = ['--rules', request['rule'], '--scala-version', observed['scalaVersion'],
         '--files', str(root / request['source'])]
+    if not application: args += ['--stdout']
     # Keep the compiler binary version separate from its effective source dialect.
     # Repeated equals-form values preserve each exact BSP option, including leading '-'.
     args += ['--scalac-options=' + option for option in observed['compilerOptions']]
@@ -913,7 +1277,7 @@ def scalafix(observed):
         args += ['--semanticdb-targetroots', semantic, '--classpath', os.pathsep.join(observed['classpath'])]
     code, output = bounded_run(request['tool'] + args)
     if code != 0: return dict(status='failed', reason='scalafix-nonzero', engineVersion=version.strip(), rule=request['rule'])
-    original = source(request['source'])
+    if application: output = path_for(request['source']).read_text(encoding='utf-8')
     changed = output != original
     preview = dict(path=request['source'], sourceSha256=request['sources'][request['source']],
         disposition='changed' if changed else 'unchanged', proposedText=output if changed else None)
@@ -997,6 +1361,7 @@ def scalafmt():
         if not version: raise Unavailable('formatter-version-unavailable')
         versions.add(version)
         formatted = base64.b64decode(fields[3], validate=True).decode('utf-8')
+        if application and status == 'changed': apply_text(name, formatted)
         previews.append(dict(path=name, sourceSha256=request['sources'][name], disposition=status,
             proposedText=formatted if status == 'changed' else None))
     if len(versions) != 1: raise ToolFailed('inconsistent-formatter-version')
@@ -1008,13 +1373,13 @@ def scalafmt():
 result = dict(schema='cncf.scala-tool.result.v1', digest=request['digest'], operation=request['operation'],
     status='failed', reason='uninitialized', engineVersion=None, project=None, actions=[], files=[], rule=None,
     configurationSha256=request.get('configurationSha256'))
-if request['operation'] == 'scalafix-preview': result['rule'] = request['rule']
+if request['operation'] in ('scalafix-preview', 'scalafix-apply'): result['rule'] = request['rule']
 try:
-    if request['operation'] == 'scalafmt-preview': result.update(scalafmt())
+    if request['operation'] in ('scalafmt-preview', 'scalafmt-apply'): result.update(scalafmt())
     else:
         observed = project()
         result['project'] = observed
-        result.update(metals(observed) if request['operation'] == 'metals-code-actions' else scalafix(observed))
+        result.update(metals(observed) if request['operation'] in ('metals-code-actions', 'metals-apply') else scalafix(observed))
 except Ineligible as error: result.update(status='ineligible', reason=str(error))
 except Unavailable as error: result.update(status='unavailable', reason=str(error))
 except (TimeoutError, queue.Empty, subprocess.TimeoutExpired): result.update(status='timed-out', reason='tool-protocol-timeout')
@@ -1026,9 +1391,653 @@ finally:
     for rpc in reversed(rpcs):
         try: rpc.finish()
         except Exception: result.update(status='failed', reason='tool-shutdown-incomplete')
+if created_bsp is not None:
+    try:
+        value = json.loads(created_bsp.read_text(encoding='utf-8'))
+        if created_bsp.is_symlink() or value.get('argv') != request['bsp']: raise ToolFailed('bsp-connection-replaced')
+        created_bsp.unlink()
+        if created_bsp_directory: created_bsp.parent.rmdir()
+    except Exception: result.update(status='failed', reason='bsp-connection-cleanup-conflict')
 encoded = json.dumps(result, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
 if len(encoded) > limit: raise ToolFailed('proposal-output-limit')
 sys.stdout.buffer.write(encoded + b'\n')
 sys.stdout.buffer.flush()
 """
+}
+
+/** Application consumes the existing command driver; it is never a child launcher. */
+private[cncf] object ScalaToolApplication {
+  private final class Stop(val disposition: ScalaToolDisposition, val reason: String,
+    val causeConclusion: Option[Conclusion] = None) extends RuntimeException(reason)
+  private def _stop(reason: String, disposition: ScalaToolDisposition = ScalaToolDisposition.Failed): Nothing =
+    throw new Stop(disposition, reason)
+  private def _take[A](value: Consequence[A]): A = value match {
+    case Consequence.Success(x) => x
+    case Consequence.Failure(c) => throw new Stop(ScalaToolDisposition.Failed, "process-transport-or-admission-failure", Some(c))
+  }
+  private def _text(value: Json, name: String): String = value.hcursor.get[String](name).toOption.getOrElse(_stop("missing-" + name))
+  private def _array(value: Json, name: String): Vector[Json] = value.hcursor.get[Vector[Json]](name).toOption.getOrElse(_stop("missing-" + name))
+  private def _strings(value: Json, name: String): Vector[String] = value.hcursor.get[Vector[String]](name).toOption
+    .filter(_.size <= 8192).getOrElse(_stop("invalid-" + name))
+  private def _obj(values: (String, Json)*): Json = Json.obj(values*)
+  private def _string(value: String): Json = Json.fromString(value)
+  private def _list(values: Vector[String]): Json = Json.fromValues(values.map(_string))
+
+  def executeC(target: ScalaToolApplyTarget, operation: ScalaToolOperation, execution: ResolvedProcessExecution,
+    run: (ResolvedProcessExecution, Option[ProcessExecutionDialogue => Consequence[Unit]]) => Consequence[ProcessExecutionDialogueResult]
+  ): Consequence[ScalaToolExecutionResult] = executeAttemptC(target, operation, execution, run).flatMap {
+    case ScalaToolExecutionAttempt.Observed(result) => Consequence.success(result)
+    case ScalaToolExecutionAttempt.UncertainEffects(_, _, conclusion, _, _) => Consequence.Failure(conclusion)
+    case ScalaToolExecutionAttempt.Uncertain(_, _, conclusion) => Consequence.Failure(conclusion)
+    case ScalaToolExecutionAttempt.AdmissionRejected(_, _, conclusion) => Consequence.Failure(conclusion)
+  }
+
+  /** Complete JSON equality applies within a single already URI/version-checked publication only. */
+  def matchingDiagnostics(diagnostics: Vector[Json], selected: Json): Vector[Json] = diagnostics.distinct.filter(value =>
+    selected.asObject.exists(_.toVector.forall { case (key, expected) => value.hcursor.downField(key).focus.contains(expected) }))
+
+  def executeAttemptC(target: ScalaToolApplyTarget, operation: ScalaToolOperation, execution: ResolvedProcessExecution,
+    run: (ResolvedProcessExecution, Option[ProcessExecutionDialogue => Consequence[Unit]]) => Consequence[ProcessExecutionDialogueResult]
+  ): Consequence[ScalaToolExecutionAttempt] = {
+    val receipts = scala.collection.mutable.ArrayBuffer.empty[ProcessExecutionResult]
+    var protocolfailure = Option.empty[Conclusion]
+    var observed = ScalaToolObservation(ScalaToolDisposition.Failed, "application-not-started")
+    var project = Option.empty[ScalaToolProjectEvidence]
+    var failure = Option.empty[Conclusion]
+    var executionuncertain = false
+    val metadata = execution.definition._scala_tool_metadata.get
+    val declaration = metadata.declaration
+    val root = _take(metadata.binding.workingDirectoryC)
+    val parser = JawnParser(allowDuplicateKeys = false)
+    def _record_(command: ResolvedProcessExecution, protocol: Option[ProcessExecutionDialogue => Consequence[Unit]]): ProcessExecutionResult = {
+      val result = run(command, protocol) match {
+        case Consequence.Success(value) => value
+        case Consequence.Failure(c) =>
+          executionuncertain = true
+          throw new Stop(ScalaToolDisposition.Unverified, "process-result-unavailable", Some(c))
+      }
+      receipts += result.processResult
+      result.protocolFailure.foreach(c => protocolfailure = Some(protocolfailure.fold(c)(_ ++ c)))
+      result.processResult
+    }
+    def _command_(phase: String, suffix: Vector[String] = Vector.empty): ResolvedProcessExecution = {
+      _take(ScalaToolWorkspaceSnapshot.verifyC(target.workspace))
+      val bsp = phase == "bsp"
+      val executable = if (bsp) declaration.bspExecutable.getOrElse(_stop("bsp-not-provisioned")) else declaration.toolExecutable
+      val arguments = (if (bsp) declaration.bspArguments else declaration.toolArguments) ++ suffix
+      _take(ProcessArgumentPolicy(arguments).validateC(Vector.empty, execution.effectiveLimits))
+      val base = _take(ProcessProgramDefinition.fromRuntimeC(declaration.capability, declaration.identity,
+        executable.toString, arguments, ProcessArgumentPolicy(arguments), execution.effectiveLimits,
+        Set.empty, environment = declaration.environment))
+      ResolvedProcessExecution(execution.request.copy(input = ProcessExecutionInput.Empty),
+        ProcessProgramDefinition.bindPrepared(base, scalaTool = Some(metadata)), execution.effectiveLimits)
+    }
+    def _complete_(result: ProcessExecutionResult): Unit = {
+      if (Vector(result.stdout, result.stderr).exists(c => c.truncated || c.content.size.toLong != c.byteCount)) _stop("incomplete-tool-capture")
+      result.termination match {
+        case ProcessExecutionTermination.Exited(0) => ()
+        case ProcessExecutionTermination.TimedOut => _stop("tool-protocol-timeout", ScalaToolDisposition.TimedOut)
+        case ProcessExecutionTermination.NotStarted => _stop("tool-not-started", ScalaToolDisposition.Unavailable)
+        case _ => _stop("tool-process-not-successful")
+      }
+    }
+    def _source_(path: WorkspaceRelativePath): String = {
+      val bytes = _take(ScalaToolWorkspaceSnapshot.readBoundedC(metadata.binding, path, 64L * 1024L * 1024L))
+      if (!target.workspace.sources.exists(s => s.path == path && s.sha256 == ScalaToolWorkspaceSnapshot.sha256(bytes))) _stop("stale-source")
+      UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes.toArray)).toString
+    }
+    def _local_(uri: String): Path =
+      _take(ScalaToolLocalPaths.sourceC(root, uri, directory = false)).getOrElse(_stop("unavailable-source-uri"))
+    def _name_(uri: String): WorkspaceRelativePath = {
+      val path = _local_(uri)
+      val name = _take(WorkspaceRelativePath.parseC(root.relativize(path).iterator().asScala.mkString("/")))
+      if (!target.workspace.sources.exists(_.path == name)) _stop("unselected-edit-source")
+      name
+    }
+    def _write_(path: WorkspaceRelativePath, text: String): Unit = {
+      if (!target.authorizedPaths.contains(path)) _stop("edit-outside-authorized-paths", ScalaToolDisposition.Ineligible)
+      _source_(path)
+      val actual = _take(metadata.binding.resolveRelativeC(path))
+      val before = Files.readAttributes(actual, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+      Using.resource(Files.newByteChannel(actual, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) { channel =>
+        val bytes = new ByteArrayOutputStream
+        val buffer = java.nio.ByteBuffer.allocate(8192)
+        var count = channel.read(buffer)
+        while (count >= 0) {
+          if (bytes.size.toLong + count > 64L * 1024L * 1024L) _stop("source-input-limit")
+          bytes.write(buffer.array(), 0, count); buffer.clear(); count = channel.read(buffer)
+        }
+        val after = Files.readAttributes(actual, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+        if (!before.isRegularFile || before.fileKey != after.fileKey ||
+          !target.workspace.sources.exists(s => s.path == path && s.sha256 == ScalaToolWorkspaceSnapshot.sha256(bytes.toByteArray.toVector)))
+          _stop("source-changed-before-apply")
+        _take(metadata.binding.resolveRelativeC(path))
+        channel.position(0)
+        val output = java.nio.ByteBuffer.wrap(text.getBytes(UTF_8))
+        while (output.hasRemaining) channel.write(output)
+        channel.truncate(text.getBytes(UTF_8).length.toLong)
+      }
+    }
+    def _dialogue_[A](command: ResolvedProcessExecution, shutdown: String, exit: String)(body: Rpc => A): A = {
+      var answer = Option.empty[A]
+      var primary = Option.empty[Throwable]
+      val native = _record_(command, Some { channel =>
+        val rpc = new Rpc(channel, parser, execution.effectiveLimits.stdoutBytes.get,
+          execution.effectiveLimits.stdinBytes.get)
+        try answer = Some(body(rpc)) catch { case NonFatal(e) => primary = Some(e) }
+        try { rpc.call(shutdown, Json.Null); rpc.notify(exit, Json.Null) }
+        catch { case NonFatal(e) =>
+          val conclusion = Conclusion.from(e)
+          protocolfailure = Some(protocolfailure.fold(conclusion)(_ ++ conclusion))
+          if (primary.isEmpty) primary = Some(e)
+        }
+        // Protocol failure stays separate from a genuine successful process exit.
+        // If shutdown failed, return its real failure so the driver cancels/awaits the child.
+        if (protocolfailure.nonEmpty) Consequence.Failure(protocolfailure.get) else Consequence.unit
+      })
+      primary.foreach(throw _)
+      _complete_(native)
+      answer.getOrElse(_stop("missing-protocol-result"))
+    }
+    def _project_(selection: ScalaToolProjectSelection): ScalaToolProjectEvidence = {
+      val sourcepath = root.resolve(selection.source.value).toRealPath()
+      _source_(selection.source)
+      _dialogue_(_command_("bsp"), "build/shutdown", "build/exit") { rpc =>
+        rpc.call("build/initialize", _obj("displayName" -> _string("CNCF Scala tools"), "version" -> _string("1"),
+          "bspVersion" -> _string("2.1.0"), "rootUri" -> _string(root.toUri.toString),
+          "capabilities" -> _obj("languageIds" -> _list(Vector("scala", "java")))))
+        rpc.notify("build/initialized", Json.obj())
+        val targets = _array(rpc.call("workspace/buildTargets", Json.obj()), "targets").filter { value =>
+          value.hcursor.get[String]("displayName").toOption.contains(selection.buildTarget) &&
+            _strings(value, "tags").contains("test") == (selection.sourceSet == ScalaToolSourceSet.Test)
+        }
+        if (targets.size != 1) _stop("build-target-not-unique-or-source-set-mismatch", ScalaToolDisposition.Unavailable)
+        val targetvalue = targets.head
+        val identity = targetvalue.hcursor.downField("id").focus.getOrElse(_stop("missing-target-id"))
+        val params = _obj("targets" -> Json.arr(identity))
+        val sources = _array(rpc.call("buildTarget/sources", params), "items")
+        if (sources.size != 1 || !sources.head.hcursor.downField("target").focus.contains(identity)) _stop("crossed-bsp-sources")
+        val associated = _array(sources.head, "sources").map { item =>
+          val kind = item.hcursor.get[Int]("kind").toOption.filter(Set(1, 2)).getOrElse(_stop("invalid-bsp-source-kind"))
+          val actual = _take(ScalaToolLocalPaths.sourceC(root, _text(item, "uri"), directory = kind == 2))
+          actual.exists(path => path == sourcepath || (kind == 2 && sourcepath.startsWith(path)))
+        }
+        if (!associated.contains(true)) _stop("source-not-in-build-target", ScalaToolDisposition.Unavailable)
+        val options = _array(rpc.call("buildTarget/scalacOptions", params), "items")
+        if (options.size != 1 || !options.head.hcursor.downField("target").focus.contains(identity)) _stop("crossed-bsp-options")
+        val version = targetvalue.hcursor.downField("data").get[String]("scalaVersion").toOption
+          .filter(_.matches("[0-9][A-Za-z0-9.+-]{0,127}")).getOrElse(_stop("scala-target-metadata-unavailable", ScalaToolDisposition.Unavailable))
+        ScalaToolProjectEvidence(root.toString, _text(identity, "uri"), sourcepath.toUri.toString,
+          sourcepath.toUri.toString, selection.sourceSet, version, _strings(options.head, "options"), _strings(options.head, "classpath"))
+      }
+    }
+    def _bsp_connection_(): Unit = {
+      val directory = root.resolve(".bsp")
+      if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(directory))
+        _stop("provisioned-bsp-connection-required", ScalaToolDisposition.Unavailable)
+      val files = Using.resource(Files.list(directory))(_.iterator().asScala.toVector)
+      if (files.size != 1 || !Files.isRegularFile(files.head, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(files.head))
+        _stop("ambiguous-or-linked-bsp-connection", ScalaToolDisposition.Ineligible)
+      if (Files.size(files.head) > 1024L * 1024L) _stop("bsp-connection-input-limit")
+      val value = parser.parse(Files.readString(files.head, UTF_8)).toOption.getOrElse(_stop("malformed-bsp-connection"))
+      val expected = declaration.bspExecutable.toVector.map(_.toString) ++ declaration.bspArguments
+      val languages = _strings(value, "languages")
+      if (_strings(value, "argv") != expected || !languages.contains("scala") || languages.distinct != languages ||
+        !languages.forall(Set("scala", "java"))) _stop("unprovisioned-existing-bsp-connection", ScalaToolDisposition.Ineligible)
+    }
+    def _edits_(value: Json): Vector[ScalaToolTextEdit] = {
+      if (!value.asObject.exists(_.keys.toSet.subsetOf(Set("changes", "documentChanges", "changeAnnotations")))) _stop("unsupported-edit-shape")
+      val changes = value.hcursor.downField("changes").focus.filterNot(_.isNull).map(_.asObject.getOrElse(_stop("invalid-edit-changes")))
+        .toVector.flatMap(_.toVector)
+      val documents = value.hcursor.get[Vector[Json]]("documentChanges").toOption.getOrElse(Vector.empty).map { entry =>
+        if (!entry.asObject.exists(_.keys.toSet == Set("textDocument", "edits"))) _stop("resource-operation-not-admitted", ScalaToolDisposition.Ineligible)
+        val document = entry.hcursor.downField("textDocument").focus.getOrElse(_stop("missing-edit-document"))
+        if (!document.hcursor.get[Option[Int]]("version").toOption.exists(_.forall(_ == 1))) _stop("stale-edit-version")
+        _text(document, "uri") -> Json.fromValues(_array(entry, "edits"))
+      }
+      val encoded = (changes ++ documents).flatMap { case (uri, edits) =>
+        val name = _name_(uri)
+        _source_(name)
+        edits.asArray.getOrElse(_stop("invalid-text-edits")).map { edit =>
+          _obj("path" -> _string(name.value), "sourceSha256" -> _string(target.workspace.sources.find(_.path == name).get.sha256),
+            "range" -> edit.hcursor.downField("range").focus.getOrElse(_stop("missing-edit-range")), "newText" -> _string(_text(edit, "newText")))
+        }
+      }
+      if (encoded.isEmpty) Vector.empty
+      else ScalaToolWire.decodeAction(target.workspace, _obj("title" -> _string("bounded edits"), "kind" -> Json.Null,
+        "edits" -> Json.fromValues(encoded)), Some(root)).map(_.edits).getOrElse(_stop("invalid-or-overlapping-text-edits"))
+    }
+    def _metals_(selection: MetalsCodeActionsTarget): ScalaToolObservation = {
+      _bsp_connection_()
+      val evidence = _project_(selection.selection)
+      project = Some(evidence)
+      _dialogue_(_command_("tool"), "shutdown", "exit") { rpc =>
+        val codeaction = _obj("codeActionLiteralSupport" -> _obj("codeActionKind" -> _obj("valueSet" -> _list(Vector("quickfix")))))
+        val initializeparams = _obj("processId" -> Json.fromLong(ProcessHandle.current().pid()),
+          "rootUri" -> _string(root.toUri.toString),
+          "workspaceFolders" -> Json.arr(_obj("uri" -> _string(root.toUri.toString), "name" -> _string("cncf-worktree"))),
+          "initializationOptions" -> _obj("statusBarProvider" -> _string("off"), "isHttpEnabled" -> Json.False),
+          "capabilities" -> _obj("general" -> _obj("positionEncodings" -> _list(Vector("utf-16"))),
+            "workspace" -> _obj("applyEdit" -> Json.False, "workspaceEdit" -> _obj("documentChanges" -> Json.True)),
+            "textDocument" -> _obj("codeAction" -> codeaction)))
+        val initialized = rpc.call("initialize", initializeparams)
+        val capabilities = initialized.hcursor.downField("capabilities")
+        if (!capabilities.get[String]("positionEncoding").toOption.forall(_ == "utf-16") ||
+          capabilities.downField("codeActionProvider").focus.forall(x => x.isNull || x == Json.False))
+          _stop("metals-capabilities-unavailable", ScalaToolDisposition.Unavailable)
+        val version = initialized.hcursor.downField("serverInfo").get[String]("version").toOption
+          .filter(_.nonEmpty).getOrElse(_stop("metals-version-unavailable", ScalaToolDisposition.Unavailable))
+        rpc.notify("initialized", Json.obj())
+        rpc.call("workspace/executeCommand", _obj("command" -> _string("build-connect"), "arguments" -> Json.arr()))
+        // build-connect can finish before this same LSP child publishes its target list.
+        // Only an empty valid list is transient; the already checked BSP association
+        // never authorizes a malformed, ambiguous or different LSP target list.
+        var ready = false
+        var attempts = 0
+        while (!ready && attempts < 240) {
+          val targets = rpc.call("workspace/executeCommand", _obj("command" -> _string("list-build-targets"), "arguments" -> Json.arr()))
+            .as[Vector[String]].toOption.filter(values => values.size <= 8192 && values.distinct == values &&
+              values.forall(value => value.nonEmpty && !value.exists(_.isControl)))
+            .getOrElse(_stop("metals-build-target-invalid", ScalaToolDisposition.Unavailable))
+          if (targets.nonEmpty) {
+            if (targets.count(_ == selection.selection.buildTarget) != 1)
+              _stop("metals-build-target-not-ready", ScalaToolDisposition.Unavailable)
+            ready = true
+          } else {
+            attempts += 1
+            // The process driver's independent deadline still covers polling and sleep.
+            if (attempts < 240) Thread.sleep(250L)
+          }
+        }
+        if (!ready) _stop("metals-build-target-not-ready", ScalaToolDisposition.Unavailable)
+        val uri = root.resolve(selection.selection.source.value).toUri.toString
+        rpc.notify("textDocument/didOpen", _obj("textDocument" -> _obj("uri" -> _string(uri), "languageId" -> _string("scala"),
+          "version" -> Json.fromInt(1), "text" -> _string(_source_(selection.selection.source)))))
+        val diagnostic = ScalaToolWire.input(target, declaration).hcursor.downField("diagnostic").focus.get
+          .mapObject(obj => io.circe.JsonObject.fromIterable(obj.toVector.filterNot(_._2.isNull)))
+        var matched = false
+        while (!matched) {
+          val publications = rpc.diagnostics.filter { value => _local_(_text(value, "uri")) == root.resolve(selection.selection.source.value).toRealPath() }
+          if (publications.nonEmpty) {
+            val publication = publications.last
+            if (!publication.hcursor.get[Option[Int]]("version").toOption.exists(_.forall(_ == 1))) _stop("stale-diagnostic-version", ScalaToolDisposition.Ineligible)
+            val matching = matchingDiagnostics(_array(publication, "diagnostics"), diagnostic)
+            if (matching.size > 1) _stop("diagnostic-not-current-or-ambiguous", ScalaToolDisposition.Ineligible)
+            matched = matching.size == 1
+          }
+          if (!matched) rpc.receiveNotification()
+        }
+        val raw = rpc.call("textDocument/codeAction", _obj("textDocument" -> _obj("uri" -> _string(uri)),
+          "range" -> diagnostic.hcursor.downField("range").focus.get,
+          "context" -> _obj("diagnostics" -> Json.arr(diagnostic), "only" -> _list(Vector("quickfix")))))
+        val actions = if (raw.isNull) Vector.empty else raw.asArray.map(_.toVector).getOrElse(_stop("invalid-code-actions"))
+        if (actions.size > 64) _stop("code-action-count-limit")
+        var unsupported = false
+        val proposed = actions.flatMap { original =>
+          if (original.hcursor.downField("disabled").focus.exists(x => !x.isNull && x != Json.False)) None
+          else {
+            val action = if (original.hcursor.downField("edit").focus.isEmpty && original.hcursor.downField("data").focus.nonEmpty)
+              rpc.call("codeAction/resolve", original) else original
+            action.hcursor.downField("edit").focus match {
+              case Some(edit) =>
+                val edits = _edits_(edit)
+                if (edits.isEmpty) None else Some(ScalaToolCodeAction(_text(action, "title"), action.hcursor.get[String]("kind").toOption, edits))
+              case _ => unsupported = true; None
+            }
+          }
+        }
+        val selected = proposed.filter(a => target.actionTitle.forall(_ == a.title))
+        if (proposed.isEmpty) ScalaToolObservation(if (unsupported) ScalaToolDisposition.Unavailable else ScalaToolDisposition.Empty,
+          if (unsupported) "command-only-actions-not-executed" else "no-code-actions", Some(version), project)
+        else if (selected.size != 1) ScalaToolObservation(ScalaToolDisposition.Unavailable, "action-selection-ambiguous-or-missing", Some(version), project, proposed)
+        else {
+          val outputs = selected.head.edits.groupBy(_.path).toVector.map { case (path, edits) =>
+            if (!target.authorizedPaths.contains(path)) _stop("edit-outside-authorized-paths", ScalaToolDisposition.Ineligible)
+            path -> ScalaToolWire.editedText(target.workspace, path, edits).getOrElse(_stop("invalid-edited-source"))
+          }
+          val changed = outputs.filter { case (path, text) => text != _source_(path) }
+          changed.foreach { case (path, text) => _write_(path, text) }
+          ScalaToolObservation(if (changed.isEmpty) ScalaToolDisposition.Empty else ScalaToolDisposition.Proposed,
+            if (changed.isEmpty) "selected-action-noop" else "applied-code-action", Some(version), project,
+            if (changed.isEmpty) Vector.empty else proposed)
+        }
+      }
+    }
+    def _semantic_(selection: ScalafixPreviewTarget): String = {
+      val selected = selection.semanticDb.getOrElse(_stop("semanticdb-required", ScalaToolDisposition.Ineligible))
+      val bytes = _take(ScalaToolWorkspaceSnapshot.readBoundedC(metadata.binding, selected.path, 16L * 1024L * 1024L))
+      if (ScalaToolWorkspaceSnapshot.sha256(bytes) != selected.sha256) _stop("stale-semanticdb-bytes", ScalaToolDisposition.Ineligible)
+      def _fields_(data: Vector[Byte]): Vector[(Int, Either[Long, Vector[Byte]])] = {
+        var index = 0
+        def _varint_(): Long = {
+          var value = 0L
+          var shift = 0
+          var more = true
+          while (more && shift < 70) {
+            if (index >= data.size) _stop("malformed-semanticdb")
+            val byte = data(index) & 255; index += 1
+            if (shift == 63 && (byte & 254) != 0) _stop("malformed-semanticdb")
+            value |= (byte & 127).toLong << shift
+            more = (byte & 128) != 0; shift += 7
+          }
+          if (more) _stop("malformed-semanticdb")
+          value
+        }
+        val result = Vector.newBuilder[(Int, Either[Long, Vector[Byte]])]
+        while (index < data.size) {
+          val key = _varint_()
+          if (key <= 0 || (key >>> 3) > Int.MaxValue) _stop("malformed-semanticdb")
+          val value = (key & 7).toInt match {
+            case 0 => Left(_varint_())
+            case kind @ (1 | 2 | 5) =>
+              val size = if (kind == 1) 8L else if (kind == 5) 4L else _varint_()
+              if (size < 0 || size > data.size - index) _stop("malformed-semanticdb")
+              val slice = data.slice(index, index + size.toInt); index += size.toInt
+              Right(slice)
+            case _ => _stop("malformed-semanticdb")
+          }
+          result += ((key >>> 3).toInt -> value)
+        }
+        result.result()
+      }
+      val text = _source_(selection.selection.source)
+      val md5 = MessageDigest.getInstance("MD5").digest(text.getBytes(UTF_8)).iterator.map(b => f"${b & 255}%02x").mkString
+      val documents = _fields_(bytes).collect { case (1, Right(data)) => _fields_(data) }
+      val matching = documents.filter { fields =>
+        if (fields.collect { case (1, value) => value } != Vector(Left(4L))) _stop("unsupported-semanticdb-schema", ScalaToolDisposition.Ineligible)
+        def _values_(field: Int): Vector[String] = fields.collect { case (`field`, Right(value)) =>
+          UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(value.toArray)).toString }
+        val uris = _values_(2)
+        if (uris.size != 1) _stop("semanticdb-document-uri")
+        // TextDocument URI is a project-relative URI, not an arbitrary filesystem path.
+        val uri = new java.net.URI(uris.head)
+        if (uri.isAbsolute || uri.getQuery != null || uri.getFragment != null) _stop("semanticdb-document-uri")
+        if (uri.getPath != selection.selection.source.value) false
+        else {
+          val texts = _values_(3)
+          val hashes = _values_(11)
+          if (texts.size > 1 || hashes.size > 1 || (texts.isEmpty && hashes.isEmpty) ||
+            texts.exists(_ != text) || hashes.exists(_.toLowerCase(java.util.Locale.ROOT) != md5))
+            _stop("stale-semanticdb-source", ScalaToolDisposition.Ineligible)
+          true
+        }
+      }
+      if (matching.size != 1) _stop("semanticdb-source-not-unique", ScalaToolDisposition.Ineligible)
+      val path = _take(metadata.binding.resolveRelativeC(selected.path))
+      val parts = path.iterator().asScala.map(_.toString).toVector
+      val marker = parts.indexOf("META-INF")
+      if (marker < 0 || parts.lift(marker + 1) != Some("semanticdb")) _stop("semanticdb-layout", ScalaToolDisposition.Ineligible)
+      path.getRoot.resolve(parts.take(marker).mkString(java.io.File.separator)).toString
+    }
+    def _fix_(selection: ScalafixPreviewTarget): ScalaToolObservation = {
+      val evidence = _project_(selection.selection)
+      project = Some(evidence)
+      val semantic = if (declaration.rules.find(_.identity == selection.rule).exists(_.semantic)) Some(_semantic_(selection)) else None
+      val protectedflags = Vector("--rules", "--files", "--scala-version", "--scalac-options", "--semanticdb-targetroots", "--classpath", "--stdout", "--check", "--test")
+      if (declaration.toolArguments.exists(a => protectedflags.exists(p => a == p || a.startsWith(p + "=")))) _stop("conflicting-provisioned-scalafix-options", ScalaToolDisposition.Ineligible)
+      val versionresult = _record_(_command_("version", Vector("--version")), None)
+      _complete_(versionresult)
+      val version = new String(versionresult.stdout.content.toArray, UTF_8).trim
+      if (version.isEmpty || version.length > 512 || version.exists(_.isControl)) _stop("scalafix-version-unavailable", ScalaToolDisposition.Unavailable)
+      val original = _source_(selection.selection.source)
+      val arguments = Vector("--rules", selection.rule, "--scala-version", evidence.scalaVersion,
+        "--files", root.resolve(selection.selection.source.value).toString) ++ evidence.compilerOptions.map("--scalac-options=" + _) ++
+        semantic.toVector.flatMap(path => Vector("--semanticdb-targetroots", path, "--classpath",
+          evidence.classpath.map(value => _take(ScalaToolLocalPaths.classpathC(value)).toString).mkString(java.io.File.pathSeparator)))
+      val result = _record_(_command_("tool", arguments), None)
+      _complete_(result)
+      val post = _take(ScalaToolWorkspaceSnapshot.readBoundedC(metadata.binding, selection.selection.source, 64L * 1024L * 1024L))
+      val text = UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(post.toArray)).toString
+      val changed = text != original
+      ScalaToolObservation(if (changed) ScalaToolDisposition.Proposed else ScalaToolDisposition.Empty, "direct-scalafix",
+        Some(version), project, files = Vector(ScalaToolFilePreview(selection.selection.source,
+          if (changed) "changed" else "unchanged", target.workspace.sources.find(_.path == selection.selection.source).get.sha256,
+          Option.when(changed)(text))), rule = Some(selection.rule))
+    }
+    def _format_(selection: ScalafmtPreviewTarget): ScalaToolObservation = {
+      val configuration = target.workspace.files.find(_.path == selection.configuration.value).get
+      val configpath = _take(metadata.binding.resolveRelativeC(selection.configuration))
+      val configbytes = _take(ScalaToolWorkspaceSnapshot.readBoundedC(metadata.binding, selection.configuration, 64L * 1024L * 1024L))
+      if (ScalaToolWorkspaceSnapshot.sha256(configbytes) != configuration.sha256) _stop("stale-formatter-configuration")
+      val protectedflags = Vector("--files", "--config", "--config-str", "--stdin", "--stdout", "--test", "--check", "--diff", "--mode", "--exclude", "--list", "--non-interactive", "--respect-project-filters", "--debug", "--version")
+      if (declaration.toolArguments.exists(a => protectedflags.exists(p => a == p || a.startsWith(p + "=")))) _stop("conflicting-provisioned-scalafmt-options", ScalaToolDisposition.Ineligible)
+      val versionresult = _record_(_command_("version", Vector("--version")), None)
+      _complete_(versionresult)
+      val versiontext = new String(versionresult.stdout.content.toArray, UTF_8)
+      val version = "scalafmt ([0-9][A-Za-z0-9.+-]*)\n".r.findFirstMatchIn(versiontext)
+        .filter(_.matched == versiontext).map(_.group(1)).getOrElse(_stop("formatter-cli-version-unavailable", ScalaToolDisposition.Unavailable))
+      // Attribute the actual CLI engine only when the captured effective configuration pins
+      // that same verified engine. Includes/external substitutions and a different dynamic
+      // engine require further evidence rather than an inferred version.
+      val includer = new com.typesafe.config.ConfigIncluder with com.typesafe.config.ConfigIncluderFile
+        with com.typesafe.config.ConfigIncluderURL with com.typesafe.config.ConfigIncluderClasspath {
+        def withFallback(fallback: com.typesafe.config.ConfigIncluder): com.typesafe.config.ConfigIncluder = this
+        def include(context: com.typesafe.config.ConfigIncludeContext, what: String): com.typesafe.config.ConfigObject = _stop("formatter-config-include-not-captured", ScalaToolDisposition.Ineligible)
+        def includeFile(context: com.typesafe.config.ConfigIncludeContext, file: java.io.File): com.typesafe.config.ConfigObject = _stop("formatter-config-include-not-captured", ScalaToolDisposition.Ineligible)
+        def includeURL(context: com.typesafe.config.ConfigIncludeContext, url: java.net.URL): com.typesafe.config.ConfigObject = _stop("formatter-config-include-not-captured", ScalaToolDisposition.Ineligible)
+        def includeResources(context: com.typesafe.config.ConfigIncludeContext, resource: String): com.typesafe.config.ConfigObject = _stop("formatter-config-include-not-captured", ScalaToolDisposition.Ineligible)
+      }
+      val settings = com.typesafe.config.ConfigFactory.parseString(new String(configbytes.toArray, UTF_8),
+        com.typesafe.config.ConfigParseOptions.defaults().setIncluder(includer))
+        .resolve(com.typesafe.config.ConfigResolveOptions.noSystem())
+      if (settings.getString("version") != version || settings.entrySet().asScala.exists(entry =>
+        entry.getKey.endsWith(".version") && entry.getValue.unwrapped() != version))
+        _stop("formatter-dynamic-engine-version-unverified", ScalaToolDisposition.Unavailable)
+      val configidentity = Some(configuration.sha256)
+      val nofiles = "Exception in thread \"main\" org.scalafmt.Error$NoMatchingFiles$: No files formatted/tested. Verify include/exclude filters and command line arguments."
+      val files = selection.files.map { path =>
+        val original = _source_(path)
+        val arguments = Vector("--stdout", "--respect-project-filters", "--config", configpath.toString,
+          root.resolve(path.value).toString)
+        val native = _record_(_command_("tool", arguments), None)
+        if (Vector(native.stdout, native.stderr).exists(c => c.truncated || c.content.size.toLong != c.byteCount)) _stop("incomplete-tool-capture")
+        val output = UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(native.stdout.content.toArray)).toString
+        val diagnostics = UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(native.stderr.content.toArray)).toString
+        _take(ScalaToolWorkspaceSnapshot.verifyC(target.workspace))
+        val errlines = diagnostics.linesIterator.toVector
+        val excluded = native.termination == ProcessExecutionTermination.Exited(1) && output.isEmpty &&
+          errlines.headOption.contains(nofiles) && errlines.drop(1).forall(line => line.startsWith("\tat ") || line.isEmpty)
+        val parseerror = native.termination == ProcessExecutionTermination.Exited(2) && output.isEmpty &&
+          errlines.exists(line => line.startsWith(root.resolve(path.value).toString + ":") && line.contains("error: [dialect "))
+        val hash = target.workspace.sources.find(_.path == path).get.sha256
+        if (excluded) ScalaToolFilePreview(path, "excluded", hash, None)
+        else if (parseerror) ScalaToolFilePreview(path, "parse-error", hash, None)
+        else {
+          _complete_(native)
+          val changed = output != original
+          ScalaToolFilePreview(path, if (changed) "changed" else "unchanged", hash, Option.when(changed)(output))
+        }
+      }
+      if (files.exists(_.disposition == "parse-error"))
+        ScalaToolObservation(ScalaToolDisposition.Failed, "formatter-parse-error", Some(version), files = files, configurationSha256 = configidentity)
+      else {
+        val changes = files.filter(_.disposition == "changed")
+        if (changes.nonEmpty) {
+          _take(ScalaToolWorkspaceSnapshot.verifyC(target.workspace))
+          val written = _record_(_command_("tool", Vector("--respect-project-filters", "--config", configpath.toString) ++
+            changes.map(file => root.resolve(file.path.value).toString)), None)
+          _complete_(written)
+          changes.foreach { file =>
+            val bytes = _take(ScalaToolWorkspaceSnapshot.readBoundedC(metadata.binding, file.path, 64L * 1024L * 1024L))
+            if (bytes != file.proposedText.get.getBytes(UTF_8).toVector) _stop("formatter-postimage-disagrees-with-selected-output")
+          }
+        }
+        ScalaToolObservation(if (changes.nonEmpty) ScalaToolDisposition.Proposed else ScalaToolDisposition.Empty,
+          "direct-scalafmt", Some(version), files = files, configurationSha256 = configidentity)
+      }
+    }
+
+    try {
+      observed = target.tool match {
+        case value: MetalsCodeActionsTarget => _metals_(value)
+        case value: ScalafixPreviewTarget => _fix_(value)
+        case value: ScalafmtPreviewTarget => _format_(value)
+        case _ => _stop("unsupported-application-target")
+      }
+    } catch {
+      case stop: Stop =>
+        failure = stop.causeConclusion.orElse(Some(Conclusion.from(stop)))
+        observed = ScalaToolObservation(stop.disposition, stop.reason, project = project)
+      case NonFatal(e) =>
+        failure = Some(Conclusion.from(e))
+        observed = ScalaToolObservation(ScalaToolDisposition.Failed, "direct-tool-protocol-failure", project = project)
+    }
+    // Always observe actual partial effects, including nonzero, interrupted and malformed-output cases.
+    if (receipts.lastOption.exists(_.termination == ProcessExecutionTermination.TimedOut) &&
+      observed.reason == "process-transport-or-admission-failure")
+      observed = observed.copy(disposition = ScalaToolDisposition.TimedOut, reason = "tool-protocol-timeout")
+    val effects = ScalaToolEffects.observe(target, operation)
+    val finaleffects = if (executionuncertain || receipts.exists(_.termination == ProcessExecutionTermination.TerminationUnconfirmed)) {
+      new ScalaToolEffectReceipt(target, operation, effects.changes, false, effects.binding, effects.unobservedFiles)
+    } else {
+      effects
+    }
+    if (!finaleffects.complete || !ScalaToolEffects.corresponds(finaleffects, observed))
+      observed = observed.copy(disposition = ScalaToolDisposition.Unverified, reason = "tool-result-does-not-match-observed-effect")
+    val failures = failure.toVector ++ protocolfailure.toVector
+    val conclusion = failures.reduceOption(_ ++ _).getOrElse(Conclusion.from(new IllegalStateException("No tool process started")))
+    if (executionuncertain) Consequence.success(ScalaToolExecutionAttempt.UncertainEffects(
+      target, operation, conclusion, finaleffects, receipts.toVector))
+    else if (receipts.isEmpty) Consequence.Failure(conclusion)
+    else Consequence.success(ScalaToolExecutionAttempt.Observed(new ScalaToolAppliedExecutionResult(
+      target, operation, receipts.last, observed, finaleffects, receipts.toVector, failures.reduceOption(_ ++ _))))
+  }
+
+  /** Framing and server requests are owned by this consumer, never by the generic driver. */
+  private final class Rpc(channel: ProcessExecutionDialogue, parser: JawnParser, outputlimit: Long, inputlimit: Long) {
+    private var _buffer = Vector.empty[Byte]
+    private var _identity = 0
+    private var _total = 0L
+    private var _notifications = 0
+    private var _diagnostics = Vector.empty[Json]
+    def diagnostics: Vector[Json] = _diagnostics
+    private def _send(value: Json): Unit = {
+      val bytes = value.mapObject(_.add("jsonrpc", Json.fromString("2.0"))).noSpaces.getBytes(UTF_8).toVector
+      if (bytes.size > inputlimit) _stop("rpc-input-limit")
+      val header = s"Content-Length: ${bytes.size}\r\n\r\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII).toVector
+      _take(channel.writeC(header ++ bytes))
+    }
+    def notify(method: String, params: Json): Unit = _send(Json.obj("method" -> Json.fromString(method), "params" -> params))
+    private def _more(): Unit = {
+      val bytes = _take(channel.readC(8192))
+      if (bytes.isEmpty) _stop("rpc-eof")
+      _total += bytes.size
+      if (_total > outputlimit) _stop("rpc-output-limit")
+      _buffer ++= bytes
+    }
+    private def _message(): Json = {
+      val delimiter = Vector[Byte](13, 10, 13, 10)
+      var end = _buffer.indexOfSlice(delimiter)
+      while (end < 0) {
+        if (_buffer.size > 8192) _stop("rpc-header-limit")
+        _more(); end = _buffer.indexOfSlice(delimiter)
+      }
+      if (end > 8192) _stop("rpc-header-limit")
+      val header = new String(_buffer.take(end).toArray, java.nio.charset.StandardCharsets.US_ASCII)
+      val headers = header.split("\r\n").toVector
+      val lengths = headers.filter(_.toLowerCase(java.util.Locale.ROOT).startsWith("content-length:"))
+      if (lengths.size != 1 || headers.exists(line => !line.contains(":"))) _stop("rpc-header")
+      val size = lengths.head.drop(lengths.head.indexOf(':') + 1).trim.toLongOption
+        .filter(x => x > 0 && x <= outputlimit && x <= Int.MaxValue).getOrElse(_stop("rpc-frame-limit")).toInt
+      _buffer = _buffer.drop(end + 4)
+      while (_buffer.size < size) _more()
+      val bytes = _buffer.take(size); _buffer = _buffer.drop(size)
+      val text = UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes.toArray)).toString
+      val value = parser.parse(text).toOption.getOrElse(_stop("malformed-rpc-json"))
+      if (!value.hcursor.get[String]("jsonrpc").toOption.contains("2.0") || value.asObject.isEmpty) _stop("rpc-envelope")
+      value
+    }
+    private def _notification(value: Json): Unit = {
+      _notifications += 1
+      if (_notifications > 16384) _stop("rpc-notification-limit")
+      val method = _text(value, "method")
+      val params = value.hcursor.downField("params").focus.getOrElse(Json.Null)
+      if (method == "textDocument/publishDiagnostics") {
+        val uri = _text(params, "uri")
+        _diagnostics = _diagnostics.filterNot(_.hcursor.get[String]("uri").toOption.contains(uri)) :+ params
+      }
+      value.hcursor.downField("id").focus.foreach { id =>
+        val result = method match {
+          case "workspace/applyEdit" => Json.obj("applied" -> Json.False, "failureReason" -> Json.fromString("runtime selects explicit edits only"))
+          case "workspace/configuration" => Json.fromValues(params.hcursor.get[Vector[Json]]("items").toOption.getOrElse(Vector.empty).map(_ => Json.obj()))
+          case _ => Json.Null
+        }
+        _send(Json.obj("id" -> id, "result" -> result))
+      }
+    }
+    def receiveNotification(): Unit = {
+      val value = _message()
+      if (value.hcursor.downField("method").focus.isEmpty) _stop("unexpected-rpc-response")
+      _notification(value)
+    }
+    def call(method: String, params: Json): Json = {
+      _identity += 1
+      val id = _identity
+      _send(Json.obj("id" -> Json.fromInt(id), "method" -> Json.fromString(method), "params" -> params))
+      var answer = Option.empty[Json]
+      while (answer.isEmpty) {
+        val value = _message()
+        if (value.hcursor.downField("method").focus.nonEmpty) _notification(value)
+        else {
+          if (!value.hcursor.get[Int]("id").toOption.contains(id)) _stop("crossed-rpc-response")
+          if (value.hcursor.downField("error").focus.nonEmpty) _stop("rpc-operation-unavailable", ScalaToolDisposition.Unavailable)
+          answer = Some(value.hcursor.downField("result").focus.getOrElse(_stop("missing-rpc-result")))
+        }
+      }
+      answer.get
+    }
+  }
+}
+
+
+/** Local BSP URI interpretation; missing directory declarations are never membership evidence. */
+private[cncf] object ScalaToolLocalPaths {
+  private def _uri_path(value: String): Path = {
+    val uri = new java.net.URI(value)
+    if (uri.getScheme != "file" || Option(uri.getAuthority).exists(_ != "localhost") ||
+      uri.getQuery != null || uri.getFragment != null || uri.getPath == null || uri.getPath.isEmpty)
+      throw new IllegalArgumentException("Nonlocal or malformed file URI")
+    val path = Path.of(uri.getPath)
+    if (!path.isAbsolute || path.normalize() != path) throw new IllegalArgumentException("Noncanonical absolute file URI")
+    path
+  }
+
+  def sourceC(root: Path, uri: String, directory: Boolean): Consequence[Option[Path]] = try {
+    val path = _uri_path(uri)
+    if (!path.startsWith(root) || Files.isSymbolicLink(root) || !Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS))
+      throw new IllegalArgumentException("Source URI outside the admitted physical root")
+    var current = root
+    val parts = root.relativize(path).iterator().asScala.toVector
+    var missing = false
+    parts.zipWithIndex.foreach { case (part, index) =>
+      current = current.resolve(part)
+      if (Files.isSymbolicLink(current)) throw new IllegalArgumentException("Linked source URI")
+      if (Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
+        if (missing || !current.toRealPath().startsWith(root) ||
+          (index < parts.size - 1 && !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)))
+          throw new IllegalArgumentException("Invalid existing source ancestor")
+      } else if (Files.notExists(current, LinkOption.NOFOLLOW_LINKS)) missing = true
+      else throw new IllegalArgumentException("Unknown source ancestor state")
+    }
+    if (missing) {
+      if (directory) Consequence.success(None)
+      else Consequence.configurationInvalid("BSP source file is unavailable")
+    } else if (directory && !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS))
+      Consequence.configurationInvalid("BSP directory declaration names a non-directory")
+    else Consequence.success(Some(path.toRealPath()))
+  } catch { case NonFatal(_) => Consequence.configurationInvalid("BSP source URI is malformed, linked, foreign or unavailable") }
+
+  /** Classpath dependencies may be outside the workspace, but CLI list separators cannot be embedded. */
+  def classpathC(value: String): Consequence[Path] = try {
+    if (value == null || value.isEmpty || value.exists(_.isControl)) throw new IllegalArgumentException("Invalid classpath input")
+    val path = if (value.startsWith("file:")) _uri_path(value) else {
+      val candidate = Path.of(value)
+      if (!candidate.isAbsolute || candidate.normalize() != candidate) throw new IllegalArgumentException("Nonlocal classpath input")
+      candidate
+    }
+    val actual = path.toRealPath()
+    if (path.toString.contains(java.io.File.pathSeparator) || actual.toString.contains(java.io.File.pathSeparator))
+      throw new IllegalArgumentException("Ambiguous classpath separator")
+    Consequence.success(actual)
+  } catch { case NonFatal(_) => Consequence.configurationInvalid("BSP classpath requires an unambiguous available absolute local path") }
 }

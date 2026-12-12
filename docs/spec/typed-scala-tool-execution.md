@@ -1,16 +1,180 @@
 # Typed Scala tool execution
 
-Status: implementation candidate for `P34-CNCF-SCALA-TOOL-DSL`. Executable
+Status: implementation candidate for `P34-CNCF-SCALA-TOOL-WORKTREE-APPLY`. Executable
 specifications describe the contract; real-tool qualification and normal
 acceptance require the owning runtime's retained results.
 
-Scala tool previews need the selected project's build model and source, while
-the consumer retains responsibility for selecting a remedy and applying edits.
-The typed operations bind an admitted physical workspace and an immutable
-source/configuration snapshot. They execute in a fresh project mirror under
-the ordinary Process Execution and UnitOfWork lifecycle.
+Typed Scala tools bind the selected project's build model, actual workspace
+and source version. The consumer selects an operation and its authorized Scala
+paths. CNCF applies that selected operation in the admitted development
+worktree and returns the observed filesystem effect. The consumer owns Compile
+or TestCompile on those bytes and decides whether to adopt or restore them.
 
-## Public component operations
+The separately granted preview operations continue to execute in confined
+project mirrors. Their grants and packaged compatibility recipes confer no
+worktree write authority.
+
+## Incomplete execution and effect evidence
+
+Use the application `_attempt` operations when retaining uncertain effects.
+`ScalaToolExecutionAttempt.UncertainEffects` carries the runtime-owned incomplete
+`effectReceipt`, the conclusion and only genuinely observed `processReceipts`.
+In particular, an invoked first process with no terminal evidence has an empty
+process-receipt vector; it is never represented as a synthetic terminal result.
+The non-attempt result API remains a failure when no native result is available.
+
+An incomplete inventory still records individually observable modifications and
+deletions using the same unified delta and original bytes as complete capture.
+`effectReceipt.unobservedFiles` retains known preimages whose current state
+could not be read. Such entries do not assert deletion. An incomplete receipt
+refuses restoration, preserving the actual source for caller disposition.
+
+Metals deduplicates completely JSON-equal diagnostic entries only inside the
+same already selected URI/version publication. Distinct complete diagnostics
+remain ambiguous, even if both match the requested subset of fields. This does
+not merge publications, relax BSP connection checks or authorize generated
+project configuration changes outside the selected source paths.
+
+## Direct worktree application
+
+The application contract uses explicit `metals-apply`, `scalafix-apply` and
+`scalafmt-apply` operations in the existing V10 `scalaToolPrograms` array.
+Each requires its own component process capability grant and the same actual
+component's `Manage` workspace grant. A preview declaration never matches an
+application operation. Tagged definitions remain inaccessible to generic
+Process execution. The ordinary host codec performs these checks.
+
+Use `ScalaToolApplyTarget(tool, authorizedPaths, actionTitle)` to wrap the
+existing typed tool target. `authorizedPaths` is a nonempty, distinct bounded
+vector of captured regular Scala files. Scalafix admits exactly its selected
+source; Scalafmt admits exactly its selected files. Metals permits edits only
+to these paths. Its optional `actionTitle` selects an exact action title; a
+missing title is usable only when there is one applicable action. Ambiguity
+returns the diagnostic and available actions without applying any of them.
+
+The public DSL and UoW operations are:
+
+```scala
+metals_apply(application)          // ScalaToolOperation.MetalsApply
+scalafix_apply(application)        // ScalaToolOperation.ScalafixApply
+scalafmt_apply(application)        // ScalaToolOperation.ScalafmtApply
+// ExecUowM[ScalaToolExecutionResult], with corresponding _attempt methods
+scala_tool_restore(effectReceipt)  // ExecUowM[ScalaToolRestorationResult]
+```
+
+All three use `UnitOfWorkOp.ScalaToolExec` / `ScalaToolExecAttempt` with an
+explicit application operation. Restoration is the separate
+`UnitOfWorkOp.ScalaToolRestore`. Construction performs no effect. For example:
+
+```scala
+for {
+  reference <- scala_tool_bind(ScalaToolWorkspaceTarget(workspaceId, candidate))
+  result <- metals_apply(ScalaToolApplyTarget(
+    MetalsCodeActionsTarget(reference, profile,
+      ScalaToolProjectSelection(source, targetName, ScalaToolSourceSet.Main), diagnostic),
+    Vector(source), actionTitle = Some("Import 'scala.concurrent.Future'")))
+} yield result
+```
+
+The root and inventory are rechecked at admission and immediately before the
+managed process starts. A crossed or reconstructed binding, stale source
+snapshot or malformed diagnostic refuses before the write operation launches.
+Metals waits for a current matching published diagnostic, verifies its target
+and source association, and applies only a single selected text-edit action to
+the matching preimages. It never executes an action command. UTF-16 positions,
+overlap checks and document version checks remain enforced. Scalafix invokes
+the explicitly admitted rule in write mode with the observed compiler binary
+version, options and required current SemanticDB. SemanticDB MD5 is field 11
+of the real TextDocument schema. Scalafmt obtains the engine result with
+project filters and per-path configuration and writes only eligible changes.
+
+Application launches the provisioned tools directly through the existing JVM
+Process Execution driver in the admitted worktree. It requires no Python,
+source mirror, wrapper launcher or `sandbox-exec`. `pythonExecutable` and
+`sandboxExecutable` are optional deprecated application fields; old declarations
+remain readable, and these fields never select or inspect an application
+executable. Preview declarations retain their existing bridge and confinement.
+Tools and BSP retain fixed host-provisioned identities, finite limits and the
+host environment. sbt owns its internal socket placement and cleanup. The DSL
+does not set IPC directories or JVM temporary-directory options. Normal project
+outputs may appear under the existing omitted generated roots; this route does
+not provide an OS sandbox around trusted project initialization.
+
+Metals and BSP use the common bounded process dialogue. The generic driver
+exchanges bytes with each same live process; the Scala tool consumer owns
+LSP/BSP framing, notifications, target/source association and action selection.
+A sole regular `.bsp` connection with exactly the admitted BSP argv must be
+provisioned before the workspace snapshot is bound. Foreign, linked or
+ambiguous connections refuse. The operation never creates a hidden connection
+or clears existing metadata. Source association compares canonical local paths,
+rejecting malformed, foreign and linked source URIs. A primary protocol refusal
+remains distinct from subsequent shutdown failure.
+
+After `build-connect`, an empty valid Metals target list can represent pending
+asynchronous readiness. The same child is queried at most 240 times, with
+250 ms between empty replies, within its existing process deadline. A malformed
+or duplicate list, or a nonempty list missing the selected BSP-verified target,
+refuses immediately. Readiness polling neither reconnects nor replaces the
+child, and timeout keeps the actual driver termination and cleanup evidence.
+
+Scalafix runs its official CLI with the selected rule and source and the
+observed BSP compiler version/options, classpath and current SemanticDB. Its
+version invocation and actual rule invocation retain separate process receipts.
+Scalafmt uses its official CLI main, explicitly provisioned by the host. A
+read-only `--stdout` invocation for each selected file applies the real project
+filters and path settings. Exact official exclusion and attributable parse
+error output are distinguished from successful formatted bytes. Changed bytes
+are then written by one ordinary CLI invocation and compared with those
+outputs. Unchanged bytes alone never establish exclusion. Engine attribution
+currently requires captured HOCON to pin the verified CLI engine version;
+includes, external substitutions and a differing nested/dynamic version refuse
+pending additional evidence. Ordinary path-specific formatting settings remain
+owned by Scalafmt. A version string from another dynamic engine is not inferred.
+
+Root shared instruction links `AGENT.md`, `AGENTS.md` and `RULE.md` are skipped
+only when their link text is the conventional `ai/directive/core/...` target.
+Their targets are never followed or supplied as tool source input. Other
+source links remain rejected. Existing candidate guards retain their meaning;
+an immutable candidate guard that rejects changed source is not relaxed by
+this API. The candidate label itself remains consumer-supplied provenance.
+
+`ScalaToolExecutionResult.effectReceipt` retains an opaque runtime-owned
+receipt for application operations. Each changed path has exact original
+bytes, original SHA-256, a full-file unified diff with a hunk, and its observed
+post-application SHA-256. The receipt is collected from disk independently of
+the tool's claim and retained even when terminal evidence reports failure,
+timeout or interruption. Out-of-scope deltas, incomplete inventory and
+unconfirmed termination mark it incomplete. The process receipt preserves the
+actual direct process termination, captures and elapsed time.
+`processReceipts` retains every BSP, version, read-only selection and write
+process separately. `protocolFailure` preserves protocol and cleanup conclusions
+without changing a native process result into a synthesized tool receipt.
+A tool's proposed output must correspond to the observed postimage before
+its successful application observation is admitted. An empty result has no
+observed source changes.
+
+Restoration requires the same current physical binding, component `Manage`
+grant and original tool's application capability. It prechecks all recorded
+postimage hashes before any write. A mismatch returns `Conflict` and preserves
+later edits; incomplete evidence returns `Uncertain`. During restoration each
+regular file is opened without following a link and its identity and current
+hash are checked again before restoring the original bytes. Readback verifies
+the restored hash. Partial restoration and uncertainty remain explicit. There
+is no automatic rollback. The opaque receipt and workspace reference are
+in-process objects; a reconstructed context cannot substitute a newly forged
+receipt or acquire write authority from serialized preview evidence.
+
+`ScalaToolApplicationLiveSpec` is an explicitly selected Slow suite using
+`CNCF_SCALA_TOOL_APPLY_FIXTURE`. It retains separate Metals, Scalafix and
+Scalafmt milestones under `target/scala-tool-apply-live-spec/`, with ordinary
+V10 admission, actual captures, original bytes, diffs, hashes and restoration
+results. The fixture contains the existing live-preview fields plus
+`semanticSource`, semantic diagnostic fields and `semanticDb`; optional
+`metalsActionTitle` selects an exact title. Both roots must be marked harmless
+Git worktrees beneath `target/`. Authored specifications are not live execution
+or acceptance evidence.
+
+## Preview component operations
 
 `Behavior` and `ActionCall` expose these protected DSL methods:
 
@@ -185,8 +349,9 @@ mirror does not claim original Git state. Effective configuration bytes and
 their includes remain in the retained source snapshot; the consumer must keep
 that input evidence alongside the observation.
 
-The consumer owns rule selection, edit admission/application, recompilation,
-review and Phase progression. A tool proposal is not validation acceptance.
+For preview operations, the consumer owns rule selection, edit admission and
+application. For both routes it owns recompilation, review and Phase
+progression. A tool observation is not validation acceptance.
 
 ## Executable specifications and live qualification
 

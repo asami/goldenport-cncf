@@ -10,7 +10,7 @@ import org.goldenport.cncf.workspace.{WorkspaceBinding, WorkspaceExecutionAdmiss
  *  version Jul. 22, 2026
  *  version Oct. 28, 2026
  *  version Nov. 20, 2026
- * @version Dec. 11, 2026
+ * @version Dec. 12, 2026
  * @author  ASAMI, Tomoharu
  */
 final case class ProcessCapabilityId private (value: String) {
@@ -1006,6 +1006,15 @@ final class ProcessExecutionAdmission private (
     result <- policy.resolveScalaToolC(narrowed, grant)
   } yield result
 
+  private[cncf] def authorizeScalaToolRestoreC(scope: ScopeContext, binding: WorkspaceBinding,
+    target: ScalaToolTarget, operation: ScalaToolOperation): Consequence[Unit] = for {
+    owner <- WorkspaceExecutionAdmission.componentIdC(scope)
+    admission <- componentadmissions.flatMap(_.get(owner)).map(Consequence.success).getOrElse(
+      Consequence.argumentPolicyViolation("scalaTool", "scala-tool.execution.component-grant", "actual component capability grant", "unapproved"))
+    definition <- policy.scalaToolDefinitionC(binding, target.profile, operation)
+    _ <- admission._grant_c(definition.capability)
+  } yield ()
+
   /** Semantic admission requires actual component grants, including for single-scope test services. */
   private[cncf] def admitFlutterForScopeC(scope: ScopeContext, binding: WorkspaceBinding,
     target: FlutterTarget, operation: FlutterOperation): Consequence[ResolvedProcessExecution] = for {
@@ -1365,7 +1374,8 @@ final class ProcessExecutionPolicy private (
   private[processexecution] def resolveScalaToolC(definition: ProcessProgramDefinition,
     grant: ProcessExecutionGrant): Consequence[ResolvedProcessExecution] =
     _resolve_c(ProcessExecutionRequest(definition.capability,
-      input = ProcessExecutionInput.Bytes(definition._scala_tool_metadata.get.input)), grant, definition)
+      input = if (definition._scala_tool_metadata.get.declaration.operation.isApplication) ProcessExecutionInput.Empty
+        else ProcessExecutionInput.Bytes(definition._scala_tool_metadata.get.input)), grant, definition)
 
   private[processexecution] def flutterDefinitionC(binding: WorkspaceBinding, profile: String,
     operation: FlutterOperation): Consequence[ProcessProgramDefinition] = {
@@ -1546,3 +1556,19 @@ final case class ProcessExecutionResult(
   elapsedMillis: Long,
   safeProgramIdentity: String
 )
+
+/** Byte transport only. Consumers own framing; no Process, stream, executable or path escapes. */
+trait ProcessExecutionDialogue {
+  def writeC(bytes: Vector[Byte]): Consequence[Unit]
+  /** At most maximumBytes, empty only at observed EOF. */
+  def readC(maximumBytes: Int): Consequence[Vector[Byte]]
+  def closeInputC: Consequence[Unit]
+}
+trait ProcessExecutionDialogueHandle extends ProcessExecutionHandle with ProcessExecutionDialogue
+/** Opt-in extension: existing drivers remain binary/source compatible and unsupported. */
+trait ProcessExecutionDialogueDriver extends ProcessExecutionDriver {
+  def startDialogueC(execution: ResolvedProcessExecution,
+    workArea: ProcessExecutionWorkArea): Consequence[ProcessExecutionDialogueHandle]
+}
+final case class ProcessExecutionDialogueResult(processResult: ProcessExecutionResult,
+  protocolFailure: Option[org.goldenport.Conclusion])

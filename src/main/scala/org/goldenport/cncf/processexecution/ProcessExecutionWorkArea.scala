@@ -8,7 +8,7 @@ import org.goldenport.cncf.workarea.WorkAreaSpace
 
 /*
  * @since   Jul. 17, 2026
- * @version Jul. 17, 2026
+ * @version Dec. 12, 2026
  * @author  ASAMI, Tomoharu
  */
 /**
@@ -20,6 +20,19 @@ final class ProcessExecutionWorkArea private[processexecution] (
   private val _root: Path
 ) extends AutoCloseable {
   private var _closed = false
+  private var _scala_tool_socket_root = Option.empty[Path]
+
+  /** Short Unix socket root, owned and removed by this invocation's UoW resource. */
+  private[cncf] def scalaToolSocketRootC: Consequence[Path] = synchronized {
+    if (_closed) Consequence.serviceUnavailable("Scala tool WorkArea has closed")
+    else _scala_tool_socket_root.map(Consequence.success).getOrElse {
+      try {
+        val path = Files.createTempDirectory(java.nio.file.Paths.get("/tmp").toRealPath(), "cncf-st-")
+        _scala_tool_socket_root = Some(path)
+        Consequence.success(path)
+      } catch { case NonFatal(_) => Consequence.serviceUnavailable("Scala tool socket scratch unavailable") }
+    }
+  }
 
   def root: Path = _root
 
@@ -162,8 +175,9 @@ final class ProcessExecutionWorkArea private[processexecution] (
     if (!_closed) {
       _closed = true
       try {
-        if (Files.exists(_root, LinkOption.NOFOLLOW_LINKS))
-          Files.walkFileTree(_root, new SimpleFileVisitor[Path] {
+        (_scala_tool_socket_root.toVector :+ _root).foreach { root =>
+        if (Files.exists(root, LinkOption.NOFOLLOW_LINKS))
+          Files.walkFileTree(root, new SimpleFileVisitor[Path] {
             override def visitFile(file: Path, attributes: BasicFileAttributes): FileVisitResult = {
               Files.deleteIfExists(file)
               FileVisitResult.CONTINUE
@@ -175,6 +189,7 @@ final class ProcessExecutionWorkArea private[processexecution] (
               FileVisitResult.CONTINUE
             }
           })
+        }
       } catch {
         case NonFatal(e) =>
           _closed = false

@@ -8,7 +8,7 @@ package org.goldenport.cncf.unitofwork
  *  version Oct. 27, 2026
  *  version Oct. 29, 2026
  *  version Nov. 21, 2026
- * @version Dec. 11, 2026
+ * @version Dec. 12, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cncf] enum UnitOfWorkEffectClass {
@@ -34,10 +34,12 @@ private[cncf] object UnitOfWorkOperationClassifier {
           UnitOfWorkOp.HttpPutBag(_, _, _, _) |
           UnitOfWorkOp.ShellCommandExec(_) |
           UnitOfWorkOp.ProcessExec(_) |
+          UnitOfWorkOp.ProcessDialogue(_, _) |
           UnitOfWorkOp.ValidationCheckExec(_, _) |
           UnitOfWorkOp.ValidationCheckExecAttempt(_, _) |
           UnitOfWorkOp.SbtExec(_, _) |
           UnitOfWorkOp.SbtExecAttempt(_, _) |
+          UnitOfWorkOp.ScalaToolRestore(_) |
           UnitOfWorkOp.ScalaToolBind(_) |
           UnitOfWorkOp.ScalaToolExec(_, _) |
           UnitOfWorkOp.ScalaToolExecAttempt(_, _) |
