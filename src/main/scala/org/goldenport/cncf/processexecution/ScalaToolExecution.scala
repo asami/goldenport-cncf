@@ -2056,8 +2056,16 @@ private[cncf] object ScalaToolApplication {
         val diagnostics = UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(native.stderr.content.toArray)).toString
         _take(ScalaToolWorkspaceSnapshot.verifyC(target.workspace))
         val errlines = diagnostics.linesIterator.toVector
+        // JDK 25 can prepend this Scala LazyVals warning to the exact Scalafmt exclusion diagnostic.
+        val formatterlines = errlines.take(4) match {
+          case Vector("WARNING: A terminally deprecated method in sun.misc.Unsafe has been called", caller,
+              "WARNING: Please consider reporting this to the maintainers of class scala.runtime.LazyVals$",
+              "WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release")
+              if caller.startsWith("WARNING: sun.misc.Unsafe::objectFieldOffset has been called by scala.runtime.LazyVals$ (file:") && caller.endsWith(".jar)") => errlines.drop(4)
+          case _ => errlines
+        }
         val excluded = native.termination == ProcessExecutionTermination.Exited(1) && output.isEmpty &&
-          errlines.headOption.contains(nofiles) && errlines.drop(1).forall(line => line.startsWith("\tat ") || line.isEmpty)
+          formatterlines.headOption.contains(nofiles) && formatterlines.drop(1).forall(line => line.startsWith("\tat ") || line.isEmpty)
         val parseerror = native.termination == ProcessExecutionTermination.Exited(2) && output.isEmpty &&
           errlines.exists(line => line.startsWith(root.resolve(path.value).toString + ":") && line.contains("error: [dialect "))
         val hash = target.workspace.sources.find(_.path == path).get.sha256

@@ -131,6 +131,13 @@ it is a **scale-later, not scale-first** strategy.
 
 ---
 
+> **Classification revision proposal (2026-12-07):** The older resource/task
+> shorthand below describes the memory strategy, not the proposed public
+> vocabulary. The [Entity classification proposal](../notes/entity-classification-and-event-boundaries-proposal.md)
+> uses one six-value axis and retains the former execution-unit kind only for
+> internal compatibility. Kind, business state and Working Set policy are
+> separate. This reference does not change the implemented defaults.
+
 ## 7. Entity Classification for Memory Strategy
 
 To make memory usage explicit at the *model level*,
