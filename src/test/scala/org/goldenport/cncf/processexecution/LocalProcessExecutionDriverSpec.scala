@@ -24,7 +24,8 @@ import org.scalatest.wordspec.AnyWordSpec
  *
  * @since   Jul. 17, 2026
  *  version Jul. 30, 2026
- * @version Oct. 24, 2026
+ *  version Oct. 24, 2026
+ * @version Dec. 12, 2026
  * @author  ASAMI, Tomoharu
  */
 final class LocalProcessExecutionDriverSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -1338,4 +1339,351 @@ wait
 
   private def _text(capture: ProcessExecutionCapture): String =
     new String(capture.content.toArray, "UTF-8")
+}
+
+/** Same-invocation capture semantics; synthetic reporter records never claim a real sbt execution.
+ * @since   Dec. 12, 2026
+ * @version Dec. 12, 2026
+ */
+final class SbtCompilerEvidenceSpec extends AnyWordSpec with Matchers with GivenWhenThen {
+  import SbtCompilerEvidenceSpec.*
+
+  "Same-invocation compiler evidence" should {
+    "preserve legacy fixed arguments unless compiler evidence is explicitly requested" in _with_fixture { fixture =>
+      Given("an admitted fixed Compile and its legacy empty request")
+      val original = fixture.execution
+      When("ordinary and opted-in preparation select the same admitted operation")
+      val ordinary = SbtCompilerCapture.prepareC(original, false).toOption.get
+      val selected = SbtCompilerCapture.prepareC(original, true).toOption.get
+      Then("ordinary execution is identical and opted-in capture retains the final task, grant, limits and workspace")
+      ordinary shouldBe original
+      val arguments = selected.effectiveArguments
+      arguments.dropRight(3) shouldBe original.effectiveArguments.dropRight(1)
+      arguments.last shouldBe "compile"
+      arguments.takeRight(2).head shouldBe "cncfCaptureCompilerInputs"
+      val registration = arguments.takeRight(3).head
+      registration should startWith("set Global / commands += Command.command(\"cncfCaptureCompilerInputs\")")
+      registration.sliding("extracted.appendWithSession(settings, state)".length)
+        .count(_ == "extracted.appendWithSession(settings, state)") shouldBe 1
+      registration should include("(ref / Compile / compile / compileInputs) ~=")
+      registration should include("(ref / Test / compile / compileInputs) ~=")
+      registration should include("} ++ extracted.structure.allProjectRefs.map")
+      arguments.count(_.startsWith("set Global / commands")) shouldBe 1
+      arguments.exists(_.startsWith("set every ")) shouldBe false
+      registration should not include ".value"
+      registration should include("val snapshot = try {")
+      registration should include("case scala.util.control.NonFatal(_) => None")
+      registration should include("private var _inputs_emitted = false")
+      registration should include("if (!_inputs_emitted) { emit(\"inputs\", inputs); _inputs_emitted = true }")
+      registration should include("case None => _unavailable_(stage)")
+      registration should include("_unavailable_(\"diagnostic-source\")")
+      registration should include("file(path(v), true)")
+      registration should include(SbtCompilerCapture.absentClasspathSha256)
+      selected.request shouldBe original.request
+      selected.effectiveLimits shouldBe original.effectiveLimits
+      selected.definition.capability shouldBe original.definition.capability
+      selected.definition._sbt_metadata.get.binding shouldBe original.definition._sbt_metadata.get.binding
+    }
+
+    "attribute TestCompile's upstream main error to the actual reporter inputs and retain it exactly" in _with_fixture { fixture =>
+      Given("a synthetic main reporter error on the exact input bytes during an admitted TestCompile")
+      val prepared = _prepare(fixture, SbtOperation.TestCompile)
+      val configuration = _configuration(fixture)
+      val native = _process(prepared, Vector(configuration), Vector(_diagnostic(configuration)))
+      When("the normal typed decoder observes the actual failed native process record")
+      val result = SbtExecutionAdmission.decode(SbtTarget(fixture.id, compilerEvidenceRequested = true),
+        SbtOperation.TestCompile, prepared, native)
+      val evidence = result.compilerEvidence.get
+      Then("the request remains TestCompile while the failed compiler target is main and original failure is intact")
+      result.outcome shouldBe SbtExecutionOutcome.Failed(1)
+      result.processResult shouldBe native
+      evidence.disposition shouldBe SbtCompilerEvidenceDisposition.Authoritative
+      evidence.operation shouldBe SbtOperation.TestCompile
+      evidence.configurations shouldBe Vector(configuration)
+      evidence.configurations.head.sourceSet shouldBe "main"
+      evidence.diagnostics.head.source shouldBe configuration.sources.head
+      evidence.candidateDigest.length shouldBe 64
+      SbtCompilerEvidence.decodeRetainedC(result.compilerEvidenceJson.get, native).toOption shouldBe Some(evidence)
+    }
+
+    "reject configuration, operation, checkout and native-capture substitutions in retained evidence" in _with_fixture { fixture =>
+      Given("complete synthetic reporter evidence and its original process capture")
+      val prepared = _prepare(fixture, SbtOperation.Compile)
+      val configuration = _configuration(fixture)
+      val native = _process(prepared, Vector(configuration), Vector(_diagnostic(configuration)))
+      val evidence = _assess(fixture, prepared, native)
+      When("retained metadata changes without corresponding native observations")
+      val mutations = Vector(evidence.copy(configurations = Vector(configuration.copy(scalacOptions = Vector("-different")))),
+        evidence.copy(operation = SbtOperation.TestCompile), evidence.copy(workspaceRoot = fixture.root.resolve("other").toString),
+        evidence.copy(candidateDigest = "0" * 64), evidence.copy(diagnostics = Vector(_diagnostic(configuration).copy(message = "other"))))
+      Then("none of the altered assertions can be decoded as authoritative against that capture")
+      mutations.foreach(value => SbtCompilerEvidence.decodeRetainedC(SbtCompilerEvidence.encode(value), native).isSuccess shouldBe false)
+      SbtCompilerEvidence.decodeRetainedC(SbtCompilerEvidence.encode(evidence), native.copy(elapsedMillis = 2L)).isSuccess shouldBe false
+    }
+
+    "reject a completed failing target followed by an orphan compiler input" in _with_fixture { fixture =>
+      Given("a complete failing reporter group followed by another target whose error callback stops after emitting inputs")
+      val prepared = _prepare(fixture, SbtOperation.Compile)
+      val first = _configuration(fixture)
+      val second = first.copy(identity = "orphan-input", projectId = "other-module", sourceSet = "test")
+      val complete = _process(prepared, Vector(first), Vector(_diagnostic(first)))
+      val evidence = _assess(fixture, prepared, complete)
+      val orphan = _process(prepared, Vector(second), Vector.empty)
+      val marker = new String(orphan.stdout.content.toArray, StandardCharsets.UTF_8).linesIterator.next()
+      val interrupted = complete.copy(stdout = _capture(
+        new String(complete.stdout.content.toArray, StandardCharsets.UTF_8) + "\n" + marker))
+      When("the complete native byte capture is assessed and an authoritative sidecar claims only the completed target")
+      val incomplete = _assess(fixture, prepared, interrupted)
+      val claimed = evidence.copy(processDigest = SbtCompilerCapture.processDigest(interrupted))
+      Then("the orphan is retained as invalid evidence and a matching native digest cannot establish agreement")
+      incomplete.disposition shouldBe SbtCompilerEvidenceDisposition.Invalid
+      incomplete.reason shouldBe "incomplete-compiler-event-group"
+      incomplete.configurations shouldBe Vector(first, second)
+      incomplete.diagnostics shouldBe evidence.diagnostics
+      claimed.processDigest shouldBe SbtCompilerCapture.processDigest(interrupted)
+      SbtCompilerEvidence.decodeRetainedC(SbtCompilerEvidence.encode(claimed), interrupted).isSuccess shouldBe false
+    }
+
+    "reject an orphan-only compiler input without treating it as missing capture" in _with_fixture { fixture =>
+      Given("an emitted compiler input whose corresponding error was never captured")
+      val prepared = _prepare(fixture, SbtOperation.Compile)
+      val configuration = _configuration(fixture)
+      val complete = _process(prepared, Vector(configuration), Vector(_diagnostic(configuration)))
+      val evidence = _assess(fixture, prepared, complete)
+      val orphan = _process(prepared, Vector(configuration), Vector.empty)
+      When("the orphan-only failed invocation is assessed or paired with a claimed authoritative sidecar")
+      val incomplete = _assess(fixture, prepared, orphan)
+      val claimed = evidence.copy(processDigest = SbtCompilerCapture.processDigest(orphan))
+      Then("the incomplete group cannot supply authoritative agreement on either path")
+      incomplete.disposition shouldBe SbtCompilerEvidenceDisposition.Invalid
+      incomplete.reason shouldBe "incomplete-compiler-event-group"
+      incomplete.configurations shouldBe Vector(configuration)
+      incomplete.diagnostics shouldBe empty
+      claimed.processDigest shouldBe SbtCompilerCapture.processDigest(orphan)
+      SbtCompilerEvidence.decodeRetainedC(SbtCompilerEvidence.encode(claimed), orphan).isSuccess shouldBe false
+    }
+
+    "preserve independently repeated diagnostic events in a complete compiler group" in _with_fixture { fixture =>
+      Given("one exact compiler configuration and two equal-valued reporter error events")
+      val prepared = _prepare(fixture, SbtOperation.Compile)
+      val configuration = _configuration(fixture)
+      val errors = Vector.fill(2)(_diagnostic(configuration))
+      val native = _process(prepared, Vector(configuration), errors)
+      When("the complete group is assessed and retained")
+      val evidence = _assess(fixture, prepared, native)
+      Then("both independent events remain in order without invalidating the complete group")
+      evidence.disposition shouldBe SbtCompilerEvidenceDisposition.Authoritative
+      evidence.diagnostics shouldBe errors
+      SbtCompilerEvidence.decodeRetainedC(SbtCompilerEvidence.encode(evidence), native).toOption shouldBe Some(evidence)
+    }
+
+    "keep a silent unavailable sibling separate from an actual error with unavailable inputs" in _with_fixture { fixture =>
+      Given("one complete failing scope and a sibling whose pre-compiler snapshot is unavailable but reports no error")
+      val prepared = _prepare(fixture, SbtOperation.Compile)
+      val configuration = _configuration(fixture)
+      val native = _process(prepared, Vector(configuration), Vector(_diagnostic(configuration)))
+      When("only the failing reporter emits its saved inputs and error")
+      val evidence = _assess(fixture, prepared, native)
+      Then("the silent sibling does not veto exact attribution or retained readback")
+      evidence.disposition shouldBe SbtCompilerEvidenceDisposition.Authoritative
+      evidence.configurations shouldBe Vector(configuration)
+      SbtCompilerEvidence.decodeRetainedC(SbtCompilerEvidence.encode(evidence), native).toOption shouldBe Some(evidence)
+      When("the unavailable sibling actually reports an error and emits the failed-closed marker")
+      val unavailable = _process(prepared, Vector(configuration), Vector(_diagnostic(configuration)), unavailable = true)
+      val incomplete = _assess(fixture, prepared, unavailable)
+      Then("the known error remains visible but the unknown failing configuration prevents agreement")
+      incomplete.disposition shouldBe SbtCompilerEvidenceDisposition.Missing
+      incomplete.reason shouldBe "compiler-input-capture-unavailable"
+      incomplete.diagnostics shouldBe evidence.diagnostics
+      incomplete.configurations shouldBe evidence.configurations
+      SbtCompilerEvidence.decodeRetainedC(SbtCompilerEvidence.encode(incomplete.copy(
+        disposition = SbtCompilerEvidenceDisposition.Authoritative, reason = evidence.reason)), unavailable).isSuccess shouldBe false
+    }
+
+    "keep absent, crossed, duplicate, malformed and truncated observations unverified" in _with_fixture { fixture =>
+      Given("a prepared invocation and its exact synthetic compiler/source identity")
+      val prepared = _prepare(fixture, SbtOperation.Compile)
+      val configuration = _configuration(fixture)
+      val error = _diagnostic(configuration)
+      val complete = _process(prepared, Vector(configuration), Vector(error))
+      When("capture is missing or cannot be matched to unique actual inputs")
+      val absent = complete.copy(stdout = ProcessExecutionCapture(Vector.empty, 0L, false))
+      val crossed = _process(prepared, Vector(configuration), Vector(error.copy(configuration = "other-target")))
+      val duplicate = _process(prepared, Vector(configuration, configuration), Vector(error))
+      val malformed = complete.copy(stdout = _capture("CNCF-COMPILER-V1 malformed\n"))
+      val truncated = complete.copy(stdout = complete.stdout.copy(truncated = true))
+      Then("no process success or console task name supplies the missing attribution")
+      _assess(fixture, prepared, absent).disposition shouldBe SbtCompilerEvidenceDisposition.Missing
+      Vector(crossed, duplicate, malformed, truncated).foreach(value =>
+        _assess(fixture, prepared, value).disposition shouldBe SbtCompilerEvidenceDisposition.Invalid)
+      val historical = SbtExecutionResult(SbtTarget(fixture.id), SbtOperation.Compile, complete)
+      historical.compilerEvidence shouldBe None
+      historical.outcome shouldBe SbtExecutionOutcome.Failed(1)
+    }
+
+    "retain independent failing targets as ambiguous rather than choose one by source directory" in _with_fixture { fixture =>
+      Given("a shared source reported as an error by two distinct compiler targets")
+      val prepared = _prepare(fixture, SbtOperation.Compile)
+      val first = _configuration(fixture)
+      val second = first.copy(identity = "test-input", projectId = "other-module", sourceSet = "test")
+      When("both same-invocation reporter records are captured")
+      val evidence = _assess(fixture, prepared, _process(prepared, Vector(first, second), Vector(_diagnostic(first), _diagnostic(second))))
+      Then("both targets and both diagnostics survive and selection remains unresolved")
+      evidence.disposition shouldBe SbtCompilerEvidenceDisposition.Ambiguous
+      evidence.configurations shouldBe Vector(first, second)
+      evidence.diagnostics.size shouldBe 2
+    }
+
+    "reject changed source or build inputs and changed compiler classpath identities" in _with_fixture { fixture =>
+      Given("the exact pre-invocation inventory and synthetic reporter inputs")
+      val prepared = _prepare(fixture, SbtOperation.Compile)
+      val configuration = _configuration(fixture)
+      val native = _process(prepared, Vector(configuration), Vector(_diagnostic(configuration)))
+      When("build inputs change before typed result decoding")
+      Files.writeString(fixture.root.resolve("build.sbt"), "scalaVersion := \"changed\"")
+      Then("the actual failure stays retained while attribution becomes stale")
+      _assess(fixture, prepared, native).disposition shouldBe SbtCompilerEvidenceDisposition.Stale
+      Files.writeString(fixture.root.resolve("build.sbt"), "scalaVersion := \"3.3.8\"")
+      Files.writeString(fixture.source, "object Changed")
+      _assess(fixture, prepared, native).disposition shouldBe SbtCompilerEvidenceDisposition.Stale
+      Files.writeString(fixture.source, "object Broken { val value: Int = \"wrong\" }")
+      Files.writeString(fixture.classpath, "changed compiler dependency")
+      _assess(fixture, prepared, native).disposition shouldBe SbtCompilerEvidenceDisposition.Stale
+    }
+
+    "retain a cold compiler output's absent identity without creating it or accepting unrelated drift" in _with_fixture { fixture =>
+      Given("an exact failed compiler whose ordered classpath includes its not-yet-created output")
+      val prepared = _prepare(fixture, SbtOperation.TestCompile)
+      val initial = _configuration(fixture)
+      val output = Paths.get(initial.classesDirectory)
+      val absent = SbtCompilerCapture.classpathIdentity(output)
+      val unrelated = fixture.root.resolve("target/unrelated-classes")
+      val other = SbtCompilerCapture.classpathIdentity(unrelated)
+      val configuration = initial.copy(sourceSet = "test", classpath = absent +: initial.classpath :+ other)
+      val native = _process(prepared, Vector(configuration), Vector(_diagnostic(configuration)))
+      When("read-only input capture records absence and Zinc subsequently creates only an empty own output")
+      Files.exists(output.getParent) shouldBe false
+      absent.sha256 shouldBe SbtCompilerCapture.absentClasspathSha256
+      absent.sha256 should not be ScalaToolWorkspaceSnapshot.sha256(Vector.empty)
+      _assess(fixture, prepared, native).disposition shouldBe SbtCompilerEvidenceDisposition.Authoritative
+      Files.createDirectories(output)
+      val evidence = _assess(fixture, prepared, native)
+      Then("the original absent identity and every ordered entry survive exact native retention")
+      evidence.disposition shouldBe SbtCompilerEvidenceDisposition.Authoritative
+      evidence.configurations.head.classpath shouldBe configuration.classpath
+      SbtCompilerEvidence.decodeRetainedC(SbtCompilerEvidence.encode(evidence), native).toOption shouldBe Some(evidence)
+      When("a different absent entry becomes empty or the own output obtains content")
+      Files.createDirectory(unrelated)
+      Then("neither change is attributed to the compiler-owned empty-output transition")
+      _assess(fixture, prepared, native).disposition shouldBe SbtCompilerEvidenceDisposition.Stale
+      Files.delete(unrelated)
+      val unexpected = Files.createDirectory(output.resolve("unexpected-directory"))
+      _assess(fixture, prepared, native).disposition shouldBe SbtCompilerEvidenceDisposition.Stale
+      Files.delete(unexpected)
+      val produced = Files.writeString(output.resolve("Unexpected.class"), "different compiler input")
+      _assess(fixture, prepared, native).disposition shouldBe SbtCompilerEvidenceDisposition.Stale
+      Files.delete(produced)
+      Files.delete(output)
+      Files.createSymbolicLink(output, fixture.root)
+      _assess(fixture, prepared, native).disposition should not be SbtCompilerEvidenceDisposition.Authoritative
+      intercept[java.nio.file.NoSuchFileException] {
+        SbtCompilerCapture.fileIdentity(fixture.root.resolve("missing-source.scala"))
+      }
+    }
+
+    "retain bounded unavailable stages while rejecting arbitrary stage observations" in _with_fixture { fixture =>
+      Given("the same original failed process with a failed-closed capture observation")
+      val prepared = _prepare(fixture, SbtOperation.TestCompile)
+      val value = io.circe.Json.obj("stage" -> io.circe.Json.fromString("classpath"),
+        "reason" -> io.circe.Json.fromString("capture-unavailable"))
+      When("the observer identifies its finite capture stage without exception text or paths")
+      val native = _process(prepared, Vector.empty, Vector.empty, unavailable = true, unavailablevalue = value)
+      val evidence = _assess(fixture, prepared, native)
+      Then("the stage survives as missing evidence rather than compiler agreement")
+      evidence.disposition shouldBe SbtCompilerEvidenceDisposition.Missing
+      evidence.reason shouldBe "compiler-input-capture-unavailable-classpath"
+      SbtCompilerEvidence.decodeRetainedC(SbtCompilerEvidence.encode(evidence), native).toOption shouldBe Some(evidence)
+      val invalid = _process(prepared, Vector.empty, Vector.empty, unavailable = true,
+        unavailablevalue = value.deepMerge(io.circe.Json.obj("stage" -> io.circe.Json.fromString("arbitrary"))))
+      _assess(fixture, prepared, invalid).disposition shouldBe SbtCompilerEvidenceDisposition.Invalid
+    }
+
+    "reject observations from another physical checkout and unavailable classpath entries" in _with_fixture { fixture =>
+      Given("two independent physical workspaces and an observed compiler configuration")
+      _with_fixture { other =>
+        val prepared = _prepare(fixture, SbtOperation.Compile)
+        val configuration = _configuration(other)
+        When("another checkout's source records are crossed into this invocation")
+        val evidence = _assess(fixture, prepared, _process(prepared, Vector(configuration), Vector(_diagnostic(configuration))))
+        Then("equal logical names cannot authorize crossed compiler evidence")
+        evidence.disposition shouldBe SbtCompilerEvidenceDisposition.Invalid
+        val own = _configuration(fixture)
+        val native = _process(prepared, Vector(own), Vector(_diagnostic(own)))
+        Files.delete(fixture.classpath)
+        _assess(fixture, prepared, native).disposition should not be SbtCompilerEvidenceDisposition.Authoritative
+      }
+    }
+  }
+
+  private def _with_fixture(f: Fixture => Unit): Unit = {
+    val root = Files.createTempDirectory(Files.createDirectories(Paths.get("target", "sbt-compiler-evidence-spec").toAbsolutePath), "case-")
+    val dependency = Files.createTempFile(root.getParent, "compiler-dependency-", ".jar")
+    try {
+      Files.writeString(root.resolve("build.sbt"), "scalaVersion := \"3.3.8\"")
+      val source = Files.writeString(root.resolve("Broken.scala"), "object Broken { val value: Int = \"wrong\" }")
+      Files.writeString(dependency, "synthetic compiler dependency")
+      val id = WorkspaceId.parseC("compiler-project").toOption.get
+      val binding = WorkspaceBinding.createC(id, root).toOption.get
+      val limits = ProcessExecutionLimits(Some(1000), Some(1000), Some(100), Some(1048576), Some(1048576),
+        Some(1048576), Some(16), Some(1048576), Some(16), Some(1048576), Some(1048576))
+      val capability = ProcessCapabilityId.parseC("compiler-project-compile").toOption.get
+      val definition = SbtProgramDefinition.createC(binding, SbtOperation.Compile, capability, "compiler-project-compile",
+        Paths.get("/bin/sh"), limits, Map.empty).toOption.get
+      f(Fixture(root.toRealPath(), source.toRealPath(), dependency.toRealPath(), id,
+        ResolvedProcessExecution(ProcessExecutionRequest(capability), definition, limits)))
+    } finally {
+      val walk = Files.walk(root)
+      try walk.iterator.asScala.toVector.sortBy(_.getNameCount).reverse.foreach(Files.delete(_)) finally walk.close()
+      Files.deleteIfExists(dependency)
+    }
+  }
+  private def _prepare(fixture: Fixture, operation: SbtOperation): ResolvedProcessExecution = {
+    val original = fixture.execution
+    val metadata = original.definition._sbt_metadata.get.copy(operation = operation)
+    val definition = ProcessProgramDefinition.fromSbtRuntimeC(original.definition.capability, original.definition.safeProgramIdentity,
+      original.definition._executable_location, original.definition.fixedArguments.dropRight(1) :+
+        (if (operation == SbtOperation.Compile) "compile" else "Test / compile"), original.effectiveLimits, Map.empty, metadata).toOption.get
+    SbtCompilerCapture.prepareC(original.copy(definition = definition), true).toOption.get
+  }
+  private def _configuration(fixture: Fixture): SbtCompilerConfiguration = SbtCompilerConfiguration("main-input",
+    fixture.root.toUri.toString, "module", fixture.root.toString, "main", "3.3.8", Vector("-deprecation", "-Werror"),
+    Vector(SbtCompilerCapture.fileIdentity(fixture.classpath)), Vector(SbtCompilerCapture.fileIdentity(fixture.source)),
+    fixture.root.resolve("target/classes").toString)
+  private def _diagnostic(configuration: SbtCompilerConfiguration): SbtCompilerDiagnostic =
+    SbtCompilerDiagnostic(configuration.identity, configuration.sources.head, Some(1), "type mismatch")
+  private def _capture(value: String): ProcessExecutionCapture = {
+    val bytes = value.getBytes(StandardCharsets.UTF_8).toVector
+    ProcessExecutionCapture(bytes, bytes.size.toLong, false)
+  }
+  private def _process(prepared: ResolvedProcessExecution, inputs: Vector[SbtCompilerConfiguration], errors: Vector[SbtCompilerDiagnostic],
+    unavailable: Boolean = false, unavailablevalue: io.circe.Json = io.circe.Json.Null): ProcessExecutionResult = {
+    val metadata = prepared.definition._sbt_metadata.get
+    val capture = metadata.compilerCapture.get
+    def _marker_(kind: String, value: io.circe.Json): String = {
+      val json = io.circe.Json.obj("kind" -> io.circe.Json.fromString(kind), "value" -> value,
+        "binding" -> io.circe.Json.fromString(SbtCompilerCapture.bindingToken(metadata.binding.workspaceId.print,
+          capture.root.toString, capture.snapshot.getOrElse(""), capture.invocation, metadata.operation)))
+      "CNCF-COMPILER-V1 " + capture.invocation + " " + java.util.Base64.getUrlEncoder.withoutPadding
+        .encodeToString(json.noSpaces.getBytes(StandardCharsets.UTF_8))
+    }
+    val stdout = (inputs.map(c => _marker_("inputs", SbtCompilerEvidence.configurationJson(c))) ++
+      errors.map(d => _marker_("error", SbtCompilerEvidence.diagnosticJson(d))) ++
+      (if (unavailable) Vector(_marker_("unavailable", unavailablevalue)) else Vector.empty) :+ "[error] Compilation failed").mkString("\n")
+    ProcessExecutionResult(ProcessExecutionTermination.Exited(1), _capture(stdout), _capture(""), Vector.empty, 1L, "compiler-project-compile")
+  }
+  private def _assess(fixture: Fixture, prepared: ResolvedProcessExecution, process: ProcessExecutionResult): SbtCompilerEvidence =
+    SbtCompilerCapture.assess(SbtTarget(fixture.id, compilerEvidenceRequested = true), prepared.definition._sbt_metadata.get.operation, prepared, process)
+}
+object SbtCompilerEvidenceSpec {
+  final case class Fixture(root: Path, source: Path, classpath: Path, id: WorkspaceId, execution: ResolvedProcessExecution)
 }

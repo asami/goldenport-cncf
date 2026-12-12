@@ -713,3 +713,160 @@ certificate is introduced. Source-authored specifications include a fetched
 program merge, more than sixteen operations, ordinary/forked child execution,
 Slow/DoNotDiscover exclusions and failure without push. They are not execution
 or installed-qualification evidence until the owning runtime runs them.
+
+## Failed compiler configuration evidence
+
+A failed aggregate `Compile` or `TestCompile` does not identify which compiler
+configuration produced a diagnostic. Callers that need to compare the original
+failure with live BSP can explicitly request same-invocation evidence:
+
+```scala
+val target = SbtTarget(workspaceId, compilerEvidenceRequested = true)
+val attempt = sbt_test_compile_attempt(target) // or sbt_compile_attempt(target)
+// On SbtExecutionAttempt.Observed(result):
+val evidence = result.compilerEvidence
+val retainedSidecar = result.compilerEvidenceJson
+```
+
+This option is admitted only for `Compile` and `TestCompile`. Existing component
+capability grants, exact operation selection, workspace Manage admission, process
+environment and finite limits still apply. No new host key, caller program,
+plugin registration, generic process capability or permission is required.
+Absent/false preserves the existing fixed invocation and leaves
+`compilerEvidence` absent. Historical results without the projection are missing
+evidence and cannot establish compiler agreement.
+
+### Capture boundary and attribution
+
+For an opted-in SBT 1.x invocation, CNCF registers and executes one fixed session
+command. It enumerates the loaded project references and appends both transforms
+of each project's `Compile / compile / compileInputs` and
+`Test / compile / compileInputs` in one settings application. The final compiler
+task follows without another settings reapplication, which would discard the
+transient observation hooks. Each transform receives the original Inputs at
+that exact task scope and captures the same project's base directory. This
+avoids `set every`, which relocates the right-hand side to Global and cannot
+retain a per-project original task value. The wrapper observes the actual Zinc
+`Inputs.options`, then returns the
+same inputs with a reporter that delegates every method to the original
+reporter. Each scope snapshots its inputs before compilation and installs the
+delegating reporter even if that snapshot is unavailable. On its first error,
+the reporter emits the saved inputs once, followed by that scope's error events.
+A scope without errors emits no records. An actual error whose inputs or source
+cannot be captured emits unavailable evidence and prevents authoritative
+attribution for the invocation. The observer emits events before delegating `log`; it preserves
+the original diagnostics and does not replace the native exit, stderr or
+termination. It does not write a source/build/plugin file or run a subsequent
+configuration query. Tool output, timeouts, cancellation and process cleanup
+remain under the existing Process Execution/UoW owner. Ordinary operations
+without the option never install these settings. A build/version that cannot
+install or execute the observation hook has no authoritative evidence; its
+actual process result remains visible, including a failure before compilation.
+
+Each versioned `CNCF-COMPILER-V1` stdout record carries an invocation nonce and a
+binding to the admitted workspace ID, canonical physical root, observed candidate
+input digest and requested operation. An input record captures the actual build
+URI, project ID, module root, `main`/`test` source set, actual Scala instance
+version, ordered scalac options, ordered compiler dependency classpath, source
+content identities and classes directory. Classpath entries and sources include
+canonical paths and SHA-256 content identities. Directory identities hash sorted
+relative regular-file names, a NUL separator, and each file's bytes; empty
+existing directories have the empty SHA-256 digest. An absent classpath entry
+retains its ordered position and the SHA-256 of the UTF-8 domain string
+`cncf.sbt-compiler-classpath-absent.v1` followed by NUL. This absence identity is
+distinct from an empty directory's content identity. The runtime resolves the
+absent suffix through an existing physical parent without creating it. Missing
+source files remain unavailable. Reads reject symlinks
+and changing regular files, with a 512 MiB per-entry content bound and a 100,000
+entry directory bound. They never create or refresh a classpath entry.
+
+Reporter errors name the exact input-record identity and observed source hash,
+line when available and original message. A requested `TestCompile` that fails
+in an upstream main compiler therefore retains `operation=TestCompile` and
+`sourceSet=main`. Aggregate names and source directory names are not target
+proof. More than one failing compiler configuration is retained as ambiguous,
+including a shared source diagnosed by two independently executing targets.
+Independently repeated errors remain separate events.
+
+The candidate digest is a read-only snapshot of observed source/build inputs,
+not a claimed Git commit or a replacement materialization receipt. Capture uses
+the existing bounded Scala workspace inventory (16,384 files and 64 MiB total),
+with the same generated/cache exclusions. Root directory identity and the
+snapshot are checked after termination. Error sources and classpath contents are
+also rechecked. A classpath entry observed absent may become an empty directory
+only when its exact canonical path is that same configuration's
+`classesDirectory`; this accounts for Zinc creating a cold output. A different
+absent entry becoming empty, any nonempty output, a path substitution or a
+symlink still prevents authoritative attribution. The retained entry keeps its
+original absence identity. The runtime does not manufacture a Git success or
+modify a candidate to obtain evidence. An unavailable observer retains only a
+finite capture stage (`scala-version`, `sources`, `classpath`, `configuration`
+or `diagnostic-source`) and the reason `capture-unavailable`, without arbitrary
+exception text. Older unavailable records with a null payload remain readable.
+
+### Evidence dispositions and retention
+
+`SbtCompilerEvidence.disposition` separates these outcomes:
+
+| Disposition | Meaning |
+| --- | --- |
+| `Authoritative` | One exact failing compiler configuration, complete same-invocation input/reporter records and unchanged observed workspace/source/classpath identities |
+| `Missing` | No usable input/error records, an unavailable hook/input, or unavailable bounded candidate inventory |
+| `Ambiguous` | More than one actual failing compiler configuration; caller must retain the alternatives |
+| `Stale` | Observed candidate/build/source/classpath identities changed before decoding |
+| `Invalid` | Malformed, duplicated, crossed, inconsistent or incomplete/truncated observations, or error events without a failed native exit |
+
+These dispositions do not turn an exited compiler failure into success and do
+not authorize replay. Original `processResult` and `SbtExecutionOutcome` keep
+their meaning. Only authoritative matching evidence can support a comparison;
+missing or ambiguous observations are not agreement.
+
+Retain `compilerEvidenceJson` beside the original full native process result.
+`SbtCompilerEvidence.decodeRetainedC(json, originalProcess)` reads the explicit
+`cncf.sbt-compiler-evidence.v1` encoding, checks its native capture/termination
+identity and, for authoritative evidence, compares every configuration,
+diagnostic and binding against the original versioned stdout records. A
+sidecar with changed options, target, source, operation or workspace cannot
+become authoritative merely by keeping the process digest. Readback represents
+the original observation and does not query a newer sbt process or workspace.
+Existing result fields and legacy JVM constructor/apply/copy signatures remain
+available; copies retain the appended evidence.
+
+Before using an observation on a current candidate, callers can use
+`SbtCompilerEvidence.verifyWorkspaceC(context, workspaceId, evidence)` for a fresh
+read-only comparison under the current component's existing Manage admission.
+It rejects a different logical/physical checkout, changed candidate inputs or
+changed source/classpath identities. Historical readback remains available after
+that fresh comparison fails. The sm-workflow consumer owns comparison to its
+live BSP target, routing, bounded edit selection, recompilation and adoption or
+restoration. Compare the actual ordered compiler and BSP classpaths, including
+the target's own output whenever both report it. If only one reports that output,
+comparison may account for exactly one entry whose physical path is the observed
+`classesDirectory`; retain both original lists and the explicit adjustment.
+Other entries and their order must match without filtering or sorting.
+
+`SbtCompilerEvidenceSpec`, `SbtExecutionBinaryCompatibilitySpec` and
+`SbtExecutionDslSpec` specify the bounded contracts. The explicit-only
+`SbtCompilerEvidenceLiveSpec` accepts
+`CNCF_SBT_COMPILER_EVIDENCE_FIXTURE` naming a manifest with a V10 `plan`, two
+`workspaceIds`, `component`, BSP `profile` and selected failure `cases`.
+Test-source `TestCompile` cases explicitly name `coldClassesDirectory` under
+the disposable fixture's `target`; the spec parks any prior generated output,
+records its absence before the invocation and restores it in `finally`.
+It retains native compile and separate real BSP receipts under
+`target/sbt-compiler-evidence-live-spec/run-*/evidence.json`, including evidence
+readback and changed-source/build/cross-checkout controls. It restores fixture
+inputs after every case and never runs in normal suite discovery.
+
+The live qualification compares both complete ordered classpaths and records
+any adjustment explicitly. A cold test output can occur first in Zinc's inputs
+and after the main output in BSP's representation. The qualification permits
+that one physical own-output entry to move or be absent from BSP only when the
+authoritative compiler record observed it absent and fresh
+`verifyWorkspaceC` after BSP still verifies it absent or empty under the existing
+own-output rule. Every other entry must match in its original order. Duplicate
+own outputs, a populated output, an unverified absence and substantive dependency
+differences cannot establish agreement. The receipt retains both original lists,
+BSP's raw URI list, the compiler's observed output identity and the two output
+positions; an adjusted comparison is distinct from exact ordered equality.
+This qualification rule does not change the production compiler evidence.

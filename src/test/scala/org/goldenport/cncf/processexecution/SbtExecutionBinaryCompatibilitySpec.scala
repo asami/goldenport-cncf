@@ -10,7 +10,8 @@ import org.scalatest.wordspec.AnyWordSpec
 
 /** Preliminary legacy JVM guards using synthetic receipts; no command or old CAR is executed.
  * @since   Nov.  7, 2026
- * @version Nov. 12, 2026
+ *  version Nov. 12, 2026
+ * @version Dec. 12, 2026
  */
 final class SbtExecutionBinaryCompatibilitySpec extends AnyWordSpec with Matchers with GivenWhenThen {
   private val _workspace = WorkspaceId.parseC("abi-project").toOption.get
@@ -51,6 +52,41 @@ final class SbtExecutionBinaryCompatibilitySpec extends AnyWordSpec with Matcher
     discovery = Some(SbtValidationDiscovery.Result.Unavailable("synthetic unavailable build")),
     batch = Some(Vector(SbtValidationMode.CaseResult(_selected, "failed", Some(_child_observation))))
   )
+
+  "Opted-in compiler evidence compatibility" should {
+    "preserve the former complete target and result JVM entries and copy new evidence through them" in {
+      Given("a new opted-in target and a result with explicitly missing compiler evidence")
+      val target = _plain_target.copy(compilerEvidenceRequested = true)
+      val targetparameters = _target_parameters ++ Array[Class[?]](classOf[Option[?]], classOf[Option[?]],
+        java.lang.Boolean.TYPE, classOf[Vector[?]], classOf[Option[?]], classOf[Option[?]], classOf[SbtTestScope])
+      val targetarguments = Array[AnyRef](target.workspaceId.asInstanceOf[AnyRef], target.scenario, target.validationEstimate,
+        target.validationMode, target.validationProvider, Boolean.box(target.validationDiscovery), target.validationBatch,
+        target.scopedInput, target.lintInput, target.testScope)
+      val process = _process(ProcessExecutionTermination.Exited(1))
+      val evidence = SbtCompilerEvidence(SbtCompilerEvidenceDisposition.Missing, "historical", target.workspaceId.print,
+        "", "", "", SbtOperation.Compile, Vector.empty, Vector.empty, SbtCompilerCapture.processDigest(process))
+      val result = SbtExecutionResult(target, SbtOperation.Compile, process, compilerEvidence = Some(evidence))
+      val resultparameters = _result_parameters ++ Array.fill[Class[?]](5)(classOf[Option[?]])
+      val resultarguments = Array[AnyRef](result.target, result.operation, result.processResult, result.testSelection,
+        result.testObservation, result.validationMode, result.discovery, result.batch, result.lintInput)
+      When("the former ten-field target and nine-field result constructors, companion apply and copy are invoked")
+      val constructedtarget = classOf[SbtTarget].getConstructor(targetparameters*).newInstance(targetarguments*)
+      val appliedtarget = SbtTarget.getClass.getMethod("apply", targetparameters*).invoke(SbtTarget, targetarguments*).asInstanceOf[SbtTarget]
+      val copiedtarget = classOf[SbtTarget].getMethod("copy", targetparameters*).invoke(target, targetarguments*).asInstanceOf[SbtTarget]
+      val constructedresult = classOf[SbtExecutionResult].getConstructor(resultparameters*).newInstance(resultarguments*)
+      val appliedresult = SbtExecutionResult.getClass.getMethod("apply", resultparameters*).invoke(SbtExecutionResult, resultarguments*).asInstanceOf[SbtExecutionResult]
+      val copiedresult = classOf[SbtExecutionResult].getMethod("copy", resultparameters*).invoke(result, resultarguments*).asInstanceOf[SbtExecutionResult]
+      Then("legacy construction keeps absent defaults while legacy copy preserves the new typed projection")
+      constructedtarget.compilerEvidenceRequested shouldBe false
+      appliedtarget.compilerEvidenceRequested shouldBe false
+      copiedtarget.compilerEvidenceRequested shouldBe true
+      constructedresult.compilerEvidence shouldBe None
+      appliedresult.compilerEvidence shouldBe None
+      copiedresult.compilerEvidence shouldBe Some(evidence)
+      copiedresult.processResult shouldBe process
+      copiedresult.outcome shouldBe SbtExecutionOutcome.Failed(1)
+    }
+  }
 
   "Legacy typed SBT JVM entries" should {
     "the three-field target prefix" which {

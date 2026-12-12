@@ -26,7 +26,8 @@ import org.scalatest.wordspec.AnyWordSpec
 /*
  * @since   Oct. 15, 2026
  *  version Oct. 24, 2026
- * @version Nov. 22, 2026
+ *  version Nov. 22, 2026
+ * @version Dec. 12, 2026
  * @author  ASAMI, Tomoharu
  */
 final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -44,6 +45,85 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
   )
 
   "Typed SBT internal DSL" should {
+    "limit live BSP classpath adjustments to one verified cold physical own output" in {
+      Given("ordered compiler inputs with an authoritative absent own output and otherwise distinct dependencies")
+      val compiler = Vector("own-output", "main-output", "scala-library")
+      val reordered = Vector("main-output", "own-output", "scala-library")
+      def _compare_(bsp: Vector[String], cold: Boolean) = SbtExecutionDslSpec._compiler_bsp_classpath_comparison(
+        compiler, bsp, Vector(0), bsp.zipWithIndex.collect { case ("own-output", index) => index }, cold)
+      When("BSP keeps, repositions or omits that output, without changing other ordered entries")
+      Then("exact equality stays exact and only the verified cold output permits an explicit adjustment")
+      _compare_(compiler, false) shouldBe Some("exact-ordered-classpath")
+      _compare_(reordered, true) shouldBe Some("cold-physical-own-output-repositioned")
+      _compare_(Vector("main-output", "scala-library"), true) shouldBe Some("compiler-only-cold-physical-own-output")
+      When("the output is not proven cold, repeats, or masks a substantive classpath difference")
+      Then("missing verification, duplicate output and reordered, missing or crossed dependencies cannot prove agreement")
+      _compare_(reordered, false) shouldBe None
+      _compare_(Vector("main-output", "scala-library"), false) shouldBe None
+      _compare_(Vector("own-output", "main-output", "own-output", "scala-library"), true) shouldBe None
+      _compare_(Vector("scala-library", "own-output", "main-output"), true) shouldBe None
+      _compare_(Vector("main-output", "own-output"), true) shouldBe None
+      _compare_(Vector("other-checkout-output", "main-output", "scala-library"), true) shouldBe None
+      SbtExecutionDslSpec._compiler_bsp_classpath_comparison(compiler, reordered, Vector(0, 1), Vector(1), true) shouldBe None
+      SbtExecutionDslSpec._compiler_bsp_classpath_comparison(Vector("main-output", "scala-library"),
+        reordered, Vector.empty, Vector(1), true) shouldBe None
+    }
+
+    "capture compiler evidence only on an explicitly selected Compile under the same UoW admission" in {
+      Given("a normal admitted Compile whose deterministic driver returns an actual synthetic failed capture")
+      val native = ProcessExecutionResult(ProcessExecutionTermination.Exited(1), ProcessExecutionCapture(Vector.empty, 0L, false),
+        ProcessExecutionCapture(Vector.empty, 0L, false), Vector.empty, 1L, "project-build")
+      val fixture = _fixture(native)
+      val uow = new UnitOfWork(fixture.context)
+      try {
+        When("the same interpreter receives legacy and opted-in Compile and an inapplicable Test request")
+        val interpreter = new UnitOfWorkInterpreter(uow)
+        val legacy = interpreter.interpret(UnitOfWorkOp.SbtExec(fixture.target, SbtOperation.Compile)).toOption.get
+        val target = fixture.target.copy(compilerEvidenceRequested = true)
+        val captured = interpreter.interpret(UnitOfWorkOp.SbtExec(target, SbtOperation.Compile)).toOption.get
+        val denied = interpreter.interpret(UnitOfWorkOp.SbtExecAttempt(target, SbtOperation.Test)).toOption.get
+        Then("ordinary arguments stay fixed, opt-in uses one process, missing observations stay missing, and Test is rejected")
+        legacy.compilerEvidence shouldBe None
+        legacy.processResult shouldBe native
+        captured.processResult shouldBe native
+        captured.outcome shouldBe SbtExecutionOutcome.Failed(1)
+        captured.compilerEvidence.get.disposition shouldBe SbtCompilerEvidenceDisposition.Missing
+        fixture.profile.driver.executions.size shouldBe 2
+        fixture.profile.driver.executions.head.effectiveArguments.exists(_.startsWith("set Global / commands")) shouldBe false
+        val arguments = fixture.profile.driver.executions.last.effectiveArguments
+        val registrations = arguments.filter(_.startsWith("set Global / commands"))
+        registrations.size shouldBe 1
+        val registration = registrations.head
+        Vector("Compile", "Test").foreach { configuration =>
+          registration should include("extracted.structure.allProjectRefs.map { ref =>")
+          registration should include("(ref / " + configuration + " / compile / compileInputs) ~= { x =>")
+          registration should include("extracted.get(ref / " + configuration + " / baseDirectory)")
+          registration should not include ".value"
+          registration should not include "set every"
+        }
+        arguments(arguments.indexOf(registration) + 1) shouldBe "cncfCaptureCompilerInputs"
+        arguments.last shouldBe "compile"
+        denied shouldBe a[SbtExecutionAttempt.AdmissionRejected]
+      } finally { uow.dispose(); _close(fixture.root) }
+    }
+
+    "preserve existing workspace and component grant rejection for opted-in compiler evidence" in {
+      Given("separately absent workspace or exact Compile capability authority")
+      val fixtures = Vector(_fixture(_result(ProcessExecutionTermination.Exited(1)), workspacegranted = false),
+        _fixture(_result(ProcessExecutionTermination.Exited(1)), capabilitygranted = false))
+      fixtures.foreach { fixture =>
+        val uow = new UnitOfWork(fixture.context)
+        try {
+          When("the current UoW receives an opted-in typed Compile")
+          val result = new UnitOfWorkInterpreter(uow).interpret(UnitOfWorkOp.SbtExecAttempt(
+            fixture.target.copy(compilerEvidenceRequested = true), SbtOperation.Compile)).toOption.get
+          Then("capture cannot manufacture admission or start a process")
+          result shouldBe a[SbtExecutionAttempt.AdmissionRejected]
+          fixture.profile.driver.executions shouldBe empty
+        } finally { uow.dispose(); _close(fixture.root) }
+      }
+    }
+
     "retain FULL compatibility and qualify the fixed Admission receipt" in {
       val token = (value: String) => java.util.Base64.getUrlEncoder.withoutPadding().encodeToString(value.getBytes(UTF_8))
       val marker = "CNCF-ADMISSION-V1 selected " + token("org.example.SelectedSpec") + ":" + token("fixture case")
@@ -1522,7 +1602,26 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
     }
 }
 
+/*
+ * @since   Oct. 15, 2026
+ * @version Dec. 12, 2026
+ */
 object SbtExecutionDslSpec {
+  // Qualification-only comparison: production evidence and its original ordered inputs stay unchanged.
+  private[action] def _compiler_bsp_classpath_comparison(
+    compilerclasspath: Vector[String], bspclasspath: Vector[String],
+    compileroutput: Vector[Int], bspoutput: Vector[Int], coldoutputverified: Boolean
+  ): Option[String] = {
+    if (bspclasspath == compilerclasspath) Some("exact-ordered-classpath")
+    else if (coldoutputverified && compileroutput.size == 1 && bspoutput.size <= 1) {
+      val compilerrest = compilerclasspath.patch(compileroutput.head, Vector.empty[String], 1)
+      val bsprest = bspoutput.headOption.fold(bspclasspath)(position => bspclasspath.patch(position, Vector.empty[String], 1))
+      if (compilerrest != bsprest) None
+      else if (bspoutput.isEmpty) Some("compiler-only-cold-physical-own-output")
+      else Some("cold-physical-own-output-repositioned")
+    } else None
+  }
+
   private final case class Fixture(
     root: Path,
     target: SbtTarget,
@@ -1549,4 +1648,230 @@ private final class SbtDslBehavior(val behaviorCore: Behavior.Core) extends Beha
   def testOnlyAttempt(target: SbtTarget) = sbt_test_only_attempt(target)
   def fixCheckAttempt(target: SbtTarget) = sbt_fix_check_attempt(target)
   def generic(request: ProcessExecutionRequest) = process_exec(request)
+}
+
+/** Explicit bounded live qualification; never part of ordinary test discovery.
+ * @since   Dec. 12, 2026
+ * @version Dec. 12, 2026
+ */
+@org.scalatest.tags.Slow
+final class SbtCompilerEvidenceLiveSpec extends AnyWordSpec with Matchers with GivenWhenThen {
+  "Real typed failed compiler evidence" should {
+    "retain same-invocation inputs and compare separately to live BSP on disposable Scala 2 and 3 worktrees" in {
+      Given("an explicitly provisioned V10 plan and two disposable worktrees, without a compiler-evidence plugin")
+      val manifestpath = Paths.get(sys.env.getOrElse("CNCF_SBT_COMPILER_EVIDENCE_FIXTURE",
+        fail("CNCF_SBT_COMPILER_EVIDENCE_FIXTURE must name the explicit qualification manifest")))
+      manifestpath.isAbsolute shouldBe true
+      val manifest = io.circe.parser.parse(Files.readString(manifestpath)).toOption.get.hcursor
+      val plan = RuntimeProcessExecutionPlanCodec.decode(ConfigurationValue.StringValue(
+        Files.readString(Paths.get(manifest.get[String]("plan").toOption.get)))).toOption.get
+      val ids = manifest.get[Vector[String]]("workspaceIds").toOption.get.map(WorkspaceId.parseC(_).toOption.get)
+      ids.size shouldBe 2
+      ids.distinct.size shouldBe 2
+      val roots = ids.map(id => plan.workspaceAdmissionOption.get.bindingC(id).toOption.get.workingDirectoryC.toOption.get)
+      val targetroot = Paths.get("target").toAbsolutePath.toRealPath()
+      roots.foreach { root =>
+        root.startsWith(targetroot) shouldBe true
+        Files.readString(root.resolve(".cncf-scala-tool-fixture")).trim shouldBe "CNCF-P34-HARMLESS"
+        Files.isRegularFile(root.resolve(".git")) shouldBe true
+      }
+      roots.distinct.size shouldBe 2
+      val base = Files.createTempDirectory(Files.createDirectories(Paths.get("target", "sbt-compiler-evidence-live-spec").toAbsolutePath), "run-")
+      val productclass = classOf[SbtExecutionResult]
+      val classresource = "/" + productclass.getName.replace('.', '/') + ".class"
+      val classbytes = Using.resource(Option(productclass.getResourceAsStream(classresource)).getOrElse(
+        fail("Product class bytes are unavailable")))(_.readAllBytes())
+      val product = io.circe.Json.obj("className" -> io.circe.Json.fromString(productclass.getName),
+        "codeSource" -> io.circe.Json.fromString(Option(productclass.getProtectionDomain.getCodeSource)
+          .map(_.getLocation.toExternalForm).getOrElse(fail("Product CodeSource is unavailable"))),
+        "classSha256" -> io.circe.Json.fromString(java.security.MessageDigest.getInstance("SHA-256")
+          .digest(classbytes).iterator.map(b => f"${b & 255}%02x").mkString))
+      val driver = new LocalProcessExecutionDriver()
+      val space = new WorkAreaSpace(WorkAreaGroup(new FileWorkArea(WorkAreaId("sbt_compiler_live"),
+        WorkArea.Limit(None, None, None), Files.createDirectory(base.resolve("areas")))))
+      GlobalContext.set(GlobalContext(space))
+      val execution = ExecutionContext.create()
+      val runtime = ScopeContext(ScopeKind.Runtime, "sbt-compiler-live", None, execution.observability,
+        processexecutiondriveroption = Some(driver), processexecutionadmissionoption = Some(plan.admission),
+        workspaceExecutionAdmissionOption = plan.workspaceAdmissionOption)
+      val owner = ComponentId(manifest.get[String]("component").toOption.get)
+      val component = Component.create(owner.name, owner, ComponentInstanceId.default(owner), Protocol.empty)
+      val context = execution.withScope(Component.Context(owner.name, runtime, component, ComponentOrigin.Unknown)
+        .createChildScope(ScopeKind.Service, "qualification").createChildScope(ScopeKind.Action, "compiler-evidence"))
+      def _run_[A](operation: UnitOfWorkOp[A]): A = {
+        val uow = new UnitOfWork(context)
+        try new UnitOfWorkInterpreter(uow).interpret(operation).toOption.getOrElse(fail("Typed operation did not return: " + operation))
+        finally uow.dispose()
+      }
+      def _capture_(native: ProcessExecutionResult): io.circe.Json = io.circe.Json.obj(
+        "termination" -> io.circe.Json.fromString(native.termination.toString), "program" -> io.circe.Json.fromString(native.safeProgramIdentity),
+        "stdoutBase64" -> io.circe.Json.fromString(java.util.Base64.getEncoder.encodeToString(native.stdout.content.toArray)),
+        "stderrBase64" -> io.circe.Json.fromString(java.util.Base64.getEncoder.encodeToString(native.stderr.content.toArray)),
+        "stdoutByteCount" -> io.circe.Json.fromLong(native.stdout.byteCount), "stderrByteCount" -> io.circe.Json.fromLong(native.stderr.byteCount),
+        "stdoutTruncated" -> io.circe.Json.fromBoolean(native.stdout.truncated), "stderrTruncated" -> io.circe.Json.fromBoolean(native.stderr.truncated),
+        "elapsedMillis" -> io.circe.Json.fromLong(native.elapsedMillis))
+      val receipts = scala.collection.mutable.ArrayBuffer.empty[io.circe.Json]
+      try {
+        val cases = manifest.get[Vector[io.circe.Json]]("cases").toOption.get
+        cases.size should be >= 6
+        cases.zipWithIndex.foreach { case (entry, index) =>
+          val selected = entry.hcursor
+          val workspaceindex = selected.get[Int]("workspaceIndex").toOption.getOrElse(0)
+          val root = roots(workspaceindex)
+          val id = ids(workspaceindex)
+          val buildfailure = selected.get[Boolean]("buildFailure").toOption.getOrElse(false)
+          val path = if (buildfailure) root.resolve("build.sbt") else root.resolve(selected.get[String]("source").toOption.get)
+          path.normalize.startsWith(root) shouldBe true
+          val operation = SbtOperation.valueOf(selected.get[String]("operation").toOption.get)
+          val coldoutput = selected.get[String]("coldClassesDirectory").toOption.map { relative =>
+            val value = Paths.get(relative)
+            value.isAbsolute shouldBe false
+            val output = root.resolve(value).normalize
+            output.startsWith(root) shouldBe true
+            output.getFileName.toString shouldBe "test-classes"
+            root.relativize(output).iterator.asScala.exists(_.toString == "target") shouldBe true
+            var physical = root
+            root.relativize(output).iterator.asScala.foreach { name =>
+              physical = physical.resolve(name)
+              Files.isSymbolicLink(physical) shouldBe false
+            }
+            output
+          }
+          if (operation == SbtOperation.TestCompile && selected.get[String]("sourceSet").toOption.contains("Test"))
+            coldoutput.isDefined shouldBe true
+          val original = Files.readAllBytes(path)
+          val addition = if (buildfailure) "\nthrow new RuntimeException(\"CNCF bounded bad-build fixture\")\n"
+            else "\nobject CncfBoundedCompileFailure { val value: Int = \"not-an-int\" }\n"
+          val outputbackup = base.resolve("cold-output-" + index)
+          var outputparked = false
+          var coldstarted = false
+          try {
+            coldoutput.foreach { output =>
+              if (Files.exists(output, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                Files.isDirectory(output, java.nio.file.LinkOption.NOFOLLOW_LINKS) shouldBe true
+                Files.move(output, outputbackup)
+                outputparked = true
+              }
+              Files.notExists(output, java.nio.file.LinkOption.NOFOLLOW_LINKS) shouldBe true
+              coldstarted = true
+            }
+            Files.write(path, original ++ addition.getBytes(UTF_8))
+            val target = SbtTarget(id, compilerEvidenceRequested = true)
+            When("the ordinary typed operation actually fails once on the selected candidate bytes")
+            val result = _run_(UnitOfWorkOp.SbtExecAttempt(target, operation)) match {
+              case SbtExecutionAttempt.Observed(value) => value
+              case other => fail("Real compile did not return an observed native result: " + other)
+            }
+            val evidence = result.compilerEvidence.get
+            val sidecar = result.compilerEvidenceJson.get
+            val row = io.circe.Json.obj("case" -> entry, "root" -> io.circe.Json.fromString(root.toString),
+              "native" -> _capture_(result.processResult), "compilerEvidence" -> io.circe.parser.parse(sidecar).toOption.get,
+              "coldOutput" -> coldoutput.map(output => io.circe.Json.obj(
+                "path" -> io.circe.Json.fromString(output.toString), "absentBeforeInvocation" -> io.circe.Json.fromBoolean(coldstarted),
+                "existingOutputParked" -> io.circe.Json.fromBoolean(outputparked))).getOrElse(io.circe.Json.Null))
+            receipts += row
+            Then("the failed process and diagnostic capture remain visible and sidecar retention preserves exact evidence")
+            result.outcome shouldBe a[SbtExecutionOutcome.Failed]
+            result.processResult.stdout.truncated shouldBe false
+            result.processResult.stderr.truncated shouldBe false
+            SbtCompilerEvidence.decodeRetainedC(sidecar, result.processResult).toOption shouldBe Some(evidence)
+            evidence.disposition.toString shouldBe selected.get[String]("disposition").toOption.get
+            if (evidence.disposition == SbtCompilerEvidenceDisposition.Authoritative) {
+              val compiler = evidence.configurations.head
+              compiler.projectId shouldBe selected.get[String]("projectId").toOption.get
+              compiler.sourceSet shouldBe selected.get[String]("sourceSet").toOption.get.toLowerCase
+              compiler.scalaVersion shouldBe selected.get[String]("scalaVersion").toOption.get
+              evidence.diagnostics.exists(_.source.path == path.toRealPath().toString) shouldBe true
+              SbtCompilerEvidence.verifyWorkspaceC(context, id, evidence).isSuccess shouldBe true
+              SbtCompilerEvidence.verifyWorkspaceC(context, ids(1 - workspaceindex), evidence).isSuccess shouldBe false
+              When("a separate live BSP operation discovers the still-failing source without replacing the compiler receipt")
+              val reference = _run_(UnitOfWorkOp.ScalaToolBind(ScalaToolWorkspaceTarget(id, "failed-compile-candidate-" + index)))
+              reference.digest shouldBe evidence.candidateDigest
+              val source = WorkspaceRelativePath.parseC(root.relativize(path).toString).toOption.get
+              val bsp = _run_(UnitOfWorkOp.ScalaToolExecAttempt(ScalaToolBspDiscoveryTarget(reference,
+                manifest.get[String]("profile").toOption.get, source), ScalaToolOperation.BspTargetDiscovery)) match {
+                case ScalaToolExecutionAttempt.Observed(value) => value
+                case other => fail("Live BSP did not return an actual terminal result: " + other)
+              }
+              val discovered = bsp.targetDiscovery.get
+              val bspjson = io.circe.Json.obj("disposition" -> io.circe.Json.fromString(discovered.disposition.toString),
+                "sourceUri" -> io.circe.Json.fromString(discovered.sourceUri),
+                "processReceipts" -> io.circe.Json.arr(bsp.processReceipts.map(_capture_)*),
+                "candidates" -> io.circe.Json.arr(discovered.candidates.map(c => io.circe.Json.obj(
+                  "targetUri" -> io.circe.Json.fromString(c.buildTargetUri), "displayName" -> io.circe.Json.fromString(c.displayName),
+                  "sourceSet" -> io.circe.Json.fromString(c.sourceSet.toString), "scalaVersion" -> io.circe.Json.fromString(c.scalaVersion),
+                  "options" -> io.circe.Json.arr(c.compilerOptions.map(io.circe.Json.fromString)*),
+                  "classpath" -> io.circe.Json.arr(c.classpath.map(io.circe.Json.fromString)*)))*))
+              receipts(receipts.size - 1) = row.deepMerge(io.circe.Json.obj("bsp" -> bspjson))
+              Then("BSP and the original failure agree on compiler inputs with any verified cold own-output adjustment retained explicitly")
+              discovered.disposition shouldBe ScalaToolBspDiscoveryDisposition.Unique
+              val bspcompiler = discovered.candidates.head
+              bspcompiler.sourceSet.toString.toLowerCase shouldBe compiler.sourceSet
+              bspcompiler.scalaVersion shouldBe compiler.scalaVersion
+              bspcompiler.compilerOptions shouldBe compiler.scalacOptions
+              val bspclasspath = bspcompiler.classpath.map(value =>
+                if (value.startsWith("file:")) Paths.get(java.net.URI.create(value)).toString else Paths.get(value).toString)
+              val compilerclasspath = compiler.classpath.map(_.path)
+              val output = SbtCompilerCapture.canonicalPath(Paths.get(compiler.classesDirectory))
+              def _own_output_(paths: Vector[String]): Vector[Int] = paths.zipWithIndex.collect {
+                case (value, position) if SbtCompilerCapture.canonicalPath(Paths.get(value)) == output => position
+              }
+              val bspoutput = _own_output_(bspclasspath)
+              val compileroutput = _own_output_(compilerclasspath)
+              val absentoutput = compileroutput.size == 1 &&
+                compiler.classpath(compileroutput.head).sha256 == SbtCompilerCapture.absentClasspathSha256
+              // BSP may initialize the directory: verify the same retained absence still denotes only
+              // absence or an empty nonsymlink own output, as well as unchanged candidate and dependencies.
+              val workspaceverified = SbtCompilerEvidence.verifyWorkspaceC(context, id, evidence).isSuccess
+              workspaceverified shouldBe true
+              val coldoutputverified = absentoutput && workspaceverified
+              val comparison = SbtExecutionDslSpec._compiler_bsp_classpath_comparison(
+                compilerclasspath, bspclasspath, compileroutput, bspoutput, coldoutputverified).getOrElse(
+                fail("Ordered compiler and BSP classpaths differ beyond one verified cold physical own-output entry"))
+              receipts(receipts.size - 1) = receipts.last.deepMerge(io.circe.Json.obj("classpathComparison" -> io.circe.Json.obj(
+                "kind" -> io.circe.Json.fromString(comparison), "physicalClassesDirectory" -> io.circe.Json.fromString(output.toString),
+                "compiler" -> io.circe.Json.arr(compilerclasspath.map(io.circe.Json.fromString)*),
+                "bsp" -> io.circe.Json.arr(bspclasspath.map(io.circe.Json.fromString)*),
+                "bspRaw" -> io.circe.Json.arr(bspcompiler.classpath.map(io.circe.Json.fromString)*),
+                "ownOutputDelta" -> io.circe.Json.obj(
+                  "compilerIndexes" -> io.circe.Json.arr(compileroutput.map(io.circe.Json.fromInt)*),
+                  "bspIndexes" -> io.circe.Json.arr(bspoutput.map(io.circe.Json.fromInt)*),
+                  "observedOutputSha256" -> compileroutput.headOption.map(position =>
+                    io.circe.Json.fromString(compiler.classpath(position).sha256)).getOrElse(io.circe.Json.Null),
+                  "authoritativeAbsentOutput" -> io.circe.Json.fromBoolean(absentoutput),
+                  "workspaceVerifiedAfterBsp" -> io.circe.Json.fromBoolean(workspaceverified),
+                  "adjusted" -> io.circe.Json.fromBoolean(comparison != "exact-ordered-classpath")))))
+              bspcompiler.displayName shouldBe selected.get[String]("displayName").toOption.get
+              val build = root.resolve("build.sbt")
+              val oldbuild = Files.readAllBytes(build)
+              try {
+                Files.write(build, oldbuild ++ "\n// bounded stale-build control\n".getBytes(UTF_8))
+                SbtCompilerEvidence.verifyWorkspaceC(context, id, evidence).isSuccess shouldBe false
+              } finally Files.write(build, oldbuild)
+              Files.write(path, original)
+              SbtCompilerEvidence.verifyWorkspaceC(context, id, evidence).isSuccess shouldBe false
+              // As-of retention still represents the original failure even after the candidate changes.
+              SbtCompilerEvidence.decodeRetainedC(sidecar, result.processResult).toOption shouldBe Some(evidence)
+            }
+          } finally {
+            try Files.write(path, original)
+            finally if (coldstarted || outputparked) coldoutput.foreach { output =>
+              if (Files.exists(output, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                Using.resource(Files.walk(output)) { stream =>
+                  stream.iterator.asScala.toVector.sortBy(_.getNameCount).reverse.foreach(Files.delete(_))
+                }
+              }
+              if (outputparked) Files.move(outputbackup, output)
+            }
+          }
+        }
+      } finally {
+        Files.writeString(base.resolve("evidence.json"), io.circe.Json.obj("schema" -> io.circe.Json.fromString("cncf.sbt-compiler-live.v1"),
+          "manifest" -> io.circe.Json.fromString(manifestpath.toString), "product" -> product,
+          "cases" -> io.circe.Json.arr(receipts.toVector*)).spaces2)
+        driver.close()
+      }
+      driver.terminationConfirmed shouldBe true
+    }
+  }
 }
