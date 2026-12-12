@@ -8,7 +8,7 @@ import cats.syntax.flatMap.*
 import cats.syntax.functor.*
 import io.circe.Json
 import org.goldenport.Consequence
-import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceTarget, ScalaToolWorkspaceReference, ScalaToolTarget, ScalaToolOperation, ScalaToolExecutionResult, ScalaToolExecutionAttempt, ScalaToolBspDiscoveryTarget, MetalsCodeActionsTarget, ScalafixPreviewTarget, ScalafmtPreviewTarget, ScalaToolApplyTarget, ScalaToolEffectReceipt, ScalaToolRestorationResult}
+import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceTarget, ScalaToolWorkspaceReference, ScalaToolTarget, ScalaToolOperation, ScalaToolExecutionResult, ScalaToolExecutionAttempt, ScalaToolBspDiscoveryTarget, MetalsCodeActionsTarget, ScalafixPreviewTarget, ScalafmtPreviewTarget, ScalafmtEffectivePreviewTarget, ScalaToolApplyTarget, ScalaToolEffectReceipt, ScalaToolRestorationResult}
 import org.goldenport.ConsequenceT
 import org.goldenport.observation.Cause
 import org.goldenport.observation.Descriptor
@@ -355,6 +355,10 @@ trait BehaviorProcessExecutionPart extends BehaviorFeaturePart { self: Behavior.
     _scala_tool_exec(target, ScalaToolOperation.ScalafixPreview)
   protected final def scalafmt_preview(target: ScalafmtPreviewTarget): ExecUowM[ScalaToolExecutionResult] =
     _scala_tool_exec(target, ScalaToolOperation.ScalafmtPreview)
+  protected final def scalafmt_preview(target: ScalafmtEffectivePreviewTarget): ExecUowM[ScalaToolExecutionResult] =
+    _scala_tool_exec(target, ScalaToolOperation.ScalafmtEffectivePreview)
+  protected final def scalafmt_preview_attempt(target: ScalafmtEffectivePreviewTarget): ExecUowM[ScalaToolExecutionAttempt] =
+    _scala_tool_attempt(target, ScalaToolOperation.ScalafmtEffectivePreview)
   protected final def metals_code_actions_attempt(target: MetalsCodeActionsTarget): ExecUowM[ScalaToolExecutionAttempt] =
     _scala_tool_attempt(target, ScalaToolOperation.MetalsCodeActions)
   protected final def scalafix_preview_attempt(target: ScalafixPreviewTarget): ExecUowM[ScalaToolExecutionAttempt] =

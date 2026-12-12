@@ -45,6 +45,73 @@ final class ScalaToolExecutionSpec extends AnyWordSpec with Matchers with GivenW
       "disposition" -> Json.fromString(if (text.nonEmpty) "changed" else "unchanged"),
       "proposedText" -> text.fold(Json.Null)(Json.fromString))))
 
+  "Resolved formatter configuration" should {
+    "bind exact UTF-8 bytes and ordered source preimages without changing the legacy target ABI" in {
+      Given("a captured candidate and an unrelated physical checkout with equal source bytes")
+      val roots = Vector(_root(), _root())
+      roots.foreach(root => Files.writeString(root.resolve("Main.scala"), "object Main{val x=1}\n"))
+      val reference = _reference(roots.head)
+      val other = _reference(roots(1))
+      val selected = Vector(_path("Main.scala"))
+      val text = "# exact caller bytes\nversion = 3.8.6\nrunner.dialect = scala3\n"
+      When("the resolved configuration is created and matched against its selected target")
+      val configuration = ScalafmtResolvedConfiguration.createC(reference, selected, text.getBytes(UTF_8).toVector).toOption.get
+      val target = ScalafmtEffectivePreviewTarget(reference, "local", selected, configuration)
+      Then("the byte digest and physical snapshot selection are retained separately from file configuration")
+      configuration.utf8Bytes shouldBe text.getBytes(UTF_8).toVector
+      configuration.sha256 shouldBe ScalaToolWorkspaceSnapshot.sha256(configuration.utf8Bytes)
+      configuration.engineVersion shouldBe "3.8.6"
+      configuration.sources shouldBe reference.sources
+      ScalafmtResolvedConfiguration.verifyC(target).isSuccess shouldBe true
+      ScalaToolExecutionAdmission.validateC(target, ScalaToolOperation.ScalafmtEffectivePreview).isSuccess shouldBe true
+      ScalaToolExecutionAdmission.validateC(target, ScalaToolOperation.ScalafmtPreview).isSuccess shouldBe false
+      ScalafmtResolvedConfiguration.verifyC(target.copy(workspace = other)).isSuccess shouldBe false
+      ScalafmtResolvedConfiguration.verifyC(target.copy(files = Vector.empty)).isSuccess shouldBe false
+      val crossedcandidate = new ScalaToolWorkspaceReference(reference.target.copy(candidate = "another-candidate"),
+        reference.digest, reference.sources, reference.binding, reference.files)
+      ScalafmtResolvedConfiguration.verifyC(target.copy(workspace = crossedcandidate)).isSuccess shouldBe false
+      val forged = new ScalafmtResolvedConfiguration(configuration.utf8Bytes :+ 32.toByte, configuration.sha256,
+        configuration.engineVersion, configuration.sources, reference)
+      ScalafmtResolvedConfiguration.verifyC(target.copy(configuration = forged)).isSuccess shouldBe false
+      val legacy = ScalafmtPreviewTarget(reference, "local", selected, _path(".scalafmt.conf"))
+      val ScalafmtPreviewTarget(workspace, profile, files, path) = legacy.copy()
+      (workspace, profile, files, path) shouldBe ((reference, "local", selected, _path(".scalafmt.conf")))
+      classOf[ScalafmtPreviewTarget].getConstructors.map(_.getParameterCount).toVector should contain(4)
+      legacy.productArity shouldBe 4
+      When("source changes after configuration selection")
+      Files.writeString(roots.head.resolve("Main.scala"), "object Changed\n")
+      ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe false
+      ScalafmtResolvedConfiguration.createC(reference, selected, configuration.utf8Bytes).isSuccess shouldBe false
+    }
+
+    "reject unbounded or malformed text and all unresolved, ambient and include inputs" in {
+      Given("one fixed candidate source and a bounded resolved-input factory")
+      val root = _root()
+      Files.writeString(root.resolve("Main.scala"), "object Main\n")
+      val reference = _reference(root)
+      val selected = Vector(_path("Main.scala"))
+      val invalid = Vector(Vector.empty[Byte], Vector(0xc3.toByte, 0x28.toByte),
+        ("version=3.8.6\n" + " " * ScalafmtResolvedConfiguration.MAXIMUM_BYTES).getBytes(UTF_8).toVector) ++
+        Vector("version = ${?CNCF_FMT_UNSET}", "version=3.8.6\nmaxColumn=${?HOME}",
+          "version=3.8.6\nmaxColumn=${missing}", "version=3.8.6\nx=1\nmaxColumn=${x}",
+          "version=3.8.6\ninclude \"missing.conf\"", "version=3.8.6\ninclude file(\"/tmp/outside.conf\")",
+          "version=3.8.6\nfileOverride { \"glob:**/Main.scala\" {version=3.8.3} }", "version=[broken")
+          .map(_.getBytes(UTF_8).toVector)
+      When("each invalid input is supplied without any process or writable external path")
+      val outcomes = invalid.map(ScalafmtResolvedConfiguration.createC(reference, selected, _).isSuccess)
+      Then("none produces a configuration capability")
+      outcomes shouldBe Vector.fill(invalid.size)(false)
+      ScalafmtResolvedConfiguration.createC(reference, Vector.empty, "version=3.8.6".getBytes(UTF_8).toVector).isSuccess shouldBe false
+      ScalafmtResolvedConfiguration.createC(reference, selected ++ selected, "version=3.8.6".getBytes(UTF_8).toVector).isSuccess shouldBe false
+      val padding = Gen.choose(0, 256).map(size => "#" + "x" * size + "\nversion=3.8.6\n")
+      Test.check(Test.Parameters.default.withMinSuccessfulTests(40), Prop.forAll(padding) { text =>
+        val bytes = text.getBytes(UTF_8).toVector
+        ScalafmtResolvedConfiguration.createC(reference, selected, bytes).toOption.exists(value =>
+          value.utf8Bytes == bytes && value.sha256 == ScalaToolWorkspaceSnapshot.sha256(bytes))
+      }).passed shouldBe true
+    }
+  }
+
   "Local BSP source and classpath evidence" should {
     "keep nonexistent directory declarations separate from positive source membership" in {
       Given("a real selected source, an absent in-root source directory and a separately owned root")

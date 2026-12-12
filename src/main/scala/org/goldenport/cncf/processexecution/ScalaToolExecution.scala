@@ -19,8 +19,9 @@ import org.goldenport.cncf.context.ExecutionContext
 import org.goldenport.cncf.workspace.*
 
 enum ScalaToolOperation {
-  case MetalsCodeActions, ScalafixPreview, ScalafmtPreview, MetalsApply, ScalafixApply, ScalafmtApply, BspTargetDiscovery
+  case MetalsCodeActions, ScalafixPreview, ScalafmtPreview, MetalsApply, ScalafixApply, ScalafmtApply, BspTargetDiscovery, ScalafmtEffectivePreview
   def wireName: String = this match {
+    case ScalafmtEffectivePreview => "scalafmt-effective-preview"
     case BspTargetDiscovery => "bsp-target-discovery"
     case MetalsCodeActions => "metals-code-actions"
     case ScalafixPreview => "scalafix-preview"
@@ -30,11 +31,11 @@ enum ScalaToolOperation {
     case ScalafmtApply => "scalafmt-apply"
   }
   def isApplication: Boolean = this == MetalsApply || this == ScalafixApply || this == ScalafmtApply
-  def usesDirectWorkspace: Boolean = isApplication || this == BspTargetDiscovery
+  def usesDirectWorkspace: Boolean = isApplication || this == BspTargetDiscovery || this == ScalafmtEffectivePreview
   def previewOperation: ScalaToolOperation = this match {
     case MetalsApply => MetalsCodeActions
     case ScalafixApply => ScalafixPreview
-    case ScalafmtApply => ScalafmtPreview
+    case ScalafmtApply | ScalafmtEffectivePreview => ScalafmtPreview
     case other => other
   }
 }
@@ -73,8 +74,71 @@ final case class MetalsCodeActionsTarget(workspace: ScalaToolWorkspaceReference,
 final case class ScalafixPreviewTarget(workspace: ScalaToolWorkspaceReference, profile: String,
   selection: ScalaToolProjectSelection, diagnostic: ScalaToolDiagnostic, rule: String,
   semanticDb: Option[ScalaToolSemanticDb] = None) extends ScalaToolTarget
+sealed trait ScalaToolScalafmtTarget extends ScalaToolTarget {
+  def files: Vector[WorkspaceRelativePath]
+}
+/** The original workspace-file constructor, extractor and copy contract is unchanged. */
 final case class ScalafmtPreviewTarget(workspace: ScalaToolWorkspaceReference, profile: String,
-  files: Vector[WorkspaceRelativePath], configuration: WorkspaceRelativePath) extends ScalaToolTarget
+  files: Vector[WorkspaceRelativePath], configuration: WorkspaceRelativePath) extends ScalaToolScalafmtTarget
+
+/** Exact resolved UTF-8 input, bound to one physical candidate snapshot and selected preimages. */
+final class ScalafmtResolvedConfiguration private[processexecution] (
+  val utf8Bytes: Vector[Byte], val sha256: String, val engineVersion: String,
+  val sources: Vector[ScalaToolSourceIdentity],
+  private[processexecution] val workspace: ScalaToolWorkspaceReference
+)
+object ScalafmtResolvedConfiguration {
+  val MAXIMUM_BYTES: Int = 65536
+
+  def createC(workspace: ScalaToolWorkspaceReference, files: Vector[WorkspaceRelativePath],
+    utf8Bytes: Vector[Byte]): Consequence[ScalafmtResolvedConfiguration] = for {
+    _ <- if (files.nonEmpty && files.size <= 128 && files.distinct == files &&
+      files.forall(path => workspace.sources.exists(_.path == path)) && utf8Bytes.nonEmpty && utf8Bytes.size <= MAXIMUM_BYTES)
+      Consequence.unit else Consequence.argumentPolicyViolation("configuration", "scala-tool.scalafmt.resolved-input",
+        "bounded UTF-8 configuration and exact selected Scala sources", "invalid")
+    _ <- ScalaToolWorkspaceSnapshot.verifyC(workspace)
+    version <- ScalaToolFormatterConfiguration.versionC(utf8Bytes, requireResolved = true)
+  } yield new ScalafmtResolvedConfiguration(utf8Bytes, ScalaToolWorkspaceSnapshot.sha256(utf8Bytes), version,
+    files.map(path => workspace.sources.find(_.path == path).get), workspace)
+
+  private[cncf] def verifyC(target: ScalafmtEffectivePreviewTarget): Consequence[Unit] = {
+    val configuration = target.configuration
+    if (configuration.utf8Bytes.nonEmpty && configuration.utf8Bytes.size <= MAXIMUM_BYTES &&
+      (configuration.workspace eq target.workspace) &&
+      configuration.sources == target.files.flatMap(path => target.workspace.sources.find(_.path == path)) &&
+      ScalaToolWorkspaceSnapshot.sha256(configuration.utf8Bytes) == configuration.sha256)
+      ScalaToolFormatterConfiguration.versionC(configuration.utf8Bytes, requireResolved = true).flatMap { version =>
+        if (version == configuration.engineVersion) Consequence.unit
+        else Consequence.stateConflict("Resolved formatter version changed since selection")
+      }
+    else Consequence.stateConflict("Resolved formatter configuration belongs to another candidate or source selection")
+  }
+}
+final case class ScalafmtEffectivePreviewTarget(workspace: ScalaToolWorkspaceReference, profile: String,
+  files: Vector[WorkspaceRelativePath], configuration: ScalafmtResolvedConfiguration) extends ScalaToolScalafmtTarget
+
+private[cncf] object ScalaToolFormatterConfiguration {
+  def versionC(bytes: Vector[Byte], requireResolved: Boolean = false): Consequence[String] = try {
+    val text = UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes.toArray)).toString
+    val includer = new com.typesafe.config.ConfigIncluder with com.typesafe.config.ConfigIncluderFile
+      with com.typesafe.config.ConfigIncluderURL with com.typesafe.config.ConfigIncluderClasspath {
+      def withFallback(fallback: com.typesafe.config.ConfigIncluder): com.typesafe.config.ConfigIncluder = this
+      private def _reject(): Nothing = throw new IllegalArgumentException("Formatter includes are not resolved input")
+      def include(context: com.typesafe.config.ConfigIncludeContext, what: String): com.typesafe.config.ConfigObject = _reject()
+      def includeFile(context: com.typesafe.config.ConfigIncludeContext, file: java.io.File): com.typesafe.config.ConfigObject = _reject()
+      def includeURL(context: com.typesafe.config.ConfigIncludeContext, url: java.net.URL): com.typesafe.config.ConfigObject = _reject()
+      def includeResources(context: com.typesafe.config.ConfigIncludeContext, resource: String): com.typesafe.config.ConfigObject = _reject()
+    }
+    val parsed = com.typesafe.config.ConfigFactory.parseString(text,
+      com.typesafe.config.ConfigParseOptions.defaults().setIncluder(includer))
+    if (requireResolved && !parsed.isResolved) throw new IllegalArgumentException("Formatter input contains substitutions")
+    val settings = parsed.resolve(com.typesafe.config.ConfigResolveOptions.noSystem())
+    val version = settings.getString("version")
+    if (version.matches("[0-9][A-Za-z0-9.+-]{0,127}") && settings.entrySet().asScala.forall(entry =>
+      !entry.getKey.endsWith(".version") || entry.getValue.unwrapped() == version)) Consequence.success(version)
+    else Consequence.configurationInvalid("Formatter configuration must pin one engine version")
+  } catch { case NonFatal(_) => Consequence.configurationInvalid("Formatter configuration requires bounded valid UTF-8 HOCON without includes or unresolved substitutions") }
+}
 
 /** Read-only discovery does not require the caller to guess a BSP display name. */
 final case class ScalaToolBspDiscoveryTarget(workspace: ScalaToolWorkspaceReference, profile: String,
@@ -171,6 +235,10 @@ case class ScalaToolExecutionResult(target: ScalaToolTarget, operation: ScalaToo
   def processReceipts: Vector[ProcessExecutionResult] = Vector(processResult)
   def protocolFailure: Option[Conclusion] = None
 }
+private[cncf] final class ScalaToolDirectPreviewExecutionResult(target: ScalaToolTarget, operation: ScalaToolOperation,
+  processResult: ProcessExecutionResult, observation: ScalaToolObservation,
+  override val processReceipts: Vector[ProcessExecutionResult], override val protocolFailure: Option[Conclusion])
+  extends ScalaToolExecutionResult(target, operation, processResult, observation)
 private[cncf] final class ScalaToolDiscoveryExecutionResult(target: ScalaToolBspDiscoveryTarget,
   processResult: ProcessExecutionResult, observation: ScalaToolObservation,
   discovery: ScalaToolBspDiscoveryObservation, override val processReceipts: Vector[ProcessExecutionResult],
@@ -513,6 +581,9 @@ private[cncf] object ScalaToolExecutionAdmission {
     def _selection_(s: ScalaToolProjectSelection): Boolean = s != null && s.sourceSet != null &&
       s.buildTarget != null && s.buildTarget.nonEmpty && s.buildTarget.length <= 1024 && !s.buildTarget.exists(_.isControl) &&
       target.workspace.sources.exists(_.path == s.source)
+    if (operation == ScalaToolOperation.ScalafmtEffectivePreview && !target.isInstanceOf[ScalafmtEffectivePreviewTarget])
+      return Consequence.argumentPolicyViolation("scalaTool", "scala-tool.execution.intent",
+        "direct read-only resolved formatter target", "invalid")
     if (operation == ScalaToolOperation.BspTargetDiscovery && !target.isInstanceOf[ScalaToolBspDiscoveryTarget])
       return Consequence.argumentPolicyViolation("scalaTool", "scala-tool.execution.intent",
         "direct read-only BSP discovery target", "invalid")
@@ -524,10 +595,13 @@ private[cncf] object ScalaToolExecutionAdmission {
         val selected = ScalaToolTargets.underlying(t.tool) match {
           case x: MetalsCodeActionsTarget => t.authorizedPaths.contains(x.selection.source)
           case x: ScalafixPreviewTarget => t.authorizedPaths == Vector(x.selection.source) && t.actionTitle.isEmpty
-          case x: ScalafmtPreviewTarget => t.authorizedPaths == x.files && t.actionTitle.isEmpty
+          case x: ScalaToolScalafmtTarget => t.authorizedPaths == x.files && t.actionTitle.isEmpty
           case _ => false
         }
-        if (selected) validateC(t.tool, operation.previewOperation)
+        if (selected) validateC(t.tool, t.tool match {
+          case _: ScalafmtEffectivePreviewTarget if operation == ScalaToolOperation.ScalafmtApply => ScalaToolOperation.ScalafmtEffectivePreview
+          case _ => operation.previewOperation
+        })
         else Consequence.argumentPolicyViolation("scalaTool", "scala-tool.execution.write-scope", "exact selected Scala sources", "invalid")
       case _ => Consequence.argumentPolicyViolation("scalaTool", "scala-tool.execution.write-intent", "explicit application target", "invalid")
     }
@@ -538,6 +612,9 @@ private[cncf] object ScalaToolExecutionAdmission {
         case (t: ScalafixPreviewTarget, ScalaToolOperation.ScalafixPreview) => _selection_(t.selection) && _diagnostic_(t.diagnostic) && ScalaToolWire.rangeMatches(t.workspace, t.selection.source, t.diagnostic.range) &&
           t.rule != null && t.rule.matches("[A-Za-z][A-Za-z0-9.]{0,127}") && t.semanticDb.forall(s =>
             s != null && s.path.value.endsWith(".semanticdb") && s.sha256.matches("[0-9a-f]{64}"))
+        case (t: ScalafmtEffectivePreviewTarget, ScalaToolOperation.ScalafmtEffectivePreview) =>
+          t.files.nonEmpty && t.files.size <= 128 && t.files.distinct == t.files &&
+          t.files.forall(p => target.workspace.sources.exists(_.path == p)) && ScalafmtResolvedConfiguration.verifyC(t).isSuccess
         case (t: ScalafmtPreviewTarget, ScalaToolOperation.ScalafmtPreview) => t.files != null && t.files.nonEmpty &&
           t.files.size <= 128 && t.files.distinct == t.files && t.files.forall(p => target.workspace.sources.exists(_.path == p)) &&
           target.workspace.files.exists(_.path == t.configuration.value)
@@ -556,6 +633,7 @@ private[cncf] object ScalaToolExecutionAdmission {
     _ <- if (binding eq target.workspace.binding) ScalaToolWorkspaceSnapshot.verifyC(target.workspace)
       else Consequence.stateConflict("Scala tool selection belongs to a different physical workspace binding")
     _ <- ScalaToolTargets.underlying(target) match {
+      case t: ScalafmtEffectivePreviewTarget => ScalafmtResolvedConfiguration.verifyC(t)
       case t: ScalafixPreviewTarget => t.semanticDb.fold(Consequence.unit) { semantic =>
         ScalaToolWorkspaceSnapshot.readBoundedC(binding, semantic.path, 16L * 1024L * 1024L).flatMap { bytes =>
           if (ScalaToolWorkspaceSnapshot.sha256(bytes) == semantic.sha256) Consequence.unit
@@ -672,6 +750,9 @@ private[cncf] object ScalaToolWire {
         .add("rule", Json.fromString(t.rule)).add("semantic", Json.fromBoolean(declaration.rules.find(_.identity == t.rule).exists(_.semantic)))
         .add("semanticDb", t.semanticDb.fold(Json.Null)(s => Json.obj(
           "path" -> Json.fromString(s.path.value), "sha256" -> Json.fromString(s.sha256)))))
+      case t: ScalafmtEffectivePreviewTarget => base.mapObject(_
+        .add("files", Json.fromValues(t.files.map(p => Json.fromString(p.value))))
+        .add("configurationSha256", Json.fromString(t.configuration.sha256)))
       case t: ScalafmtPreviewTarget => base.mapObject(_.add("files", Json.fromValues(t.files.map(p => Json.fromString(p.value))))
         .add("configuration", Json.fromString(t.configuration.value))
         .add("configurationSha256", Json.fromString(t.workspace.files.find(_.path == t.configuration.value).get.sha256)))
@@ -1500,7 +1581,10 @@ private[cncf] object ScalaToolApplication {
   def executeAttemptC(target: ScalaToolTarget, operation: ScalaToolOperation, execution: ResolvedProcessExecution,
     run: (ResolvedProcessExecution, Option[ProcessExecutionDialogue => Consequence[Unit]]) => Consequence[ProcessExecutionDialogueResult]
   ): Consequence[ScalaToolExecutionAttempt] = {
-    val application = target match { case value: ScalaToolApplyTarget => Some(value); case _ => None }
+    val application = if (operation.isApplication) target match {
+      case value: ScalaToolApplyTarget => Some(value)
+      case _ => None
+    } else None
     var discovery = Option.empty[ScalaToolBspDiscoveryObservation]
     val receipts = scala.collection.mutable.ArrayBuffer.empty[ProcessExecutionResult]
     var protocolfailure = Option.empty[Conclusion]
@@ -1509,8 +1593,17 @@ private[cncf] object ScalaToolApplication {
     var inputevidence = Option.empty[ScalaToolDirectInputEvidence]
     var failure = Option.empty[Conclusion]
     var executionuncertain = false
+    var formatterversion = Option.empty[String]
+    val formatterdigest = ScalaToolTargets.underlying(target) match {
+      case value: ScalafmtEffectivePreviewTarget => Some(value.configuration.sha256)
+      case value: ScalafmtPreviewTarget => value.workspace.files.find(_.path == value.configuration.value).map(_.sha256)
+      case _ => None
+    }
+    var temporaryconfiguration = Option.empty[Path]
     val metadata = execution.definition._scala_tool_metadata.get
     val declaration = metadata.declaration
+    if (declaration.operation != operation) return Consequence.argumentPolicyViolation("scalaTool",
+      "scala-tool.execution.fixed-intent", "matching admitted operation", "crossed")
     val root = _take(metadata.binding.workingDirectoryC)
     val parser = JawnParser(allowDuplicateKeys = false)
     def _record_(command: ResolvedProcessExecution, protocol: Option[ProcessExecutionDialogue => Consequence[Unit]]): ProcessExecutionResult = {
@@ -1526,6 +1619,16 @@ private[cncf] object ScalaToolApplication {
     }
     def _command_(phase: String, suffix: Vector[String] = Vector.empty): ResolvedProcessExecution = {
       _take(ScalaToolWorkspaceSnapshot.verifyC(target.workspace))
+      temporaryconfiguration.foreach { path =>
+        val before = Files.readAttributes(path, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+        if (!before.isRegularFile || before.size > ScalafmtResolvedConfiguration.MAXIMUM_BYTES)
+          _stop("formatter-temporary-configuration-changed")
+        val bytes = Using.resource(Files.newInputStream(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS))(
+          _.readNBytes(ScalafmtResolvedConfiguration.MAXIMUM_BYTES + 1).toVector)
+        val after = Files.readAttributes(path, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+        if (!after.isRegularFile || before.fileKey != after.fileKey ||
+          ScalaToolWorkspaceSnapshot.sha256(bytes) != formatterdigest.get) _stop("formatter-temporary-configuration-changed")
+      }
       val bsp = phase == "bsp"
       val executable = if (bsp) declaration.bspExecutable.getOrElse(_stop("bsp-not-provisioned")) else declaration.toolExecutable
       val arguments = (if (bsp) declaration.bspArguments else declaration.toolArguments) ++ suffix
@@ -1908,11 +2011,16 @@ private[cncf] object ScalaToolApplication {
           if (changed) "changed" else "unchanged", target.workspace.sources.find(_.path == selection.selection.source).get.sha256,
           Option.when(changed)(text))), rule = Some(selection.rule))
     }
-    def _format_(selection: ScalafmtPreviewTarget): ScalaToolObservation = {
-      val configuration = target.workspace.files.find(_.path == selection.configuration.value).get
-      val configpath = _take(metadata.binding.resolveRelativeC(selection.configuration))
-      val configbytes = _take(ScalaToolWorkspaceSnapshot.readBoundedC(metadata.binding, selection.configuration, 64L * 1024L * 1024L))
-      if (ScalaToolWorkspaceSnapshot.sha256(configbytes) != configuration.sha256) _stop("stale-formatter-configuration")
+    def _format_(selection: ScalaToolScalafmtTarget): ScalaToolObservation = {
+      val configbytes = selection match {
+        case value: ScalafmtEffectivePreviewTarget =>
+          _take(ScalafmtResolvedConfiguration.verifyC(value))
+          value.configuration.utf8Bytes
+        case value: ScalafmtPreviewTarget =>
+          val bytes = _take(ScalaToolWorkspaceSnapshot.readBoundedC(metadata.binding, value.configuration, 64L * 1024L * 1024L))
+          if (ScalaToolWorkspaceSnapshot.sha256(bytes) != formatterdigest.get) _stop("stale-formatter-configuration")
+          bytes
+      }
       val protectedflags = Vector("--files", "--config", "--config-str", "--stdin", "--stdout", "--test", "--check", "--diff", "--mode", "--exclude", "--list", "--non-interactive", "--respect-project-filters", "--debug", "--version")
       if (declaration.toolArguments.exists(a => protectedflags.exists(p => a == p || a.startsWith(p + "=")))) _stop("conflicting-provisioned-scalafmt-options", ScalaToolDisposition.Ineligible)
       val versionresult = _record_(_command_("version", Vector("--version")), None)
@@ -1920,24 +2028,23 @@ private[cncf] object ScalaToolApplication {
       val versiontext = new String(versionresult.stdout.content.toArray, UTF_8)
       val version = "scalafmt ([0-9][A-Za-z0-9.+-]*)\n".r.findFirstMatchIn(versiontext)
         .filter(_.matched == versiontext).map(_.group(1)).getOrElse(_stop("formatter-cli-version-unavailable", ScalaToolDisposition.Unavailable))
-      // Attribute the actual CLI engine only when the captured effective configuration pins
-      // that same verified engine. Includes/external substitutions and a different dynamic
-      // engine require further evidence rather than an inferred version.
-      val includer = new com.typesafe.config.ConfigIncluder with com.typesafe.config.ConfigIncluderFile
-        with com.typesafe.config.ConfigIncluderURL with com.typesafe.config.ConfigIncluderClasspath {
-        def withFallback(fallback: com.typesafe.config.ConfigIncluder): com.typesafe.config.ConfigIncluder = this
-        def include(context: com.typesafe.config.ConfigIncludeContext, what: String): com.typesafe.config.ConfigObject = _stop("formatter-config-include-not-captured", ScalaToolDisposition.Ineligible)
-        def includeFile(context: com.typesafe.config.ConfigIncludeContext, file: java.io.File): com.typesafe.config.ConfigObject = _stop("formatter-config-include-not-captured", ScalaToolDisposition.Ineligible)
-        def includeURL(context: com.typesafe.config.ConfigIncludeContext, url: java.net.URL): com.typesafe.config.ConfigObject = _stop("formatter-config-include-not-captured", ScalaToolDisposition.Ineligible)
-        def includeResources(context: com.typesafe.config.ConfigIncludeContext, resource: String): com.typesafe.config.ConfigObject = _stop("formatter-config-include-not-captured", ScalaToolDisposition.Ineligible)
+      formatterversion = Some(version)
+      val expectedversion = _take(ScalaToolFormatterConfiguration.versionC(configbytes))
+      if (expectedversion != version) _stop("formatter-dynamic-engine-version-unverified", ScalaToolDisposition.Unavailable)
+      val configpath = selection match {
+        case value: ScalafmtPreviewTarget => _take(metadata.binding.resolveRelativeC(value.configuration))
+        case _: ScalafmtEffectivePreviewTarget =>
+          if (configbytes.size.toLong > execution.effectiveLimits.workAreaBytes.get) _stop("formatter-configuration-workarea-limit", ScalaToolDisposition.Ineligible)
+          val parent = Path.of(System.getProperty("java.io.tmpdir")).toRealPath()
+          if (parent.startsWith(root)) _stop("formatter-temporary-configuration-overlaps-workspace", ScalaToolDisposition.Ineligible)
+          val path = Files.createTempFile(parent, "cncf-scalafmt-effective-", ".conf").toRealPath()
+          temporaryconfiguration = Some(path)
+          if (path.startsWith(root)) _stop("formatter-temporary-configuration-overlaps-workspace", ScalaToolDisposition.Ineligible)
+          Files.write(path, configbytes.toArray, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)
+          if (Files.readAllBytes(path).toVector != configbytes) _stop("formatter-configuration-readback-mismatch")
+          path
       }
-      val settings = com.typesafe.config.ConfigFactory.parseString(new String(configbytes.toArray, UTF_8),
-        com.typesafe.config.ConfigParseOptions.defaults().setIncluder(includer))
-        .resolve(com.typesafe.config.ConfigResolveOptions.noSystem())
-      if (settings.getString("version") != version || settings.entrySet().asScala.exists(entry =>
-        entry.getKey.endsWith(".version") && entry.getValue.unwrapped() != version))
-        _stop("formatter-dynamic-engine-version-unverified", ScalaToolDisposition.Unavailable)
-      val configidentity = Some(configuration.sha256)
+      val configidentity = formatterdigest
       val nofiles = "Exception in thread \"main\" org.scalafmt.Error$NoMatchingFiles$: No files formatted/tested. Verify include/exclude filters and command line arguments."
       val files = selection.files.map { path =>
         val original = _source_(path)
@@ -1966,7 +2073,7 @@ private[cncf] object ScalaToolApplication {
         ScalaToolObservation(ScalaToolDisposition.Failed, "formatter-parse-error", Some(version), files = files, configurationSha256 = configidentity)
       else {
         val changes = files.filter(_.disposition == "changed")
-        if (changes.nonEmpty) {
+        if (changes.nonEmpty && operation.isApplication && application.nonEmpty) {
           _take(ScalaToolWorkspaceSnapshot.verifyC(target.workspace))
           val written = _record_(_command_("tool", Vector("--respect-project-filters", "--config", configpath.toString) ++
             changes.map(file => root.resolve(file.path.value).toString)), None)
@@ -1986,16 +2093,37 @@ private[cncf] object ScalaToolApplication {
         case value: ScalaToolBspDiscoveryTarget => _discover_(value)
         case value: MetalsCodeActionsTarget => _metals_(value)
         case value: ScalafixPreviewTarget => _fix_(value)
-        case value: ScalafmtPreviewTarget => _format_(value)
+        case value: ScalaToolScalafmtTarget => _format_(value)
         case _ => _stop("unsupported-application-target")
       }
     } catch {
       case stop: Stop =>
         failure = stop.causeConclusion.orElse(Some(Conclusion.from(stop)))
-        observed = ScalaToolObservation(stop.disposition, stop.reason, project = project)
+        observed = ScalaToolObservation(stop.disposition, stop.reason, engineVersion = formatterversion,
+          project = project, configurationSha256 = formatterdigest)
       case NonFatal(e) =>
         failure = Some(Conclusion.from(e))
-        observed = ScalaToolObservation(ScalaToolDisposition.Failed, "direct-tool-protocol-failure", project = project)
+        observed = ScalaToolObservation(ScalaToolDisposition.Failed, "direct-tool-protocol-failure", engineVersion = formatterversion,
+          project = project, configurationSha256 = formatterdigest)
+    }
+    // A still-running or unobserved child may retain the file; never unlink its input early.
+    if (!executionuncertain && !receipts.exists(_.termination == ProcessExecutionTermination.TerminationUnconfirmed))
+      temporaryconfiguration.foreach { path => try Files.deleteIfExists(path) catch {
+        case NonFatal(e) =>
+          failure = Some(failure.fold(Conclusion.from(e))(_ ++ Conclusion.from(e)))
+          observed = observed.copy(disposition = ScalaToolDisposition.Unverified, reason = "formatter-configuration-cleanup-failed")
+      }}
+    if (operation == ScalaToolOperation.ScalafmtEffectivePreview) {
+      val unchanged = ScalaToolWorkspaceSnapshot.verifyC(target.workspace).isSuccess
+      if (!unchanged) observed = observed.copy(disposition = ScalaToolDisposition.Unverified, reason = "candidate-source-changed-during-preview")
+      else if (receipts.exists(_.termination == ProcessExecutionTermination.TerminationUnconfirmed))
+        observed = observed.copy(disposition = ScalaToolDisposition.Unverified, reason = "formatter-termination-unconfirmed")
+      val failures = failure.toVector ++ protocolfailure.toVector
+      val conclusion = failures.reduceOption(_ ++ _).getOrElse(Conclusion.from(new IllegalStateException("No formatter process started")))
+      if (executionuncertain) return Consequence.success(ScalaToolExecutionAttempt.Uncertain(target, operation, conclusion))
+      if (receipts.isEmpty) return Consequence.Failure(conclusion)
+      return Consequence.success(ScalaToolExecutionAttempt.Observed(new ScalaToolDirectPreviewExecutionResult(
+        target, operation, receipts.last, observed, receipts.toVector, failures.reduceOption(_ ++ _))))
     }
     // Always observe actual partial effects, including nonzero, interrupted and malformed-output cases.
     if (receipts.lastOption.exists(_.termination == ProcessExecutionTermination.TimedOut) &&

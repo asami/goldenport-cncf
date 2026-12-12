@@ -10,9 +10,9 @@ paths. CNCF applies that selected operation in the admitted development
 worktree and returns the observed filesystem effect. The consumer owns Compile
 or TestCompile on those bytes and decides whether to adopt or restore them.
 
-The separately granted preview operations continue to execute in confined
-project mirrors. Their grants and packaged compatibility recipes confer no
-worktree write authority.
+The original separately granted preview operations execute in confined project
+mirrors. The resolved-configuration Scalafmt preview uses a separately granted
+read-only direct operation. Preview grants confer no worktree write authority.
 
 ## Read-only BSP source-to-target discovery
 
@@ -210,6 +210,116 @@ same already selected URI/version publication. Distinct complete diagnostics
 remain ambiguous, even if both match the requested subset of fields. This does
 not merge publications, relax BSP connection checks or authorize generated
 project configuration changes outside the selected source paths.
+
+## Resolved effective Scalafmt configuration
+
+`ScalafmtResolvedConfiguration.createC(workspace, files, utf8Bytes)` accepts the
+consumer's final effective configuration. It preserves the exact nonempty
+UTF-8 bytes, up to 65,536 bytes, their SHA-256 and the required engine version.
+The opaque value is bound to the same in-process physical workspace reference,
+retained candidate and ordered selected source hashes. A different checkout,
+new candidate reference, changed source inventory or crossed file selection
+refuses before a tool can mutate source. It accepts a fully resolved HOCON
+object with one pinned engine version; includes and every unresolved
+substitution, including optional environment substitutions, are rejected.
+The component supplies resolved settings rather than an external configuration
+path. The original four-field `ScalafmtPreviewTarget` constructor, extractor,
+copy and workspace-file configuration contract remain available.
+
+Construct the effective target from the same bound reference and file vector:
+
+```scala
+val files = Vector(source, excludedControl)
+val configurationC = ScalafmtResolvedConfiguration.createC(
+  reference, files, effectiveConfiguration.getBytes(java.nio.charset.StandardCharsets.UTF_8).toVector)
+val targetC = configurationC.map(configuration =>
+  ScalafmtEffectivePreviewTarget(reference, profile, files, configuration))
+// In a Behavior, after admitting targetC:
+scalafmt_preview(target)           // read-only resolved configuration overload
+scalafmt_preview_attempt(target)
+scalafmt_apply(ScalaToolApplyTarget(target, files))
+scalafmt_apply_attempt(ScalaToolApplyTarget(target, files))
+```
+
+The new overload selects `ScalaToolOperation.ScalafmtEffectivePreview`, wire
+name `scalafmt-effective-preview`. Declare that operation separately in the
+ordinary V10 `scalaToolPrograms` array, with the admitted workspace/profile,
+fixed official Scalafmt CLI executable and arguments, finite limits and an
+exact component capability grant. `Manage` remains required for the same
+workspace. Its declaration needs no Python, sandbox or BSP executable.
+`scalafmt-apply` is the distinct write operation and requires its own existing
+declaration/grant; neither grant substitutes for the other. An application
+wrapper is rejected by the read-only operation before the driver starts.
+For example, provision the same real CLI used by application as follows:
+
+```json
+{
+  "target": "candidate",
+  "profile": "managed",
+  "operation": "scalafmt-effective-preview",
+  "capability": "candidate-scalafmt-effective-preview",
+  "identity": "candidate-scalafmt-effective-preview",
+  "toolExecutable": "/absolute/provisioned/java",
+  "toolArguments": ["-cp", "/absolute/provisioned/scalafmt-cli-classpath", "org.scalafmt.cli.Cli"],
+  "bspExecutable": null,
+  "bspArguments": [],
+  "rules": [],
+  "writableCaches": [],
+  "environment": {},
+  "limits": { "launchTimeoutMillis": 5000, "executionTimeoutMillis": 60000,
+    "terminationGraceMillis": 2000, "stdinBytes": 1048576, "stdoutBytes": 4194304,
+    "stderrBytes": 4194304, "artifactCount": 32, "artifactBytes": 4194304,
+    "argumentCount": 128, "argumentBytes": 131072, "workAreaBytes": 8388608 }
+}
+```
+
+Use the host codec's existing limit field names and component `grants` together
+with its workspace declaration. The new operation is read-only CLI execution,
+not the legacy Java source-launcher preview recipe; keep legacy declarations
+for their existing callers. The CLI version invocation must report the same
+engine pinned by the effective bytes before configuration materialization or
+formatting begins. A mismatch returns `Unavailable` with the actual version
+receipt and configuration digest and does not invoke source formatting.
+
+CNCF materializes the exact effective bytes into a fresh execution-owned
+configuration file outside the candidate. It rechecks its digest before each
+managed invocation and removes it after confirmed termination. Unconfirmed or
+unobserved termination retains that input for the potentially running child;
+it never deletes the child's input early. Project configuration bytes are
+preserved. Each CLI receives the real absolute source path with the real
+worktree as its current directory, so project filters and per-path overrides
+observe that project path. Preview uses only `--stdout`; it captures every
+selected file before any application write. An excluded file, unchanged file,
+parse error and changed proposal have separate file dispositions. A parse
+error prevents the write phase for the whole selected vector.
+
+`target.configuration` retains exact effective bytes and preimages;
+`observation.engineVersion` and `configurationSha256` retain the engine and
+input digest, including attributable failure paths. `processReceipts` retains
+the actual version and each format/write invocation with native termination,
+captures and elapsed time. Preview has no `effectReceipt`. Application uses
+the existing disk-observed receipt, exact original bytes, unified diff and
+postimage hash; failures and interruption still preserve partial or incomplete
+effects. The consumer captures a fresh workspace and configuration after
+adopting edits. Reusing the old source preimages refuses; a fresh second pass
+can distinguish unchanged from excluded without applying another change.
+
+`ScalaToolExecutionSpec` specifies bounded parsing, exact-byte retention,
+source/candidate binding and legacy target shape. `ScalaToolExecutionDslSpec`
+specifies separate direct grants, wrapper rejection before a driver start,
+version mismatch, crossed workspaces, actual effect preservation and stale
+input refusal. Its explicit real-tool case reads
+`target/scala-tool-scalafmt-effective-live/fixture.json` only when that manifest
+is provisioned. The manifest names an ordinary plan, component/profile and two
+marked disposable physical worktrees under `target`, source controls and
+exact effective and mismatching configuration strings. That case requires
+actual nonempty preview/application, an excluded control, a six-space path
+override, a clean second pass and a real parse failure; absent provisioning
+does not register the live case or report a real-tool success. Its retained
+evidence keeps the test code origin and independently records the loaded
+`ScalafmtResolvedConfiguration` product code source and class-byte SHA-256.
+The owning runtime retains actual qualification results independently of this
+contract.
 
 ## Direct worktree application
 

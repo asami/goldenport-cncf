@@ -36,6 +36,185 @@ final class ScalaToolExecutionDslSpec extends AnyWordSpec with Matchers with Giv
     case other => fail(s"Expected actual typed fixture observation, got $other")
   }
 
+  "Resolved Scalafmt execution" should {
+    "reject an application-wrapped effective preview before any driver entry" in {
+      Given("a preview-capable V10 host and a driver recording all attempted starts")
+      var starts = 0
+      val nostart = new ProcessExecutionDialogueDriver {
+        def safeIdentity: String = "resolved-preview-no-start"
+        def startC(execution: ResolvedProcessExecution): Consequence[ProcessExecutionHandle] = {
+          starts += 1
+          Consequence.serviceUnavailable("Unexpected start from read-only wrapped preview")
+        }
+        def startDialogueC(execution: ResolvedProcessExecution,
+          workArea: ProcessExecutionWorkArea): Consequence[ProcessExecutionDialogueHandle] = {
+          starts += 1
+          Consequence.serviceUnavailable("Unexpected dialogue from read-only wrapped preview")
+        }
+      }
+      val fixture = new ScalaToolSpecFixture(application = true, processDriver = Some(nostart))
+      try {
+        val reference = fixture.evaluate(UnitOfWorkOp.ScalaToolBind(ScalaToolWorkspaceTarget(fixture.workspaceId, "candidate")))
+        val selected = Vector(_path("src/main/scala/Main.scala"))
+        val configuration = ScalafmtResolvedConfiguration.createC(reference, selected, "version=3.8.6\n".getBytes(UTF_8).toVector).toOption.get
+        val target = ScalafmtEffectivePreviewTarget(reference, "local", selected, configuration)
+        val wrapped = ScalaToolApplyTarget(target, selected)
+        When("an application wrapper is offered to the read-only operation")
+        Vector(wrapped, ScalaToolApplyTarget(wrapped, selected)).foreach { intent =>
+          fixture.evaluate(UnitOfWorkOp.ScalaToolExecAttempt(intent, ScalaToolOperation.ScalafmtEffectivePreview)) shouldBe
+            a[ScalaToolExecutionAttempt.AdmissionRejected]
+        }
+        Then("no child starts and the original candidate snapshot remains valid")
+        starts shouldBe 0
+        ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe true
+      } finally fixture.close()
+    }
+
+    "preview through a separately granted direct operation and apply the same exact configuration without Python" in {
+      Given("a no-Python V10 host, selected source preimages and a conflicting checked-in formatter policy")
+      val fixture = new ScalaToolSpecFixture(application = true)
+      try {
+        val path = _path("src/main/scala/Main.scala")
+        val selected = Vector(path, _path("src/main/scala/Excluded.scala"))
+        val originalconfig = Files.readAllBytes(fixture.root.resolve(".scalafmt.conf")).toVector
+        val reference = fixture.evaluate(UnitOfWorkOp.ScalaToolBind(ScalaToolWorkspaceTarget(fixture.workspaceId, "resolved-candidate")))
+        val bytes = "version=3.8.6\nrunner.dialect=scala3\n".getBytes(UTF_8).toVector
+        val configuration = ScalafmtResolvedConfiguration.createC(reference, selected, bytes).toOption.get
+        val target = ScalafmtEffectivePreviewTarget(reference, "local", selected, configuration)
+        When("the public DSL executes read-only preview with its own exact capability")
+        val preview = _observed(fixture.runProgram(fixture.behavior.formatattempt(target)))
+        Then("actual version and selection receipts are retained without a source effect or mutation")
+        preview.operation shouldBe ScalaToolOperation.ScalafmtEffectivePreview
+        preview.observation.disposition shouldBe ScalaToolDisposition.Proposed
+        preview.observation.files.map(_.disposition) shouldBe Vector("changed", "excluded")
+        preview.observation.configurationSha256 shouldBe Some(configuration.sha256)
+        preview.observation.engineVersion shouldBe Some("3.8.6")
+        preview.effectReceipt shouldBe None
+        preview.processReceipts.size shouldBe 3
+        preview.processReceipts.head.termination shouldBe ProcessExecutionTermination.Exited(0)
+        ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe true
+        fixture.evaluate(UnitOfWorkOp.ScalaToolExecAttempt(target, ScalaToolOperation.ScalafmtPreview)) shouldBe a[ScalaToolExecutionAttempt.AdmissionRejected]
+        When("the same selected input is explicitly wrapped for actual-worktree application")
+        val application = ScalaToolApplyTarget(target, selected)
+        val applied = _observed(fixture.evaluate(UnitOfWorkOp.ScalaToolExecAttempt(application, ScalaToolOperation.ScalafmtApply)))
+        Then("independent disk readback retains the original bytes, diff and matching postimage")
+        applied.observation.disposition shouldBe ScalaToolDisposition.Proposed
+        applied.observation.configurationSha256 shouldBe preview.observation.configurationSha256
+        applied.effectReceipt.get.complete shouldBe true
+        applied.effectReceipt.get.changes.map(_.path) shouldBe Vector(path)
+        applied.effectReceipt.get.changes.head.originalBytes should not be empty
+        applied.effectReceipt.get.changes.head.appliedDiff should include("+object Main")
+        Files.readAllBytes(fixture.root.resolve(".scalafmt.conf")).toVector shouldBe originalconfig
+        When("the old input is reused after a change")
+        fixture.evaluate(UnitOfWorkOp.ScalaToolExecAttempt(application, ScalaToolOperation.ScalafmtApply)) shouldBe a[ScalaToolExecutionAttempt.AdmissionRejected]
+        fixture.evaluate(UnitOfWorkOp.ScalaToolRestore(applied.effectReceipt.get)).disposition shouldBe ScalaToolRestorationDisposition.Restored
+        When("the input pins a different engine than the provisioned CLI")
+        val mismatching = ScalafmtResolvedConfiguration.createC(reference, selected, "version=3.8.3\n".getBytes(UTF_8).toVector).toOption.get
+        val refused = _observed(fixture.evaluate(UnitOfWorkOp.ScalaToolExecAttempt(target.copy(configuration = mismatching), ScalaToolOperation.ScalafmtEffectivePreview)))
+        Then("the actual version-only invocation is retained and no source operation follows")
+        refused.observation.disposition shouldBe ScalaToolDisposition.Unavailable
+        refused.observation.engineVersion shouldBe Some("3.8.6")
+        refused.observation.configurationSha256 shouldBe Some(mismatching.sha256)
+        refused.processReceipts.size shouldBe 1
+        ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe true
+      } finally fixture.close()
+    }
+
+    "reject cross-worktree and missing read-only capability without borrowing an application grant" in {
+      Given("a host that grants apply but omits the separate effective preview capability")
+      val fixture = new ScalaToolSpecFixture(application = true, effectivePreviewEnabled = false)
+      val other = new ScalaToolSpecFixture(application = true)
+      try {
+        val selected = Vector(_path("src/main/scala/Main.scala"))
+        val reference = fixture.evaluate(UnitOfWorkOp.ScalaToolBind(ScalaToolWorkspaceTarget(fixture.workspaceId, "candidate")))
+        val configuration = ScalafmtResolvedConfiguration.createC(reference, selected, "version=3.8.6\n".getBytes(UTF_8).toVector).toOption.get
+        val target = ScalafmtEffectivePreviewTarget(reference, "local", selected, configuration)
+        When("preview is requested and the same reference is offered to another checkout")
+        val refused = fixture.evaluate(UnitOfWorkOp.ScalaToolExecAttempt(target, ScalaToolOperation.ScalafmtEffectivePreview))
+        val crossed = other.evaluate(UnitOfWorkOp.ScalaToolExecAttempt(ScalaToolApplyTarget(target, selected), ScalaToolOperation.ScalafmtApply))
+        Then("both are rejected before any process is represented or source written")
+        refused shouldBe a[ScalaToolExecutionAttempt.AdmissionRejected]
+        crossed shouldBe a[ScalaToolExecutionAttempt.AdmissionRejected]
+        ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe true
+      } finally { fixture.close(); other.close() }
+    }
+
+    val manifest = Paths.get("target", "scala-tool-scalafmt-effective-live", "fixture.json").toAbsolutePath
+    if (Files.isRegularFile(manifest)) {
+      "qualify resolved effective configuration with the explicitly provisioned real formatter" in {
+        val fixture = new ScalaToolApplicationFixture("scalafmt-effective", Some(manifest))
+        val effects = scala.collection.mutable.ArrayBuffer.empty[ScalaToolEffectReceipt]
+        var primary = Option.empty[Throwable]
+        try {
+          Given("two marked physical worktrees and an exact real CLI recipe with separate preview/apply grants")
+          val reference = fixture.reference(0)
+          val other = fixture.reference(1)
+          val selected = Vector(fixture.path("formatEligible"), fixture.path("formatExcluded"), fixture.path("formatOverride"))
+          val configuration = ScalafmtResolvedConfiguration.createC(reference, selected,
+            fixture.text("effectiveConfigurationUtf8").getBytes(UTF_8).toVector).toOption.get
+          val target = ScalafmtEffectivePreviewTarget(reference, fixture.profile, selected, configuration)
+          val projectconfig = fixture.readBytes(fixture.path("formatterConfig"))
+          When("the new public read-only operation uses exact effective bytes with physical source paths")
+          val preview = fixture.observed(fixture.run(UnitOfWorkOp.ScalaToolExecAttempt(target, ScalaToolOperation.ScalafmtEffectivePreview)))
+          Then("the eligible and path-override proposals are nonempty and the excluded control stays distinct")
+          preview.observation.disposition shouldBe ScalaToolDisposition.Proposed
+          preview.observation.files.map(_.disposition) shouldBe Vector("changed", "excluded", "changed")
+          preview.observation.files.last.proposedText.get should include("      val x = 1")
+          preview.observation.engineVersion shouldBe Some(configuration.engineVersion)
+          preview.observation.configurationSha256 shouldBe Some(configuration.sha256)
+          preview.effectReceipt shouldBe None
+          ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe true
+          val crossed = target.copy(workspace = other)
+          fixture.run(UnitOfWorkOp.ScalaToolExecAttempt(crossed, ScalaToolOperation.ScalafmtEffectivePreview)) shouldBe a[ScalaToolExecutionAttempt.AdmissionRejected]
+          When("explicit application writes the selected proposal in the real worktree")
+          val application = ScalaToolApplyTarget(target, selected)
+          val applied = fixture.observed(fixture.run(UnitOfWorkOp.ScalaToolExecAttempt(application, ScalaToolOperation.ScalafmtApply)))
+          applied.effectReceipt.foreach(effects += _)
+          Then("the actual recoverable diff matches the preview and the checked-in policy remains byte-identical")
+          applied.observation.disposition shouldBe ScalaToolDisposition.Proposed
+          applied.observation.files shouldBe preview.observation.files
+          applied.effectReceipt.get.complete shouldBe true
+          applied.effectReceipt.get.changes.map(_.path).toSet shouldBe Set(selected.head, selected.last)
+          fixture.readBytes(fixture.path("formatterConfig")) shouldBe projectconfig
+          ScalaToolWorkspaceSnapshot.verifyC(other).isSuccess shouldBe true
+          fixture.run(UnitOfWorkOp.ScalaToolExecAttempt(application, ScalaToolOperation.ScalafmtApply)) shouldBe a[ScalaToolExecutionAttempt.AdmissionRejected]
+          When("fresh selected hashes are captured for a clean second pass")
+          val fresh = fixture.reference(0)
+          val freshconfig = ScalafmtResolvedConfiguration.createC(fresh, selected, configuration.utf8Bytes).toOption.get
+          val freshformat = target.copy(workspace = fresh, configuration = freshconfig)
+          val second = fixture.observed(fixture.run(UnitOfWorkOp.ScalaToolExecAttempt(
+            ScalaToolApplyTarget(freshformat, selected), ScalaToolOperation.ScalafmtApply)))
+          second.observation.disposition shouldBe ScalaToolDisposition.Empty
+          second.observation.files.map(_.disposition) shouldBe Vector("unchanged", "excluded", "unchanged")
+          second.effectReceipt.get.changes shouldBe empty
+          When("a version mismatch and malformed Scala are independently selected")
+          val mismatchconfig = ScalafmtResolvedConfiguration.createC(fresh, selected,
+            fixture.text("mismatchingConfigurationUtf8").getBytes(UTF_8).toVector).toOption.get
+          val mismatch = fixture.observed(fixture.run(UnitOfWorkOp.ScalaToolExecAttempt(
+            freshformat.copy(configuration = mismatchconfig), ScalaToolOperation.ScalafmtEffectivePreview)))
+          mismatch.observation.disposition shouldBe ScalaToolDisposition.Unavailable
+          mismatch.observation.engineVersion shouldBe Some(configuration.engineVersion)
+          mismatch.processReceipts.size shouldBe 1
+          val malformedpaths = Vector(fixture.path("formatMalformed"))
+          val malformedconfig = ScalafmtResolvedConfiguration.createC(fresh, malformedpaths, configuration.utf8Bytes).toOption.get
+          val malformed = fixture.observed(fixture.run(UnitOfWorkOp.ScalaToolExecAttempt(
+            ScalafmtEffectivePreviewTarget(fresh, fixture.profile, malformedpaths, malformedconfig), ScalaToolOperation.ScalafmtEffectivePreview)))
+          Then("the failed parse preserves real termination and configuration identity without source effects")
+          malformed.observation.disposition shouldBe ScalaToolDisposition.Failed
+          malformed.observation.files.map(_.disposition) shouldBe Vector("parse-error")
+          malformed.observation.engineVersion shouldBe Some(configuration.engineVersion)
+          malformed.observation.configurationSha256 shouldBe Some(configuration.sha256)
+          malformed.processReceipts.last.termination shouldBe ProcessExecutionTermination.Exited(2)
+          ScalaToolWorkspaceSnapshot.verifyC(fresh).isSuccess shouldBe true
+          ScalaToolWorkspaceSnapshot.verifyC(other).isSuccess shouldBe true
+        } catch { case NonFatal(e) => primary = Some(e); throw e }
+        finally ScalaToolFixtureCleanup.complete(primary, effects.reverse.toVector.map(receipt =>
+          () => { fixture.run(UnitOfWorkOp.ScalaToolRestore(receipt)).disposition shouldBe ScalaToolRestorationDisposition.Restored; () }) :+
+          (() => fixture.close()))
+      }
+    }
+  }
+
   "Read-only BSP target discovery" should {
     "reject application-wrapped discovery through the public UoW before either driver entry starts" in {
       Given("an admitted discovery workspace and a driver that records starts without launching a child")
@@ -729,6 +908,7 @@ private final class ScalaToolDslBehavior(val behaviorCore: Behavior.Core) extend
   def metalsattempt(target: MetalsCodeActionsTarget) = metals_code_actions_attempt(target)
   def fixattempt(target: ScalafixPreviewTarget) = scalafix_preview_attempt(target)
   def formatattempt(target: ScalafmtPreviewTarget) = scalafmt_preview_attempt(target)
+  def formatattempt(target: ScalafmtEffectivePreviewTarget) = scalafmt_preview_attempt(target)
   def dialogue(request: ProcessExecutionRequest, protocol: ProcessExecutionDialogue => Consequence[Unit]) = process_dialogue(request)(protocol)
   def oneshot(request: ProcessExecutionRequest) = process_exec(request)
 }
@@ -862,7 +1042,8 @@ final class ScalaToolExecutionLiveSpec extends AnyWordSpec with Matchers with Gi
 private final class ScalaToolSpecFixture(scalaVersion: String = "3.3.8",
   compilerOptions: Vector[String] = Vector("-Wunused:all"), application: Boolean = false,
   metalsTargetResponses: Vector[Json] = Vector(Json.arr(Json.fromString("main"), Json.fromString("test"))),
-  processTimeoutMillis: Long = 20000L, processDriver: Option[ProcessExecutionDriver] = None) extends AutoCloseable {
+  processTimeoutMillis: Long = 20000L, processDriver: Option[ProcessExecutionDriver] = None,
+  effectivePreviewEnabled: Boolean = true) extends AutoCloseable {
   val workspaceId: WorkspaceId = WorkspaceId.parseC("project").toOption.get
   val owner: ComponentId = ComponentId("org.goldenport.spec.ScalaToolOwner")
   val area: Path = Files.createTempDirectory(Files.createDirectories(Paths.get("target", "scala-tool-dsl-spec").toAbsolutePath), "fixture-")
@@ -882,7 +1063,8 @@ private final class ScalaToolSpecFixture(scalaVersion: String = "3.3.8",
     "\nfixture_application = " + (if (application) "True" else "False") +
     "\nfixture_compiler_options = " + Json.fromValues(compilerOptions.map(Json.fromString)).noSpaces +
     "\n" + ScalaToolSpecServer.source
-  private val _declarations = ScalaToolOperation.values.toVector.filter(op => op.usesDirectWorkspace == application).map { operation =>
+  private val _declarations = ScalaToolOperation.values.toVector.filter(op => op.usesDirectWorkspace == application &&
+    (effectivePreviewEnabled || op != ScalaToolOperation.ScalafmtEffectivePreview)).map { operation =>
     val mode = operation.previewOperation match {
       case ScalaToolOperation.BspTargetDiscovery => "bsp"
       case ScalaToolOperation.MetalsCodeActions => "metals"
@@ -1302,9 +1484,9 @@ final class ScalaToolApplicationLiveSpec extends AnyWordSpec with Matchers with 
   }
 }
 
-private final class ScalaToolApplicationFixture(name: String) extends AutoCloseable {
-  private val _fixture_path = Paths.get(sys.env.getOrElse("CNCF_SCALA_TOOL_APPLY_FIXTURE",
-    throw new IllegalArgumentException("Missing CNCF_SCALA_TOOL_APPLY_FIXTURE; real marked worktrees and provisioned tools are required")))
+private final class ScalaToolApplicationFixture(name: String, fixturePath: Option[Path] = None) extends AutoCloseable {
+  private val _fixture_path = fixturePath.getOrElse(Paths.get(sys.env.getOrElse("CNCF_SCALA_TOOL_APPLY_FIXTURE",
+    throw new IllegalArgumentException("Missing CNCF_SCALA_TOOL_APPLY_FIXTURE; real marked worktrees and provisioned tools are required"))))
   require(_fixture_path.isAbsolute)
   private val _fixture = io.circe.parser.parse(Files.readString(_fixture_path)).toOption.get.hcursor
   def text(field: String): String = _fixture.get[String](field).toOption.get
@@ -1312,7 +1494,7 @@ private final class ScalaToolApplicationFixture(name: String) extends AutoClosea
   def int(field: String, default: Int): Int = _fixture.get[Int](field).toOption.getOrElse(default)
   def path(field: String): WorkspaceRelativePath = WorkspaceRelativePath.parseC(text(field)).toOption.get
   val profile: String = text("profile")
-  val diagnostic: ScalaToolDiagnostic = ScalaToolDiagnostic(ScalaToolRange(
+  lazy val diagnostic: ScalaToolDiagnostic = ScalaToolDiagnostic(ScalaToolRange(
     ScalaToolPosition(int("diagnosticLine", 0), int("diagnosticStart", 0)),
     ScalaToolPosition(int("diagnosticLine", 0), int("diagnosticEnd", 0))), text("diagnosticMessage"), optionalText("diagnosticCode"))
   def semanticDb: ScalaToolSemanticDb = {
@@ -1347,6 +1529,8 @@ private final class ScalaToolApplicationFixture(name: String) extends AutoClosea
   private val _context = _execution.withScope(Component.Context(_owner.name, _runtime, _component, ComponentOrigin.Unknown)
     .createChildScope(ScopeKind.Service, "qualification").createChildScope(ScopeKind.Action, "application"))
   def reference(index: Int): ScalaToolWorkspaceReference = run(UnitOfWorkOp.ScalaToolBind(ScalaToolWorkspaceTarget(_ids(index), "retained-live-source")))
+  def readBytes(path: WorkspaceRelativePath): Vector[Byte] = ScalaToolWorkspaceSnapshot.readBoundedC(
+    _plan.workspaceAdmissionOption.get.bindingC(_ids.head).toOption.get, path, 65536).toOption.get
   def run[A](operation: UnitOfWorkOp[A]): A = {
     val uow = new UnitOfWork(_context)
     val result = try new UnitOfWorkInterpreter(uow).interpret(operation) finally uow.dispose()
@@ -1425,9 +1609,17 @@ private final class ScalaToolApplicationFixture(name: String) extends AutoClosea
     case other => throw new IllegalStateException("Real tool did not yield a process receipt: " + other)
   }
   def close(): Unit = try {
+    val productclass = classOf[ScalafmtResolvedConfiguration]
+    val productresource = "/" + productclass.getName.replace('.', '/') + ".class"
+    val producthash = Using.resource(Option(productclass.getResourceAsStream(productresource))
+      .getOrElse(throw new IllegalStateException("Loaded product class bytes are unavailable: " + productresource))) { stream =>
+      ScalaToolWorkspaceSnapshot.sha256(stream.readAllBytes().toVector)
+    }
     Files.writeString(_base.resolve("evidence.json"), Json.obj("fixture" -> Json.fromString(_fixture_path.toString),
       "plan" -> Json.fromString(_plan_path.toString), "milestone" -> Json.fromString(name),
       "codeOrigin" -> Json.fromString(classOf[ScalaToolApplicationLiveSpec].getProtectionDomain.getCodeSource.getLocation.toString),
+      "productCodeSource" -> Json.fromString(productclass.getProtectionDomain.getCodeSource.getLocation.toString),
+      "productClassSha256" -> Json.fromString(producthash),
       "receipts" -> Json.fromValues(_receipts.toVector)).spaces2)
   } finally _driver.close()
 }
