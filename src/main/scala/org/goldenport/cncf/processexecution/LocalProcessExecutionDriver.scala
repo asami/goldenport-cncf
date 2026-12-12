@@ -139,8 +139,9 @@ final class LocalProcessExecutionDriver(
     execution: ResolvedProcessExecution,
     workarea: Option[ProcessExecutionWorkArea]
   ): Consequence[Option[Path]] =
+    // Physical workspace transport does not itself confer source-application authority.
     execution.definition._scala_tool_metadata match {
-      case Some(metadata) if metadata.declaration.operation.isApplication => metadata.binding.workingDirectoryC.map(Some(_))
+      case Some(metadata) if metadata.declaration.operation.usesDirectWorkspace => metadata.binding.workingDirectoryC.map(Some(_))
       case Some(_) => workarea.map(area => Consequence.success(Some(area.root.resolve("project"))))
         .getOrElse(Consequence.operationIllegal("scala_tool", "Scala tools require a managed project WorkArea"))
       case None => execution.definition._flutter_metadata match {
@@ -257,7 +258,7 @@ final class LocalProcessExecutionDriver(
     val abandoned = new AtomicBoolean(false)
     val launched = new AtomicReference[Process](null)
     val scalaprofile = execution.definition._scala_tool_metadata match {
-      case Some(metadata) if metadata.declaration.operation.isApplication => None
+      case Some(metadata) if metadata.declaration.operation.usesDirectWorkspace => None
       case Some(metadata) => workarea.map(ScalaToolProgramDefinition.sandboxC(metadata, _))
         .getOrElse(Consequence.configurationInvalid("Scala tool WorkArea unavailable")) match {
           case Consequence.Success(value) => Some(value)
@@ -265,8 +266,8 @@ final class LocalProcessExecutionDriver(
         }
       case None => None
     }
-    val application = execution.definition._scala_tool_metadata.exists(_.declaration.operation.isApplication)
-    val arguments = if (application) execution.effectiveArguments.map {
+    val directworkspace = execution.definition._scala_tool_metadata.exists(_.declaration.operation.usesDirectWorkspace)
+    val arguments = if (directworkspace) execution.effectiveArguments.map {
       case ScalaToolProgramDefinition.WorkAreaToken => workarea.get.root.toString
       case ScalaToolProgramDefinition.SocketRootToken => workarea.get.scalaToolSocketRootC.toOption.get.toString
       case value => value

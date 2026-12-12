@@ -14,6 +14,182 @@ The separately granted preview operations continue to execute in confined
 project mirrors. Their grants and packaged compatibility recipes confer no
 worktree write authority.
 
+## Read-only BSP source-to-target discovery
+
+`P34-CNCF-BSP-TARGET-DISCOVERY` adds `ScalaToolOperation.BspTargetDiscovery`
+(wire name `bsp-target-discovery`). It uses the existing admitted physical
+workspace, profile, immutable candidate inventory and managed process dialogue.
+It does not require a target display name. Construction is effect-free:
+
+```scala
+for {
+  workspace <- scala_tool_bind(ScalaToolWorkspaceTarget(workspaceId, candidate))
+  result <- scala_bsp_target_discovery_attempt(
+    ScalaToolBspDiscoveryTarget(workspace, profile, source))
+} yield result
+```
+
+The corresponding public UoW is
+`UnitOfWorkOp.ScalaToolExecAttempt(target, ScalaToolOperation.BspTargetDiscovery)`.
+Discovery requires a direct `ScalaToolBspDiscoveryTarget`; application wrappers
+are rejected as `AdmissionRejected` before any process starts.
+The non-attempt DSL is `scala_bsp_target_discovery`, returning
+`ExecUowM[ScalaToolExecutionResult]`. Existing `ScalaToolExec` and
+`ScalaToolExecAttempt` planning retains one external effect per operation;
+no new generic command entrance or UoW interpreter is introduced.
+
+An observed result's additive `targetDiscovery` field contains
+`ScalaToolBspDiscoveryObservation`. Its target retains the candidate, profile,
+physical workspace reference and input inventory digest. Its source carries
+the normalized relative path, captured SHA-256 and canonical source URI.
+`candidates` contains the authoritative BSP target URI, display name,
+BSP `test` tag-derived source set, Scala version, compiler options and
+classpath. Membership is checked against `buildTarget/sources` for each live
+`workspace/buildTargets` identity before display names or Scala metadata are
+used. Missing directory declarations supply no positive membership evidence.
+Duplicate target identities, crossed source/options replies, malformed local
+URIs and missing Scala metadata cannot construct a selected target. The
+bounded operation queries at most 512 targets and at most 16,384 source
+entries per reply, inside the existing total process I/O and time limits.
+
+`Unique` retains one opaque `ScalaToolBspTargetSelection`. `Absent` and
+`Ambiguous` preserve zero or multiple actual matches and have no selection.
+`Unavailable`, `Stale`, `Failed`, `TimedOut` and `Unverified` preserve a
+failed or incomplete observation without a usable selection. If the fixed
+BSP connection is absent before any child starts, the attempt is
+`DiscoveryNotStarted(observation, conclusion)`, with no fabricated native
+process result. Ordinary workspace or capability rejection remains
+`AdmissionRejected`; missing execution evidence remains uncertain.
+
+Every actually observed child result remains in `processReceipts`, including
+its termination, bounded stdout/stderr and elapsed time. Protocol failure is
+separate from a real successful process exit. Discovery sends only BSP
+initialize, build-target/source/scalac-options reads and shutdown/exit. It
+never sends compile, workspace edits or a Metals apply request. It uses the
+real worktree and no inspection mirror, Python bridge or `sandbox-exec`.
+Normal build initialization output remains subject to the existing omitted
+generated directories and host-provisioned cache/environment contract; source
+and build-input inventories must remain identical when discovery finishes.
+A detected mutation yields `Stale` and invalidates the selection.
+
+A unique selection can be passed to the existing independently granted Metals
+application without rebuilding a target name from compiler directory paths:
+
+```scala
+val selected: ScalaToolBspTargetSelection = discovery.selection.get
+val toolC = selected.metalsTargetC(diagnostic)
+// After lifting toolC through the caller's normal Consequence composition:
+val application = ScalaToolApplyTarget(tool, Vector(source), actionTitle)
+// metals_apply_attempt(application)
+```
+
+`metalsTargetC` rechecks the exact source/build inventory. Metals admission
+checks the same physical binding and candidate again. Before Metals starts,
+the BSP source membership, target URI/display name/source set, Scala version,
+options, classpath and canonical source URI are freshly compared to the
+runtime-created selection. A changed target, build input, source or crossed
+worktree refuses before any edit. A successful discovery does not grant
+Metals application or replace the consumer's failed Compile/TestCompile
+receipt. The original target constructors and preview result constructor,
+extractor and copy shape remain available.
+
+### Input evidence on direct tools
+
+Direct Metals and Scalafix results expose `directInputEvidence` separately
+from `effectReceipt`. It retains the pre-edit workspace/candidate label,
+canonical physical root, full captured input digest, source path/SHA-256/URI
+and the BSP-observed target URI/display name, source set, Scala version,
+compiler options and classpath. The original `ScalaToolProjectEvidence` and
+four-field `ScalaToolExecutionResult` constructor, extractor and copy shape
+remain unchanged. The additive evidence getter is empty for legacy previews
+and tools that did not observe a source-to-target association.
+
+For Scalafix, `directInputEvidence.scalafix` is populated after the CLI rule
+invocation yields a native result other than `NotStarted` or `LaunchFailed`.
+It retains that exact termination, including nonzero, timeout, cancellation
+and unconfirmed termination; it does not assert successful termination.
+It records the selected rule, effective dialect inputs (`scalaVersion` and
+ordered `compilerOptions`, including source-dialect overrides), the classpath
+actually passed, and any verified SemanticDB path/digest, target root,
+document URI and pre-edit source MD5. Syntactic rules do not claim SemanticDB
+or a semantic classpath. Stale or malformed SemanticDB refuses before the
+rule process and supplies no successful semantic-input claim. BSP association
+alone does not claim that a rule ran or that its changes were accepted.
+
+### Minimum V10 registration
+
+Add a separate entry to the existing `scalaToolPrograms`, plus its own actual
+component process grant and that component's existing `Manage` grant for the
+workspace. Reuse the provisioned fixed BSP executable/arguments/environment
+from the corresponding Metals registration. A Metals grant alone does not
+authorize discovery, and discovery never authorizes application. For example,
+with the executable paths replaced by the host's real provisioned identities:
+
+```json
+{
+  "target": "repository",
+  "profile": "local",
+  "operation": "bsp-target-discovery",
+  "capability": "scala-bsp-target-discovery",
+  "identity": "repository-bsp-target-discovery",
+  "toolExecutable": "/absolute/provisioned/bsp-executable",
+  "toolArguments": ["fixed-bsp-argument"],
+  "bspExecutable": "/absolute/provisioned/bsp-executable",
+  "bspArguments": ["fixed-bsp-argument"],
+  "rules": [],
+  "writableCaches": [],
+  "limits": {
+    "launchTimeoutMillis": 10000,
+    "executionTimeoutMillis": 180000,
+    "terminationGraceMillis": 5000,
+    "stdoutBytes": 8388608,
+    "stderrBytes": 8388608,
+    "stdinBytes": 1048576,
+    "argumentCount": 128,
+    "argumentBytes": 131072,
+    "artifactCount": 16,
+    "artifactBytes": 1048576,
+    "workAreaBytes": 8388608
+  },
+  "environment": {"PATH": "/host/provisioned/bin:/usr/bin:/bin"}
+}
+```
+
+The single regular `.bsp/*.json` connection in that workspace must declare
+exactly the same fixed executable and argv and supported Scala/Java languages.
+The deprecated `pythonExecutable` and `sandboxExecutable` fields may be omitted
+for discovery, as for direct application. Generic Process admission remains
+unavailable for these tagged definitions. A missing fixed BSP identity,
+unknown process grant, wrong component owner or insufficient workspace grant
+is rejected by the normal host admission.
+
+### Executable qualification
+
+`ScalaToolExecutionSpec`, `ScalaToolExecutionDslSpec` and
+`RuntimeProcessExecutionPlanCodecSpec` describe source selection, distinct
+capabilities, real JVM fixture dialogue, unavailable/absent/ambiguous/stale
+outcomes and crossed/malformed evidence. These fixture servers are not real
+BSP product qualification.
+
+The explicitly selected `ScalaToolBspDiscoveryLiveSpec` takes an absolute
+`CNCF_SCALA_TOOL_BSP_FIXTURE` manifest containing `plan`, `component`,
+`workspaceIds` (two distinct worktrees), `profile`, `staleBuildInput` and
+`cases`. Each case contains `source`, `disposition` and optionally
+`targetCount`; a `Unique` case also contains `displayName`, `sourceSet`
+(`Main` or `Test`) and `scalaVersionPrefix`. Supply at least six cases:
+Scala 2 main/test, Scala 3 main/test, a source shared by multiple targets and
+an unbound Scala source. The normal V10 plan must independently grant
+discovery and MetalsApply for both workspaces. Both actual Git worktrees must
+be below this checkout's `target/` and contain `.cncf-scala-tool-fixture` with
+`CNCF-P34-HARMLESS`. The test retains raw process captures, source/target
+metadata and code origin under `target/scala-tool-bsp-live-spec/*/evidence.json`.
+It changes only the disposable fixture's declared build input temporarily to
+exercise stale selection, restores its exact bytes in `finally`, and verifies
+both inventories. It also checks that a target selection crossed between
+worktrees cannot start Metals or authorize an edit. The owning runtime must
+retain real execution, validation, independent review, commit and artifact
+publication evidence before accepting this delivery.
+
 ## Incomplete execution and effect evidence
 
 Use the application `_attempt` operations when retaining uncertain effects.

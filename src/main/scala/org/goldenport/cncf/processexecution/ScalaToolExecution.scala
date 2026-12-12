@@ -19,8 +19,9 @@ import org.goldenport.cncf.context.ExecutionContext
 import org.goldenport.cncf.workspace.*
 
 enum ScalaToolOperation {
-  case MetalsCodeActions, ScalafixPreview, ScalafmtPreview, MetalsApply, ScalafixApply, ScalafmtApply
+  case MetalsCodeActions, ScalafixPreview, ScalafmtPreview, MetalsApply, ScalafixApply, ScalafmtApply, BspTargetDiscovery
   def wireName: String = this match {
+    case BspTargetDiscovery => "bsp-target-discovery"
     case MetalsCodeActions => "metals-code-actions"
     case ScalafixPreview => "scalafix-preview"
     case ScalafmtPreview => "scalafmt-preview"
@@ -29,6 +30,7 @@ enum ScalaToolOperation {
     case ScalafmtApply => "scalafmt-apply"
   }
   def isApplication: Boolean = this == MetalsApply || this == ScalafixApply || this == ScalafmtApply
+  def usesDirectWorkspace: Boolean = isApplication || this == BspTargetDiscovery
   def previewOperation: ScalaToolOperation = this match {
     case MetalsApply => MetalsCodeActions
     case ScalafixApply => ScalafixPreview
@@ -74,6 +76,35 @@ final case class ScalafixPreviewTarget(workspace: ScalaToolWorkspaceReference, p
 final case class ScalafmtPreviewTarget(workspace: ScalaToolWorkspaceReference, profile: String,
   files: Vector[WorkspaceRelativePath], configuration: WorkspaceRelativePath) extends ScalaToolTarget
 
+/** Read-only discovery does not require the caller to guess a BSP display name. */
+final case class ScalaToolBspDiscoveryTarget(workspace: ScalaToolWorkspaceReference, profile: String,
+  source: WorkspaceRelativePath) extends ScalaToolTarget
+
+enum ScalaToolBspDiscoveryDisposition {
+  case Unique, Absent, Ambiguous, Unavailable, Stale, Failed, TimedOut, Unverified
+}
+final case class ScalaToolBspTargetEvidence(buildTargetUri: String, displayName: String,
+  sourceSet: ScalaToolSourceSet, scalaVersion: String, compilerOptions: Vector[String], classpath: Vector[String])
+/** Runtime-created selection, bound to the exact physical workspace, input inventory and BSP evidence. */
+final class ScalaToolBspTargetSelection private[cncf] (
+  val target: ScalaToolBspDiscoveryTarget, val source: ScalaToolSourceIdentity,
+  val sourceUri: String, val evidence: ScalaToolBspTargetEvidence
+) {
+  def metalsTargetC(diagnostic: ScalaToolDiagnostic): Consequence[ScalaToolDiscoveredMetalsTarget] =
+    ScalaToolWorkspaceSnapshot.verifyC(target.workspace).map(_ => new ScalaToolDiscoveredMetalsTarget(this, diagnostic))
+}
+final class ScalaToolDiscoveredMetalsTarget private[cncf] (
+  val selection: ScalaToolBspTargetSelection, val diagnostic: ScalaToolDiagnostic
+) extends ScalaToolTarget {
+  def workspace: ScalaToolWorkspaceReference = selection.target.workspace
+  def profile: String = selection.target.profile
+  private[cncf] def metalsTarget: MetalsCodeActionsTarget = MetalsCodeActionsTarget(workspace, profile,
+    ScalaToolProjectSelection(selection.source.path, selection.evidence.displayName, selection.evidence.sourceSet), diagnostic)
+}
+final case class ScalaToolBspDiscoveryObservation(target: ScalaToolBspDiscoveryTarget,
+  disposition: ScalaToolBspDiscoveryDisposition, reason: String, source: ScalaToolSourceIdentity,
+  sourceUri: String, candidates: Vector[ScalaToolBspTargetEvidence], selection: Option[ScalaToolBspTargetSelection])
+
 /** Separate write intent: preview targets and grants never authorize application. */
 final case class ScalaToolApplyTarget(tool: ScalaToolTarget, authorizedPaths: Vector[WorkspaceRelativePath],
   actionTitle: Option[String] = None) extends ScalaToolTarget {
@@ -97,7 +128,8 @@ final case class ScalaToolRestorationResult(disposition: ScalaToolRestorationDis
 
 private[cncf] object ScalaToolTargets {
   def underlying(target: ScalaToolTarget): ScalaToolTarget = target match {
-    case t: ScalaToolApplyTarget => t.tool
+    case t: ScalaToolApplyTarget => underlying(t.tool)
+    case t: ScalaToolDiscoveredMetalsTarget => t.metalsTarget
     case other => other
   }
 }
@@ -112,6 +144,18 @@ enum ScalaToolDisposition {
 final case class ScalaToolProjectEvidence(mirrorRoot: String, buildTargetUri: String,
   originalSourceUri: String, mirrorSourceUri: String, sourceSet: ScalaToolSourceSet,
   scalaVersion: String, compilerOptions: Vector[String], classpath: Vector[String])
+/** Effective dialect inputs passed to the CLI; compiler options retain source-dialect overrides. */
+final case class ScalaToolDialectEvidence(scalaVersion: String, compilerOptions: Vector[String])
+/** Parsed and source-matched SemanticDB, retained independently of the subsequent source edit. */
+final case class ScalaToolVerifiedSemanticDb(identity: ScalaToolSemanticDb, targetRoot: String,
+  documentUri: String, sourceMd5: String)
+/** Present only after the selected CLI invocation returned an actual process receipt. */
+final case class ScalaToolScalafixInputEvidence(rule: String, dialect: ScalaToolDialectEvidence,
+  classpath: Vector[String], semanticDb: Option[ScalaToolVerifiedSemanticDb], termination: ProcessExecutionTermination)
+/** Input context observed on the admitted physical worktree before any source edit. */
+final case class ScalaToolDirectInputEvidence(workspace: ScalaToolWorkspaceTarget, workspaceRoot: String,
+  workspaceDigest: String, source: ScalaToolSourceIdentity, sourceUri: String,
+  buildTarget: ScalaToolBspTargetEvidence, scalafix: Option[ScalaToolScalafixInputEvidence] = None)
 final case class ScalaToolFilePreview(path: WorkspaceRelativePath, disposition: String,
   sourceSha256: String, proposedText: Option[String])
 final case class ScalaToolObservation(disposition: ScalaToolDisposition, reason: String,
@@ -121,14 +165,24 @@ final case class ScalaToolObservation(disposition: ScalaToolDisposition, reason:
 /** The original four-field preview constructor, extractor and copy contract is retained. */
 case class ScalaToolExecutionResult(target: ScalaToolTarget, operation: ScalaToolOperation,
   processResult: ProcessExecutionResult, observation: ScalaToolObservation) {
+  def targetDiscovery: Option[ScalaToolBspDiscoveryObservation] = None
+  def directInputEvidence: Option[ScalaToolDirectInputEvidence] = None
   def effectReceipt: Option[ScalaToolEffectReceipt] = None
   def processReceipts: Vector[ProcessExecutionResult] = Vector(processResult)
   def protocolFailure: Option[Conclusion] = None
 }
+private[cncf] final class ScalaToolDiscoveryExecutionResult(target: ScalaToolBspDiscoveryTarget,
+  processResult: ProcessExecutionResult, observation: ScalaToolObservation,
+  discovery: ScalaToolBspDiscoveryObservation, override val processReceipts: Vector[ProcessExecutionResult],
+  override val protocolFailure: Option[Conclusion])
+  extends ScalaToolExecutionResult(target, ScalaToolOperation.BspTargetDiscovery, processResult, observation) {
+  override val targetDiscovery: Option[ScalaToolBspDiscoveryObservation] = Some(discovery)
+}
 private[cncf] final class ScalaToolAppliedExecutionResult(target: ScalaToolTarget, operation: ScalaToolOperation,
   processResult: ProcessExecutionResult, observation: ScalaToolObservation, receipt: ScalaToolEffectReceipt,
   override val processReceipts: Vector[ProcessExecutionResult] = Vector.empty,
-  override val protocolFailure: Option[Conclusion] = None)
+  override val protocolFailure: Option[Conclusion] = None,
+  override val directInputEvidence: Option[ScalaToolDirectInputEvidence] = None)
   extends ScalaToolExecutionResult(target, operation, processResult, observation) {
   override val effectReceipt: Option[ScalaToolEffectReceipt] = Some(receipt)
 }
@@ -148,6 +202,7 @@ enum ScalaToolExecutionAttempt {
   /** No terminal result is invented when an invoked process has unavailable evidence. */
   case UncertainEffects(target: ScalaToolApplyTarget, operation: ScalaToolOperation, conclusion: Conclusion,
     effectReceipt: ScalaToolEffectReceipt, processReceipts: Vector[ProcessExecutionResult])
+  case DiscoveryNotStarted(observation: ScalaToolBspDiscoveryObservation, conclusion: Conclusion)
 }
 
 private[cncf] final case class ScalaToolSnapshotFile(path: String, bytes: Vector[Byte], sha256: String)
@@ -258,7 +313,7 @@ private[cncf] object ScalaToolWorkspaceSnapshot {
     _ <- verifyC(target.workspace)
     _ <- if (target.workspace.files.map(_.bytes.size.toLong).sum <= metadata.declaration.limits.workAreaBytes.get)
       Consequence.unit else Consequence.configurationInvalid("Scala tool project exceeds the admitted WorkArea bound")
-    _ <- if (metadata.declaration.operation.isApplication) Consequence.unit else try {
+    _ <- if (metadata.declaration.operation.usesDirectWorkspace) Consequence.unit else try {
       val root = area.root.resolve("project")
       Files.createDirectory(root)
       target.workspace.files.foreach { file =>
@@ -269,7 +324,7 @@ private[cncf] object ScalaToolWorkspaceSnapshot {
       Consequence.unit
     } catch { case NonFatal(_) => Consequence.serviceUnavailable("Scala tool project snapshot cannot be materialized") }
     _ <- ScalaToolTargets.underlying(target) match {
-      case t: ScalafixPreviewTarget if !metadata.declaration.operation.isApplication => t.semanticDb.fold(Consequence.unit) { semantic =>
+      case t: ScalafixPreviewTarget if !metadata.declaration.operation.usesDirectWorkspace => t.semanticDb.fold(Consequence.unit) { semantic =>
         readBoundedC(metadata.binding, semantic.path, 16L * 1024L * 1024L).flatMap { bytes =>
           if (sha256(bytes) != semantic.sha256) Consequence.stateConflict("SemanticDB changed since selection")
           else if (bytes.size.toLong + target.workspace.files.map(_.bytes.size.toLong).sum > metadata.declaration.limits.workAreaBytes.get)
@@ -458,12 +513,15 @@ private[cncf] object ScalaToolExecutionAdmission {
     def _selection_(s: ScalaToolProjectSelection): Boolean = s != null && s.sourceSet != null &&
       s.buildTarget != null && s.buildTarget.nonEmpty && s.buildTarget.length <= 1024 && !s.buildTarget.exists(_.isControl) &&
       target.workspace.sources.exists(_.path == s.source)
+    if (operation == ScalaToolOperation.BspTargetDiscovery && !target.isInstanceOf[ScalaToolBspDiscoveryTarget])
+      return Consequence.argumentPolicyViolation("scalaTool", "scala-tool.execution.intent",
+        "direct read-only BSP discovery target", "invalid")
     if (operation.isApplication) return target match {
       case t: ScalaToolApplyTarget if t.tool != null && !t.tool.isInstanceOf[ScalaToolApplyTarget] &&
         t.authorizedPaths != null && t.authorizedPaths.nonEmpty && t.authorizedPaths.size <= 128 &&
         t.authorizedPaths.distinct == t.authorizedPaths && t.authorizedPaths.forall(p => t.workspace.sources.exists(_.path == p)) &&
         t.actionTitle.forall(x => x != null && x.nonEmpty && x.length <= 8192) =>
-        val selected = t.tool match {
+        val selected = ScalaToolTargets.underlying(t.tool) match {
           case x: MetalsCodeActionsTarget => t.authorizedPaths.contains(x.selection.source)
           case x: ScalafixPreviewTarget => t.authorizedPaths == Vector(x.selection.source) && t.actionTitle.isEmpty
           case x: ScalafmtPreviewTarget => t.authorizedPaths == x.files && t.actionTitle.isEmpty
@@ -474,7 +532,8 @@ private[cncf] object ScalaToolExecutionAdmission {
       case _ => Consequence.argumentPolicyViolation("scalaTool", "scala-tool.execution.write-intent", "explicit application target", "invalid")
     }
     val valid = target != null && target.workspace != null && target.profile != null &&
-      target.profile.matches("[a-z][a-z0-9-]{0,63}") && ((target, operation) match {
+      target.profile.matches("[a-z][a-z0-9-]{0,63}") && ((ScalaToolTargets.underlying(target), operation) match {
+        case (t: ScalaToolBspDiscoveryTarget, ScalaToolOperation.BspTargetDiscovery) => Option(t.source.value).nonEmpty && t.workspace.sources.exists(_.path == t.source)
         case (t: MetalsCodeActionsTarget, ScalaToolOperation.MetalsCodeActions) => _selection_(t.selection) && _diagnostic_(t.diagnostic) && ScalaToolWire.rangeMatches(t.workspace, t.selection.source, t.diagnostic.range)
         case (t: ScalafixPreviewTarget, ScalaToolOperation.ScalafixPreview) => _selection_(t.selection) && _diagnostic_(t.diagnostic) && ScalaToolWire.rangeMatches(t.workspace, t.selection.source, t.diagnostic.range) &&
           t.rule != null && t.rule.matches("[A-Za-z][A-Za-z0-9.]{0,127}") && t.semanticDb.forall(s =>
@@ -512,7 +571,7 @@ private[cncf] object ScalaToolExecutionAdmission {
 
   def validateRequestC(metadata: ScalaToolProgramMetadata, request: ProcessExecutionRequest): Consequence[Unit] =
     if (metadata.target.nonEmpty && request.arguments.isEmpty && request.workingDirectory.isEmpty && request.outputs.isEmpty &&
-      request.inputFiles.isEmpty && request.resourceTrees.isEmpty && request.input == (if (metadata.declaration.operation.isApplication) ProcessExecutionInput.Empty else ProcessExecutionInput.Bytes(metadata.input)) &&
+      request.inputFiles.isEmpty && request.resourceTrees.isEmpty && request.input == (if (metadata.declaration.operation.usesDirectWorkspace) ProcessExecutionInput.Empty else ProcessExecutionInput.Bytes(metadata.input)) &&
       request.requestedLimits == ProcessExecutionLimits.empty) ScalaToolWorkspaceSnapshot.verifyC(metadata.target.get.workspace)
     else Consequence.argumentPolicyViolation("scalaTool", "scala-tool.execution.fixed-intent", "runtime-owned Scala tool intent", "unapproved")
 }
@@ -524,12 +583,12 @@ private[cncf] object ScalaToolProgramDefinition {
 
   def prepareC(declaration: ScalaToolRuntimeDeclaration): Consequence[PreparedScalaToolProgram] = {
     val paths = Vector(declaration.toolExecutable) ++
-      (if (declaration.operation.isApplication) Vector.empty else Vector(declaration.pythonExecutable)) ++
-      (if (declaration.operation.isApplication) Vector.empty else Vector(declaration.sandboxExecutable)) ++
+      (if (declaration.operation.usesDirectWorkspace) Vector.empty else Vector(declaration.pythonExecutable)) ++
+      (if (declaration.operation.usesDirectWorkspace) Vector.empty else Vector(declaration.sandboxExecutable)) ++
       declaration.bspExecutable.toVector
     val valid = paths.forall(p => p.isAbsolute && Files.isRegularFile(p) && Files.isExecutable(p)) &&
-      (declaration.operation.isApplication || declaration.pythonExecutable.getFileName.toString.matches("python3(?:\\.[0-9]+)*")) &&
-      (declaration.operation.isApplication || declaration.sandboxExecutable.toString == "/usr/bin/sandbox-exec") &&
+      (declaration.operation.usesDirectWorkspace || declaration.pythonExecutable.getFileName.toString.matches("python3(?:\\.[0-9]+)*")) &&
+      (declaration.operation.usesDirectWorkspace || declaration.sandboxExecutable.toString == "/usr/bin/sandbox-exec") &&
       declaration.profile.matches("[a-z][a-z0-9-]{0,63}") &&
       declaration.rules.size <= 64 && declaration.writableCaches.size <= 16 &&
       Vector(declaration.toolArguments, declaration.bspArguments).forall(arguments => arguments.size <= 128 &&
@@ -542,9 +601,9 @@ private[cncf] object ScalaToolProgramDefinition {
     for {
       _ <- if (valid) Consequence.unit else Consequence.configurationInvalid("Scala tool requires explicit provisioned executables, supported confinement, BSP and bounded rule policy")
       _ <- declaration.limits.requireFiniteC
-      prefix = if (declaration.operation.isApplication) declaration.toolArguments
+      prefix = if (declaration.operation.usesDirectWorkspace) declaration.toolArguments
         else Vector("-p", SandboxToken, declaration.pythonExecutable.toString, "-I", "-B", "-c", ScalaToolBridge.source)
-      executable = if (declaration.operation.isApplication) declaration.toolExecutable else declaration.sandboxExecutable
+      executable = if (declaration.operation.usesDirectWorkspace) declaration.toolExecutable else declaration.sandboxExecutable
       definition <- ProcessProgramDefinition.fromRuntimeC(declaration.capability, declaration.identity,
         executable.toString, prefix, ProcessArgumentPolicy(prefix), declaration.limits,
         Set.empty, environment = declaration.environment)
@@ -607,6 +666,7 @@ private[cncf] object ScalaToolWire {
       case _ => None
     }
     val prepared = ScalaToolTargets.underlying(target) match {
+      case t: ScalaToolBspDiscoveryTarget => base.mapObject(_.add("source", Json.fromString(t.source.value)))
       case t: MetalsCodeActionsTarget => _project_(t.selection, t.diagnostic)
       case t: ScalafixPreviewTarget => _project_(t.selection, t.diagnostic).mapObject(_
         .add("rule", Json.fromString(t.rule)).add("semantic", Json.fromBoolean(declaration.rules.find(_.identity == t.rule).exists(_.semantic)))
@@ -1423,10 +1483,11 @@ private[cncf] object ScalaToolApplication {
   private def _string(value: String): Json = Json.fromString(value)
   private def _list(values: Vector[String]): Json = Json.fromValues(values.map(_string))
 
-  def executeC(target: ScalaToolApplyTarget, operation: ScalaToolOperation, execution: ResolvedProcessExecution,
+  def executeC(target: ScalaToolTarget, operation: ScalaToolOperation, execution: ResolvedProcessExecution,
     run: (ResolvedProcessExecution, Option[ProcessExecutionDialogue => Consequence[Unit]]) => Consequence[ProcessExecutionDialogueResult]
   ): Consequence[ScalaToolExecutionResult] = executeAttemptC(target, operation, execution, run).flatMap {
     case ScalaToolExecutionAttempt.Observed(result) => Consequence.success(result)
+    case ScalaToolExecutionAttempt.DiscoveryNotStarted(_, conclusion) => Consequence.Failure(conclusion)
     case ScalaToolExecutionAttempt.UncertainEffects(_, _, conclusion, _, _) => Consequence.Failure(conclusion)
     case ScalaToolExecutionAttempt.Uncertain(_, _, conclusion) => Consequence.Failure(conclusion)
     case ScalaToolExecutionAttempt.AdmissionRejected(_, _, conclusion) => Consequence.Failure(conclusion)
@@ -1436,13 +1497,16 @@ private[cncf] object ScalaToolApplication {
   def matchingDiagnostics(diagnostics: Vector[Json], selected: Json): Vector[Json] = diagnostics.distinct.filter(value =>
     selected.asObject.exists(_.toVector.forall { case (key, expected) => value.hcursor.downField(key).focus.contains(expected) }))
 
-  def executeAttemptC(target: ScalaToolApplyTarget, operation: ScalaToolOperation, execution: ResolvedProcessExecution,
+  def executeAttemptC(target: ScalaToolTarget, operation: ScalaToolOperation, execution: ResolvedProcessExecution,
     run: (ResolvedProcessExecution, Option[ProcessExecutionDialogue => Consequence[Unit]]) => Consequence[ProcessExecutionDialogueResult]
   ): Consequence[ScalaToolExecutionAttempt] = {
+    val application = target match { case value: ScalaToolApplyTarget => Some(value); case _ => None }
+    var discovery = Option.empty[ScalaToolBspDiscoveryObservation]
     val receipts = scala.collection.mutable.ArrayBuffer.empty[ProcessExecutionResult]
     var protocolfailure = Option.empty[Conclusion]
     var observed = ScalaToolObservation(ScalaToolDisposition.Failed, "application-not-started")
     var project = Option.empty[ScalaToolProjectEvidence]
+    var inputevidence = Option.empty[ScalaToolDirectInputEvidence]
     var failure = Option.empty[Conclusion]
     var executionuncertain = false
     val metadata = execution.definition._scala_tool_metadata.get
@@ -1495,7 +1559,7 @@ private[cncf] object ScalaToolApplication {
       name
     }
     def _write_(path: WorkspaceRelativePath, text: String): Unit = {
-      if (!target.authorizedPaths.contains(path)) _stop("edit-outside-authorized-paths", ScalaToolDisposition.Ineligible)
+      if (!application.get.authorizedPaths.contains(path)) _stop("edit-outside-authorized-paths", ScalaToolDisposition.Ineligible)
       _source_(path)
       val actual = _take(metadata.binding.resolveRelativeC(path))
       val before = Files.readAttributes(actual, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
@@ -1539,43 +1603,88 @@ private[cncf] object ScalaToolApplication {
       _complete_(native)
       answer.getOrElse(_stop("missing-protocol-result"))
     }
-    def _project_(selection: ScalaToolProjectSelection): ScalaToolProjectEvidence = {
-      val sourcepath = root.resolve(selection.source.value).toRealPath()
-      _source_(selection.source)
+    def _targets_(source: WorkspaceRelativePath): Vector[ScalaToolBspTargetEvidence] = {
+      _bsp_connection_()
+      val sourcepath = root.resolve(source.value).toRealPath()
+      _source_(source)
       _dialogue_(_command_("bsp"), "build/shutdown", "build/exit") { rpc =>
-        rpc.call("build/initialize", _obj("displayName" -> _string("CNCF Scala tools"), "version" -> _string("1"),
+        val initialized = rpc.call("build/initialize", _obj("displayName" -> _string("CNCF Scala tools"), "version" -> _string("1"),
           "bspVersion" -> _string("2.1.0"), "rootUri" -> _string(root.toUri.toString),
           "capabilities" -> _obj("languageIds" -> _list(Vector("scala", "java")))))
+        if (_text(initialized, "bspVersion").isEmpty) _stop("bsp-initialization-unavailable", ScalaToolDisposition.Unavailable)
         rpc.notify("build/initialized", Json.obj())
-        val targets = _array(rpc.call("workspace/buildTargets", Json.obj()), "targets").filter { value =>
-          value.hcursor.get[String]("displayName").toOption.contains(selection.buildTarget) &&
-            _strings(value, "tags").contains("test") == (selection.sourceSet == ScalaToolSourceSet.Test)
+        val targets = _array(rpc.call("workspace/buildTargets", Json.obj()), "targets")
+        if (targets.size > 512) _stop("bsp-target-limit")
+        val identities = targets.map(value => value.hcursor.downField("id").focus.getOrElse(_stop("missing-target-id")))
+        val uris = identities.map(value => _text(value, "uri"))
+        if (uris.exists(value => value.isEmpty || value.length > 8192 || value.exists(_.isControl)) || uris.distinct.size != uris.size)
+          _stop("duplicate-or-invalid-bsp-target")
+        val associated = targets.zip(identities).filter { case (_, identity) =>
+          val params = _obj("targets" -> Json.arr(identity))
+          val sources = _array(rpc.call("buildTarget/sources", params), "items")
+          if (sources.size != 1 || !sources.head.hcursor.downField("target").focus.contains(identity)) _stop("crossed-bsp-sources")
+          val entries = _array(sources.head, "sources")
+          if (entries.size > 16384) _stop("bsp-source-limit")
+          entries.map { item =>
+            val kind = item.hcursor.get[Int]("kind").toOption.filter(Set(1, 2)).getOrElse(_stop("invalid-bsp-source-kind"))
+            val actual = _take(ScalaToolLocalPaths.sourceC(root, _text(item, "uri"), directory = kind == 2))
+            actual.exists(path => path == sourcepath || (kind == 2 && sourcepath.startsWith(path)))
+          }.contains(true)
         }
-        if (targets.size != 1) _stop("build-target-not-unique-or-source-set-mismatch", ScalaToolDisposition.Unavailable)
-        val targetvalue = targets.head
-        val identity = targetvalue.hcursor.downField("id").focus.getOrElse(_stop("missing-target-id"))
-        val params = _obj("targets" -> Json.arr(identity))
-        val sources = _array(rpc.call("buildTarget/sources", params), "items")
-        if (sources.size != 1 || !sources.head.hcursor.downField("target").focus.contains(identity)) _stop("crossed-bsp-sources")
-        val associated = _array(sources.head, "sources").map { item =>
-          val kind = item.hcursor.get[Int]("kind").toOption.filter(Set(1, 2)).getOrElse(_stop("invalid-bsp-source-kind"))
-          val actual = _take(ScalaToolLocalPaths.sourceC(root, _text(item, "uri"), directory = kind == 2))
-          actual.exists(path => path == sourcepath || (kind == 2 && sourcepath.startsWith(path)))
+        associated.map { case (value, identity) =>
+          val displayname = _text(value, "displayName")
+          if (displayname.isEmpty || displayname.length > 1024 || displayname.exists(_.isControl)) _stop("invalid-bsp-display-name")
+          val params = _obj("targets" -> Json.arr(identity))
+          val options = _array(rpc.call("buildTarget/scalacOptions", params), "items")
+          if (options.size != 1 || !options.head.hcursor.downField("target").focus.contains(identity)) _stop("crossed-bsp-options")
+          val version = value.hcursor.downField("data").get[String]("scalaVersion").toOption
+            .filter(_.matches("[0-9][A-Za-z0-9.+-]{0,127}")).getOrElse(_stop("scala-target-metadata-unavailable", ScalaToolDisposition.Unavailable))
+          val classpath = _strings(options.head, "classpath")
+          if (classpath.exists(value => value.isEmpty || value.length > 32768 || value.exists(_.isControl))) _stop("invalid-bsp-classpath")
+          ScalaToolBspTargetEvidence(_text(identity, "uri"), displayname,
+            if (_strings(value, "tags").contains("test")) ScalaToolSourceSet.Test else ScalaToolSourceSet.Main,
+            version, _strings(options.head, "options"), classpath)
         }
-        if (!associated.contains(true)) _stop("source-not-in-build-target", ScalaToolDisposition.Unavailable)
-        val options = _array(rpc.call("buildTarget/scalacOptions", params), "items")
-        if (options.size != 1 || !options.head.hcursor.downField("target").focus.contains(identity)) _stop("crossed-bsp-options")
-        val version = targetvalue.hcursor.downField("data").get[String]("scalaVersion").toOption
-          .filter(_.matches("[0-9][A-Za-z0-9.+-]{0,127}")).getOrElse(_stop("scala-target-metadata-unavailable", ScalaToolDisposition.Unavailable))
-        ScalaToolProjectEvidence(root.toString, _text(identity, "uri"), sourcepath.toUri.toString,
-          sourcepath.toUri.toString, selection.sourceSet, version, _strings(options.head, "options"), _strings(options.head, "classpath"))
       }
+    }
+    def _project_(selection: ScalaToolProjectSelection): ScalaToolProjectEvidence = {
+      val candidates = _targets_(selection.source).filter(value => value.displayName == selection.buildTarget && value.sourceSet == selection.sourceSet)
+      if (candidates.size != 1) _stop("build-target-not-unique-or-source-set-mismatch", ScalaToolDisposition.Unavailable)
+      val selected = candidates.head
+      val sourceuri = root.resolve(selection.source.value).toRealPath().toUri.toString
+      val retained = application.map(_.tool).getOrElse(target) match {
+        case value: ScalaToolDiscoveredMetalsTarget => Some(value.selection)
+        case _ => None
+      }
+      retained.foreach { value =>
+        if (!(value.target.workspace eq target.workspace) || value.source.path != selection.source ||
+          value.sourceUri != sourceuri || !target.workspace.sources.contains(value.source) || value.evidence != selected)
+          _stop("stale-bsp-target-selection", ScalaToolDisposition.Ineligible)
+      }
+      _take(ScalaToolWorkspaceSnapshot.verifyC(target.workspace))
+      inputevidence = Some(ScalaToolDirectInputEvidence(target.workspace.target, root.toString,
+        target.workspace.digest, target.workspace.sources.find(_.path == selection.source).get, sourceuri, selected))
+      ScalaToolProjectEvidence(root.toString, selected.buildTargetUri, sourceuri, sourceuri,
+        selected.sourceSet, selected.scalaVersion, selected.compilerOptions, selected.classpath)
+    }
+    def _discover_(selected: ScalaToolBspDiscoveryTarget): ScalaToolObservation = {
+      val candidates = _targets_(selected.source)
+      _take(ScalaToolWorkspaceSnapshot.verifyC(selected.workspace))
+      val source = selected.workspace.sources.find(_.path == selected.source).get
+      val sourceuri = root.resolve(selected.source.value).toRealPath().toUri.toString
+      val disposition = if (candidates.isEmpty) ScalaToolBspDiscoveryDisposition.Absent
+        else if (candidates.size == 1) ScalaToolBspDiscoveryDisposition.Unique else ScalaToolBspDiscoveryDisposition.Ambiguous
+      val unique = Option.when(candidates.size == 1)(new ScalaToolBspTargetSelection(selected, source, sourceuri, candidates.head))
+      discovery = Some(ScalaToolBspDiscoveryObservation(selected, disposition, "bsp-source-membership", source, sourceuri, candidates, unique))
+      ScalaToolObservation(if (unique.nonEmpty) ScalaToolDisposition.Proposed else ScalaToolDisposition.Empty,
+        "bsp-source-" + disposition.toString.toLowerCase(java.util.Locale.ROOT))
     }
     def _bsp_connection_(): Unit = {
       val directory = root.resolve(".bsp")
       if (!Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(directory))
         _stop("provisioned-bsp-connection-required", ScalaToolDisposition.Unavailable)
       val files = Using.resource(Files.list(directory))(_.iterator().asScala.toVector)
+      if (files.isEmpty) _stop("provisioned-bsp-connection-required", ScalaToolDisposition.Unavailable)
       if (files.size != 1 || !Files.isRegularFile(files.head, LinkOption.NOFOLLOW_LINKS) || Files.isSymbolicLink(files.head))
         _stop("ambiguous-or-linked-bsp-connection", ScalaToolDisposition.Ineligible)
       if (Files.size(files.head) > 1024L * 1024L) _stop("bsp-connection-input-limit")
@@ -1686,13 +1795,13 @@ private[cncf] object ScalaToolApplication {
             }
           }
         }
-        val selected = proposed.filter(a => target.actionTitle.forall(_ == a.title))
+        val selected = proposed.filter(a => application.get.actionTitle.forall(_ == a.title))
         if (proposed.isEmpty) ScalaToolObservation(if (unsupported) ScalaToolDisposition.Unavailable else ScalaToolDisposition.Empty,
           if (unsupported) "command-only-actions-not-executed" else "no-code-actions", Some(version), project)
         else if (selected.size != 1) ScalaToolObservation(ScalaToolDisposition.Unavailable, "action-selection-ambiguous-or-missing", Some(version), project, proposed)
         else {
           val outputs = selected.head.edits.groupBy(_.path).toVector.map { case (path, edits) =>
-            if (!target.authorizedPaths.contains(path)) _stop("edit-outside-authorized-paths", ScalaToolDisposition.Ineligible)
+            if (!application.get.authorizedPaths.contains(path)) _stop("edit-outside-authorized-paths", ScalaToolDisposition.Ineligible)
             path -> ScalaToolWire.editedText(target.workspace, path, edits).getOrElse(_stop("invalid-edited-source"))
           }
           val changed = outputs.filter { case (path, text) => text != _source_(path) }
@@ -1703,7 +1812,7 @@ private[cncf] object ScalaToolApplication {
         }
       }
     }
-    def _semantic_(selection: ScalafixPreviewTarget): String = {
+    def _semantic_(selection: ScalafixPreviewTarget): ScalaToolVerifiedSemanticDb = {
       val selected = selection.semanticDb.getOrElse(_stop("semanticdb-required", ScalaToolDisposition.Ineligible))
       val bytes = _take(ScalaToolWorkspaceSnapshot.readBoundedC(metadata.binding, selected.path, 16L * 1024L * 1024L))
       if (ScalaToolWorkspaceSnapshot.sha256(bytes) != selected.sha256) _stop("stale-semanticdb-bytes", ScalaToolDisposition.Ineligible)
@@ -1767,7 +1876,8 @@ private[cncf] object ScalaToolApplication {
       val parts = path.iterator().asScala.map(_.toString).toVector
       val marker = parts.indexOf("META-INF")
       if (marker < 0 || parts.lift(marker + 1) != Some("semanticdb")) _stop("semanticdb-layout", ScalaToolDisposition.Ineligible)
-      path.getRoot.resolve(parts.take(marker).mkString(java.io.File.separator)).toString
+      ScalaToolVerifiedSemanticDb(selected, path.getRoot.resolve(parts.take(marker).mkString(java.io.File.separator)).toString,
+        selection.selection.source.value, md5)
     }
     def _fix_(selection: ScalafixPreviewTarget): ScalaToolObservation = {
       val evidence = _project_(selection.selection)
@@ -1780,11 +1890,15 @@ private[cncf] object ScalaToolApplication {
       val version = new String(versionresult.stdout.content.toArray, UTF_8).trim
       if (version.isEmpty || version.length > 512 || version.exists(_.isControl)) _stop("scalafix-version-unavailable", ScalaToolDisposition.Unavailable)
       val original = _source_(selection.selection.source)
+      val classpath = if (semantic.nonEmpty) evidence.classpath.map(value => _take(ScalaToolLocalPaths.classpathC(value)).toString) else Vector.empty
       val arguments = Vector("--rules", selection.rule, "--scala-version", evidence.scalaVersion,
         "--files", root.resolve(selection.selection.source.value).toString) ++ evidence.compilerOptions.map("--scalac-options=" + _) ++
-        semantic.toVector.flatMap(path => Vector("--semanticdb-targetroots", path, "--classpath",
-          evidence.classpath.map(value => _take(ScalaToolLocalPaths.classpathC(value)).toString).mkString(java.io.File.pathSeparator)))
+        semantic.toVector.flatMap(value => Vector("--semanticdb-targetroots", value.targetRoot, "--classpath",
+          classpath.mkString(java.io.File.pathSeparator)))
       val result = _record_(_command_("tool", arguments), None)
+      if (result.termination != ProcessExecutionTermination.NotStarted && result.termination != ProcessExecutionTermination.LaunchFailed)
+        inputevidence = inputevidence.map(_.copy(scalafix = Some(ScalaToolScalafixInputEvidence(selection.rule,
+          ScalaToolDialectEvidence(evidence.scalaVersion, evidence.compilerOptions), classpath, semantic, result.termination))))
       _complete_(result)
       val post = _take(ScalaToolWorkspaceSnapshot.readBoundedC(metadata.binding, selection.selection.source, 64L * 1024L * 1024L))
       val text = UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(post.toArray)).toString
@@ -1868,7 +1982,8 @@ private[cncf] object ScalaToolApplication {
     }
 
     try {
-      observed = target.tool match {
+      observed = ScalaToolTargets.underlying(target) match {
+        case value: ScalaToolBspDiscoveryTarget => _discover_(value)
         case value: MetalsCodeActionsTarget => _metals_(value)
         case value: ScalafixPreviewTarget => _fix_(value)
         case value: ScalafmtPreviewTarget => _format_(value)
@@ -1886,9 +2001,33 @@ private[cncf] object ScalaToolApplication {
     if (receipts.lastOption.exists(_.termination == ProcessExecutionTermination.TimedOut) &&
       observed.reason == "process-transport-or-admission-failure")
       observed = observed.copy(disposition = ScalaToolDisposition.TimedOut, reason = "tool-protocol-timeout")
-    val effects = ScalaToolEffects.observe(target, operation)
+    if (operation == ScalaToolOperation.BspTargetDiscovery) {
+      val selected = target.asInstanceOf[ScalaToolBspDiscoveryTarget]
+      val unchanged = ScalaToolWorkspaceSnapshot.verifyC(selected.workspace).isSuccess
+      val source = selected.workspace.sources.find(_.path == selected.source).get
+      val disposition = if (!unchanged) ScalaToolBspDiscoveryDisposition.Stale
+        else if (executionuncertain || receipts.exists(_.termination == ProcessExecutionTermination.TerminationUnconfirmed)) ScalaToolBspDiscoveryDisposition.Unverified
+        else observed.disposition match {
+          case ScalaToolDisposition.Unavailable => ScalaToolBspDiscoveryDisposition.Unavailable
+          case ScalaToolDisposition.TimedOut => ScalaToolBspDiscoveryDisposition.TimedOut
+          case _ => ScalaToolBspDiscoveryDisposition.Failed
+        }
+      val retained = if (unchanged && failure.isEmpty && protocolfailure.isEmpty) discovery else None
+      val detail = retained.getOrElse(ScalaToolBspDiscoveryObservation(selected, disposition,
+        if (!unchanged) "stale-workspace-after-bsp-discovery" else observed.reason, source,
+        root.resolve(selected.source.value).toUri.toString, Vector.empty, None))
+      val failures = failure.toVector ++ protocolfailure.toVector
+      if (executionuncertain) return Consequence.success(ScalaToolExecutionAttempt.Uncertain(target, operation,
+        failures.reduceOption(_ ++ _).getOrElse(Conclusion.from(new IllegalStateException("BSP process result unavailable")))))
+      if (receipts.isEmpty) return Consequence.success(ScalaToolExecutionAttempt.DiscoveryNotStarted(detail,
+        failures.reduceOption(_ ++ _).getOrElse(Conclusion.from(new IllegalStateException("No BSP process started")))))
+      return Consequence.success(ScalaToolExecutionAttempt.Observed(new ScalaToolDiscoveryExecutionResult(selected,
+        receipts.last, observed.copy(reason = detail.reason), detail, receipts.toVector, failures.reduceOption(_ ++ _))))
+    }
+    val applytarget = application.get
+    val effects = ScalaToolEffects.observe(applytarget, operation)
     val finaleffects = if (executionuncertain || receipts.exists(_.termination == ProcessExecutionTermination.TerminationUnconfirmed)) {
-      new ScalaToolEffectReceipt(target, operation, effects.changes, false, effects.binding, effects.unobservedFiles)
+      new ScalaToolEffectReceipt(applytarget, operation, effects.changes, false, effects.binding, effects.unobservedFiles)
     } else {
       effects
     }
@@ -1897,10 +2036,10 @@ private[cncf] object ScalaToolApplication {
     val failures = failure.toVector ++ protocolfailure.toVector
     val conclusion = failures.reduceOption(_ ++ _).getOrElse(Conclusion.from(new IllegalStateException("No tool process started")))
     if (executionuncertain) Consequence.success(ScalaToolExecutionAttempt.UncertainEffects(
-      target, operation, conclusion, finaleffects, receipts.toVector))
+      applytarget, operation, conclusion, finaleffects, receipts.toVector))
     else if (receipts.isEmpty) Consequence.Failure(conclusion)
     else Consequence.success(ScalaToolExecutionAttempt.Observed(new ScalaToolAppliedExecutionResult(
-      target, operation, receipts.last, observed, finaleffects, receipts.toVector, failures.reduceOption(_ ++ _))))
+      target, operation, receipts.last, observed, finaleffects, receipts.toVector, failures.reduceOption(_ ++ _), inputevidence)))
   }
 
   /** Framing and server requests are owned by this consumer, never by the generic driver. */

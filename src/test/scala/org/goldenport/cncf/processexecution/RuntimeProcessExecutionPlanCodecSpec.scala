@@ -1649,6 +1649,42 @@ final class RuntimeProcessExecutionPlanCodecSpec extends AnyWordSpec with Matche
   }
 
 
+  "Read-only BSP V10 declarations" should {
+    "admit an independent discovery grant without Python and reject an unknown capability or wrong owner" in {
+      Given("an explicit fixed BSP identity and the same component's managed workspace")
+      val root = _directory()
+      val id = _take(WorkspaceId.parseC("bsp-discovery-project"))
+      val capability = _take(ProcessCapabilityId.parseC("bsp-discovery"))
+      val limits = _limits.copy(argumentCount = Some(32L), argumentBytes = Some(131072L),
+        stdinBytes = Some(1048576L), stdoutBytes = Some(1048576L), stderrBytes = Some(1048576L), workAreaBytes = Some(8388608L))
+      val tool = ScalaToolRuntimeDeclaration(id, "local", ScalaToolOperation.BspTargetDiscovery,
+        capability, "bsp-discovery", Paths.get("/unused/no-python"), Paths.get("/unused/no-sandbox"),
+        Paths.get("/usr/bin/true"), Vector.empty, Some(Paths.get("/usr/bin/true")), Vector.empty,
+        Vector.empty, Vector.empty, limits, Map.empty)
+      val declaration = RuntimeProcessExecutionPlanDeclaration(Vector.empty,
+        Map(_owner -> Vector(ProcessExecutionGrant(capability))), RuntimeProcessExecutionPlanCodec.SCHEMA_V10,
+        Vector(WorkspaceRuntimeDeclaration(id, root)), Vector(WorkspaceGrant(_owner, id, WorkspacePermission.Manage)),
+        scalaToolDeclarations = Vector(tool))
+      def _decode_(value: RuntimeProcessExecutionPlanDeclaration): Consequence[RuntimeProcessExecutionPlan] =
+        RuntimeProcessExecutionPlanDeclarationCodec.encode(value).flatMap(RuntimeProcessExecutionPlanCodec.decode)
+      try {
+        When("the public V10 codec binds this distinct read-only operation")
+        val plan = _take(_decode_(declaration))
+        Then("the actual declaration survives and generic process execution remains unavailable")
+        plan.scalaToolDeclarations.head.operation shouldBe ScalaToolOperation.BspTargetDiscovery
+        plan.admission.admitC(ProcessExecutionRequest(capability)).isSuccess shouldBe false
+        When("a process grant is unknown, a workspace owner differs, or the fixed BSP identity is missing")
+        Vector(declaration.copy(grants = Map(_owner -> Vector(ProcessExecutionGrant(_capability)))),
+          declaration.copy(workspaceGrants = Vector(WorkspaceGrant(ComponentId("org.example.Other"), id, WorkspacePermission.Manage))),
+          declaration.copy(scalaToolDeclarations = Vector(tool.copy(bspExecutable = None)))).foreach { value =>
+          _decode_(value).isSuccess shouldBe false
+        }
+      } finally Using.resource(Files.walk(root)) { stream =>
+        stream.sorted(Comparator.reverseOrder[Path]()).iterator().asScala.foreach(path => Files.deleteIfExists(path))
+      }
+    }
+  }
+
   "Explicit Scala tool write declarations" should {
     "admit ordinary V10 application grants without a sandbox and preserve component Manage boundaries" in {
       Given("a fixed provisioned direct tool and unused legacy bridge paths")

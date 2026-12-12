@@ -1530,9 +1530,9 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
           case Consequence.Failure(conclusion) =>
             Consequence.success[ScalaToolExecutionAttempt](ScalaToolExecutionAttempt.AdmissionRejected(target, operation, conclusion))
           case Consequence.Success(execution) =>
-            val attempt = if (operation.isApplication)
+            val attempt = if (operation.usesDirectWorkspace)
               org.goldenport.cncf.processexecution.ScalaToolApplication.executeAttemptC(
-                target.asInstanceOf[ScalaToolApplyTarget], operation, execution, _execute_scala_tool_command_c)
+                target, operation, execution, _execute_scala_tool_command_c)
             else _execute_scala_tool_c(target, operation, execution)
               .map[ScalaToolExecutionAttempt](ScalaToolExecutionAttempt.Observed(_))
             attempt.recoverWith(conclusion => Consequence.success[ScalaToolExecutionAttempt](ScalaToolExecutionAttempt.Uncertain(target, operation, conclusion)))
@@ -2749,8 +2749,8 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
 
   private def _execute_scala_tool_c(target: ScalaToolTarget, operation: ScalaToolOperation,
     execution: ResolvedProcessExecution): Consequence[ScalaToolExecutionResult] = {
-    if (operation.isApplication) return org.goldenport.cncf.processexecution.ScalaToolApplication.executeC(
-      target.asInstanceOf[ScalaToolApplyTarget], operation, execution, _execute_scala_tool_command_c)
+    if (operation.usesDirectWorkspace) return org.goldenport.cncf.processexecution.ScalaToolApplication.executeC(
+      target, operation, execution, _execute_scala_tool_command_c)
     val started = System.nanoTime()
     var driver = Option.empty[ProcessExecutionDriver]
     var unchanged = false

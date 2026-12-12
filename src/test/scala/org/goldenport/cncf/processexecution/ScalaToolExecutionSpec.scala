@@ -87,6 +87,28 @@ final class ScalaToolExecutionSpec extends AnyWordSpec with Matchers with GivenW
     }
   }
 
+  "BSP discovery intent" should {
+    "require a captured Scala source and keep discovery separate from each preview and write intent" in {
+      Given("a captured candidate with one Scala source and its build input")
+      val root = _root()
+      Files.writeString(root.resolve("Main.scala"), "object Main\n")
+      Files.writeString(root.resolve("build.sbt"), "scalaVersion := \"3.3.8\"\n")
+      val reference = _reference(root)
+      val target = ScalaToolBspDiscoveryTarget(reference, "local", _path("Main.scala"))
+      When("the read-only intent is validated without a display name")
+      ScalaToolExecutionAdmission.validateC(target, ScalaToolOperation.BspTargetDiscovery).isSuccess shouldBe true
+      Then("a source outside the snapshot, a build file or a substituted operation cannot authorize discovery")
+      Vector("Other.scala", "build.sbt").foreach { file =>
+        ScalaToolExecutionAdmission.validateC(target.copy(source = _path(file)), ScalaToolOperation.BspTargetDiscovery).isSuccess shouldBe false
+      }
+      ScalaToolOperation.values.filterNot(_ == ScalaToolOperation.BspTargetDiscovery).foreach { operation =>
+        ScalaToolExecutionAdmission.validateC(target, operation).isSuccess shouldBe false
+      }
+      ScalaToolOperation.BspTargetDiscovery.isApplication shouldBe false
+      ScalaToolOperation.BspTargetDiscovery.usesDirectWorkspace shouldBe true
+    }
+  }
+
   "Scala tool workspace snapshots" should {
     "prune generated directories, preserve configuration and reject source drift and symlinks" in {
       Given("a project with source, build configuration and generated output")

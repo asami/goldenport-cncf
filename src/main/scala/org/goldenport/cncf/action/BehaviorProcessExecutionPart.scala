@@ -8,7 +8,7 @@ import cats.syntax.flatMap.*
 import cats.syntax.functor.*
 import io.circe.Json
 import org.goldenport.Consequence
-import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceTarget, ScalaToolWorkspaceReference, ScalaToolTarget, ScalaToolOperation, ScalaToolExecutionResult, ScalaToolExecutionAttempt, MetalsCodeActionsTarget, ScalafixPreviewTarget, ScalafmtPreviewTarget, ScalaToolApplyTarget, ScalaToolEffectReceipt, ScalaToolRestorationResult}
+import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceTarget, ScalaToolWorkspaceReference, ScalaToolTarget, ScalaToolOperation, ScalaToolExecutionResult, ScalaToolExecutionAttempt, ScalaToolBspDiscoveryTarget, MetalsCodeActionsTarget, ScalafixPreviewTarget, ScalafmtPreviewTarget, ScalaToolApplyTarget, ScalaToolEffectReceipt, ScalaToolRestorationResult}
 import org.goldenport.ConsequenceT
 import org.goldenport.observation.Cause
 import org.goldenport.observation.Descriptor
@@ -345,6 +345,10 @@ trait BehaviorProcessExecutionPart extends BehaviorFeaturePart { self: Behavior.
   protected final def scala_tool_bind(target: ScalaToolWorkspaceTarget): ExecUowM[ScalaToolWorkspaceReference] =
     ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ScalaToolBind(target)))
 
+  protected final def scala_bsp_target_discovery(target: ScalaToolBspDiscoveryTarget): ExecUowM[ScalaToolExecutionResult] =
+    _scala_tool_exec(target, ScalaToolOperation.BspTargetDiscovery)
+  protected final def scala_bsp_target_discovery_attempt(target: ScalaToolBspDiscoveryTarget): ExecUowM[ScalaToolExecutionAttempt] =
+    _scala_tool_attempt(target, ScalaToolOperation.BspTargetDiscovery)
   protected final def metals_code_actions(target: MetalsCodeActionsTarget): ExecUowM[ScalaToolExecutionResult] =
     _scala_tool_exec(target, ScalaToolOperation.MetalsCodeActions)
   protected final def scalafix_preview(target: ScalafixPreviewTarget): ExecUowM[ScalaToolExecutionResult] =

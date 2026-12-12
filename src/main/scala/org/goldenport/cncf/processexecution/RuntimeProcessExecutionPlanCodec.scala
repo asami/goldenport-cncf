@@ -237,9 +237,9 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
     }
 
   private def _scala_tool_program(json: Json): Either[String, ScalaToolRuntimeDeclaration] = {
-    // Application no longer consumes either deprecated bridge field. Preserve the old wire shape.
+    // Direct-workspace operations do not consume deprecated bridge fields. Preserve the old wire shape.
     val normalized = if (json.hcursor.get[String]("operation").toOption.exists(name =>
-      ScalaToolOperation.values.exists(op => op.isApplication && op.wireName == name)))
+      ScalaToolOperation.values.exists(op => op.usesDirectWorkspace && op.wireName == name)))
       json.mapObject { obj =>
         val python = if (obj("pythonExecutable").forall(_.isNull)) obj.add("pythonExecutable", Json.fromString("/unused/legacy-python")) else obj
         if (python("sandboxExecutable").isEmpty) python.add("sandboxExecutable", Json.Null) else python
@@ -259,8 +259,8 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
     pythontext <- _string(obj, "pythonExecutable")
     python <- _absolute_path(pythontext)
     sandbox <- obj("sandboxExecutable") match {
-      case Some(value) if value.isNull && operation.isApplication => Right(python)
-      case Some(value) => value.asString.toRight("Sandbox requires an absolute path for preview; null is allowed only for application").flatMap(_absolute_path)
+      case Some(value) if value.isNull && operation.usesDirectWorkspace => Right(python)
+      case Some(value) => value.asString.toRight("Sandbox requires an absolute path for preview; null is allowed only for direct-workspace operations").flatMap(_absolute_path)
       case _ => Left("Missing Scala tool sandbox field")
     }
     tooltext <- _string(obj, "toolExecutable")
