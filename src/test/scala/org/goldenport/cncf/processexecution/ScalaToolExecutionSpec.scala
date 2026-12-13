@@ -28,6 +28,28 @@ final class ScalaToolExecutionSpec extends AnyWordSpec with Matchers with GivenW
       ScalaToolWorkspaceSnapshot.digest(files), files.filter(_.path.endsWith(".scala")).map(f =>
         ScalaToolSourceIdentity(_path(f.path), f.sha256)), binding, files)
   }
+  private def _scopedReference(root: Path): ScalaToolWorkspaceReference = {
+    val binding = WorkspaceBinding.createC(_workspace, root).toOption.get
+    val scope = ScalaToolWorkspaceSnapshot.scopedObservationC(binding).toOption.get
+    val files = scope.entries.flatMap(e => e.contentSha256.map(h => ScalaToolSnapshotFile(e.path, Vector.empty, h)))
+    new ScalaToolWorkspaceReference(ScalaToolWorkspaceTarget(_workspace, "retained-candidate"), scope.digest,
+      files.filter(_.path.endsWith(".scala")).map(f => ScalaToolSourceIdentity(_path(f.path), f.sha256)), binding, files, Some(scope))
+  }
+  private def _index(root: Path, paths: Vector[String]): Unit = {
+    val git = Files.createDirectories(root.resolve(".git"))
+    val out = new java.io.ByteArrayOutputStream
+    val data = new java.io.DataOutputStream(out)
+    data.writeInt(0x44495243); data.writeInt(2); data.writeInt(paths.size)
+    paths.sorted.foreach { path =>
+      val bytes = path.getBytes(UTF_8)
+      data.write(new Array[Byte](60)); data.writeShort(math.min(bytes.length, 4095)); data.write(bytes); data.writeByte(0)
+      val size = 62 + bytes.length + 1
+      data.write(new Array[Byte]((8 - size % 8) % 8))
+    }
+    data.flush()
+    val body = out.toByteArray
+    Files.write(git.resolve("index"), body ++ java.security.MessageDigest.getInstance("SHA-1").digest(body))
+  }
   private def _capture(text: String): ProcessExecutionCapture = {
     val bytes = text.getBytes(UTF_8).toVector
     ProcessExecutionCapture(bytes, bytes.size.toLong, false)
@@ -44,6 +66,237 @@ final class ScalaToolExecutionSpec extends AnyWordSpec with Matchers with GivenW
       "sourceSha256" -> Json.fromString(reference.sources.head.sha256),
       "disposition" -> Json.fromString(if (text.nonEmpty) "changed" else "unchanged"),
       "proposedText" -> text.fold(Json.Null)(Json.fromString))))
+
+  "Scoped project observation" should {
+    "accept identical atomic control rewrites while detecting changed inputs and outside effects" in {
+      val root = _root()
+      val source = root.resolve("Main.scala")
+      val bsp = Files.createDirectories(root.resolve(".bsp")).resolve("sbt.json")
+      Files.writeString(source, "object Main\n")
+      Files.writeString(bsp, "{\"name\":\"sbt\"}\n")
+      Files.writeString(root.resolve("other.txt"), "before\n")
+      val reference = _scopedReference(root)
+      val path = _path("Main.scala")
+      val original = ScalaToolWorkspaceSnapshot.inputBytesC(reference, path).toOption.get
+      val before = ScalaToolSnapshotFile(path.value, original, ScalaToolWorkspaceSnapshot.sha256(original))
+      val intent = ScalaToolApplyTarget(ScalafmtPreviewTarget(reference, "local", Vector(path), _path(".scalafmt.conf")), Vector(path))
+      val replacement = Files.createTempFile(root, "replacement", ".tmp")
+      Files.write(replacement, Files.readAllBytes(bsp))
+      Files.move(replacement, bsp, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+      ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe true
+      ScalaToolEffects.observeScoped(intent, ScalaToolOperation.ScalafmtApply, Vector(before)).complete shouldBe true
+      Files.writeString(bsp, "{\"name\":\"different\"}\n")
+      ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe false
+      ScalaToolEffects.observeScoped(intent, ScalaToolOperation.ScalafmtApply, Vector(before)).complete shouldBe false
+      Files.writeString(bsp, "{\"name\":\"sbt\"}\n")
+      Files.writeString(root.resolve("other.txt"), "outside\n")
+      ScalaToolEffects.observeScoped(intent, ScalaToolOperation.ScalafmtApply, Vector(before)).complete shouldBe false
+      Files.delete(source)
+      Files.createSymbolicLink(source, bsp)
+      ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe false
+    }
+
+    "keep exact selected preimages and report an outside effect as incomplete" in {
+      val root = _root()
+      Files.writeString(root.resolve("Main.scala"), "object Main\n")
+      Files.writeString(root.resolve("other.txt"), "before\n")
+      val reference = _scopedReference(root)
+      val path = _path("Main.scala")
+      val original = ScalaToolWorkspaceSnapshot.inputBytesC(reference, path).toOption.get
+      val before = ScalaToolSnapshotFile(path.value, original, ScalaToolWorkspaceSnapshot.sha256(original))
+      val intent = ScalaToolApplyTarget(ScalafmtPreviewTarget(reference, "local", Vector(path), _path(".scalafmt.conf")), Vector(path))
+      Files.writeString(root.resolve("Main.scala"), "object Changed\n")
+      val receipt = ScalaToolEffects.observeScoped(intent, ScalaToolOperation.ScalafmtApply, Vector(before))
+      receipt.complete shouldBe true
+      receipt.changes.head.originalBytes shouldBe Some(original)
+      ScalaToolWorkspaceSnapshot.inputBytesC(reference, path).isSuccess shouldBe false
+      Files.writeString(root.resolve("other.txt"), "outside\n")
+      ScalaToolEffects.observeScoped(intent, ScalaToolOperation.ScalafmtApply, Vector(before)).complete shouldBe false
+    }
+
+    "observe ordinary names outside exact generated directories and reject outside edits" in {
+      val root = _root()
+      Files.writeString(root.resolve("Main.scala"), "object Main\n")
+      val other = Files.createDirectories(root.resolve("src/main/scala/target")).resolve("Other.scala")
+      Files.writeString(other, "object Other\n")
+      val ordinary = Files.createDirectories(root.resolve("src/main/scala/.metals"))
+      Files.writeString(ordinary.resolve("ordinary"), "before\n")
+      Files.writeString(root.resolve("src/main/scala/.bloop"), "file before\n")
+      Vector("target", "project/target", "project/project/target", ".metals", ".bloop", ".scala-build")
+        .foreach(p => Files.writeString(Files.createDirectories(root.resolve(p)).resolve("generated"), "before\n"))
+      val trackedOutput = root.resolve("target/Tracked.scala")
+      Files.writeString(trackedOutput, "object Tracked\n")
+      val reference = _scopedReference(root)
+      val path = _path("Main.scala")
+      val original = ScalaToolWorkspaceSnapshot.inputBytesC(reference, path).toOption.get
+      val before = ScalaToolSnapshotFile(path.value, original, ScalaToolWorkspaceSnapshot.sha256(original))
+      val intent = ScalaToolApplyTarget(ScalafmtPreviewTarget(reference, "local", Vector(path), _path(".scalafmt.conf")), Vector(path))
+      Vector("target", "project/target", "project/project/target", ".metals", ".bloop", ".scala-build")
+        .foreach(p => Files.writeString(root.resolve(p).resolve("generated"), "after\n"))
+      ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe true
+      ScalaToolEffects.observeScoped(intent, ScalaToolOperation.ScalafmtApply, Vector(before)).complete shouldBe true
+      Files.writeString(trackedOutput, "object TrackedChanged\n")
+      ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe false
+      ScalaToolEffects.observeScoped(intent, ScalaToolOperation.ScalafmtApply, Vector(before)).complete shouldBe false
+      val outputChanged = _scopedReference(root)
+      Files.writeString(other, "object Changed\n")
+      ScalaToolWorkspaceSnapshot.verifyC(outputChanged).isSuccess shouldBe false
+      val next = _scopedReference(root)
+      Files.writeString(root.resolve("src/main/scala/.bloop"), "file after\n")
+      ScalaToolWorkspaceSnapshot.verifyC(next).isSuccess shouldBe false
+      val nextAgain = _scopedReference(root)
+      Files.writeString(ordinary.resolve("ordinary"), "after\n")
+      ScalaToolWorkspaceSnapshot.verifyC(nextAgain).isSuccess shouldBe false
+    }
+
+    "guard tracked generated-root inputs and stop at nested Git boundaries" in {
+      val root = _root()
+      Files.writeString(root.resolve("Main.scala"), "object Main\n")
+      val output = Files.createDirectories(root.resolve("target"))
+      val config = Files.writeString(output.resolve("application.conf"), "original\n")
+      val generated = Files.writeString(output.resolve("generated.bin"), "first\n")
+      val nested = Files.createDirectories(output.resolve("nested"))
+      Files.createDirectory(nested.resolve(".git"))
+      Files.writeString(nested.resolve("Nested.scala"), "object Nested\n")
+      _index(root, Vector("Main.scala", "target/application.conf"))
+      val reference = _scopedReference(root)
+      val path = _path("Main.scala")
+      val original = ScalaToolWorkspaceSnapshot.inputBytesC(reference, path).toOption.get
+      val before = ScalaToolSnapshotFile(path.value, original, ScalaToolWorkspaceSnapshot.sha256(original))
+      val intent = ScalaToolApplyTarget(ScalafmtPreviewTarget(reference, "local", Vector(path), _path(".scalafmt.conf")), Vector(path))
+      reference.scoped.get.entries.find(_.path == "target/nested").map(_.kind) shouldBe Some("git-boundary")
+      reference.scoped.get.entries.exists(_.path == "target/nested/Nested.scala") shouldBe false
+      Files.writeString(generated, "second\n")
+      ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe true
+      Files.writeString(config, "changed\n")
+      ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe false
+      ScalaToolEffects.observeScoped(intent, ScalaToolOperation.ScalafmtApply, Vector(before)).complete shouldBe false
+      val changed = _scopedReference(root)
+      Files.delete(config)
+      ScalaToolWorkspaceSnapshot.verifyC(changed).isSuccess shouldBe false
+      _index(root, Vector("Main.scala", "target/nested/Nested.scala"))
+      val binding = WorkspaceBinding.createC(_workspace, root).toOption.get
+      ScalaToolWorkspaceSnapshot.scopedObservationC(binding).isSuccess shouldBe false
+    }
+
+    "reject unknown index membership at nested boundaries on bind and reobservation" in {
+      val root = _root()
+      Files.writeString(root.resolve("Main.scala"), "object Main\n")
+      val nested = Files.createDirectories(root.resolve("target/nested"))
+      val nestedInput = Files.writeString(nested.resolve("Nested.scala"), "object Nested\n")
+      _index(root, Vector("Main.scala", "target/nested/Nested.scala"))
+      val reference = _scopedReference(root)
+      val path = _path("Main.scala")
+      val original = ScalaToolWorkspaceSnapshot.inputBytesC(reference, path).toOption.get
+      val before = ScalaToolSnapshotFile(path.value, original, ScalaToolWorkspaceSnapshot.sha256(original))
+      val intent = ScalaToolApplyTarget(ScalafmtPreviewTarget(reference, "local", Vector(path), _path(".scalafmt.conf")), Vector(path))
+      Files.createDirectory(nested.resolve(".git"))
+      Files.writeString(nestedInput, "object Changed\n")
+      val index = root.resolve(".git/index")
+      val indexBytes = Files.readAllBytes(index)
+      val body = indexBytes.dropRight(20)
+      java.nio.ByteBuffer.wrap(body).putInt(4, 4)
+      Files.write(index, body ++ java.security.MessageDigest.getInstance("SHA-1").digest(body))
+      def rejected(): Unit = {
+        ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe false
+        ScalaToolEffects.observeScoped(intent, ScalaToolOperation.ScalafmtApply, Vector(before)).complete shouldBe false
+        val binding = WorkspaceBinding.createC(_workspace, root).toOption.get
+        ScalaToolWorkspaceSnapshot.scopedObservationC(binding).isSuccess shouldBe false
+      }
+      rejected()
+      Files.delete(index)
+      rejected()
+    }
+
+    "bound scoped metadata and aggregate BSP control bytes independently" in {
+      val root = _root()
+      Files.writeString(root.resolve("Main.scala"), "object Main\n")
+      val bsp = Files.createDirectories(root.resolve(".bsp"))
+      Files.writeString(bsp.resolve("one.json"), "1234")
+      Files.writeString(bsp.resolve("two.json"), "5678")
+      val unrelated = new java.io.RandomAccessFile(root.resolve("large.data").toFile, "rw")
+      try unrelated.setLength(65L * 1024L * 1024L) finally unrelated.close()
+      val binding = WorkspaceBinding.createC(_workspace, root).toOption.get
+      ScalaToolWorkspaceSnapshot.scopedObservationWithLimitsC(binding, 20, 8).isSuccess shouldBe true
+      ScalaToolWorkspaceSnapshot.scopedObservationWithLimitsC(binding, 2, 8).isSuccess shouldBe false
+      ScalaToolWorkspaceSnapshot.scopedObservationWithLimitsC(binding, 20, 7).isSuccess shouldBe false
+    }
+
+    "use a reciprocally linked worktree index and fail closed for a wrong backlink" in {
+      val root = _root()
+      val repository = _root()
+      _index(repository, Vector("target/application.conf"))
+      val admin = Files.createDirectories(repository.resolve(".git/worktrees/candidate"))
+      Files.copy(repository.resolve(".git/index"), admin.resolve("index"))
+      Files.writeString(root.resolve(".git"), "gitdir: " + admin.toAbsolutePath.normalize() + "\n")
+      Files.writeString(admin.resolve("gitdir"), root.resolve(".git").toAbsolutePath.normalize().toString + "\n")
+      val output = Files.createDirectories(root.resolve("target"))
+      val tracked = Files.writeString(output.resolve("application.conf"), "before")
+      val generated = Files.writeString(output.resolve("generated.bin"), "before")
+      val reference = _scopedReference(root)
+      Files.writeString(generated, "after")
+      ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe true
+      Files.writeString(tracked, "after")
+      ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe false
+      Files.writeString(admin.resolve("gitdir"), repository.resolve("wrong").toAbsolutePath.toString + "\n")
+      val conservative = _scopedReference(root)
+      Files.writeString(generated, "again")
+      ScalaToolWorkspaceSnapshot.verifyC(conservative).isSuccess shouldBe false
+    }
+
+    "guard ordinary outputs when index membership is unavailable" in {
+      val root = _root()
+      Files.createDirectories(root.resolve(".git"))
+      Files.writeString(root.resolve(".git/index"), "unsupported")
+      val file = Files.writeString(Files.createDirectories(root.resolve("target")).resolve("output.bin"), "before")
+      val reference = _scopedReference(root)
+      Files.writeString(file, "after")
+      ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe false
+    }
+
+    "select exact source bytes without reading oversized unrelated Scala artifacts" in {
+      val root = _root()
+      Files.writeString(root.resolve("Main.scala"), "object Main\n")
+      val artifacts = Files.createDirectories(root.resolve(".textus/work.d"))
+      val large = new java.io.RandomAccessFile(artifacts.resolve("unrelated.scala").toFile, "rw")
+      try large.setLength(65L * 1024L * 1024L) finally large.close()
+      (1 to 256).foreach(i => Files.writeString(artifacts.resolve(s"artifact-$i.properties"), "x"))
+      val ref = _scopedReference(root)
+      val path = _path("Main.scala")
+      ref.sourceOption(path).map(_.sha256) shouldBe Some(
+        ScalaToolWorkspaceSnapshot.sha256("object Main\n".getBytes(UTF_8).toVector))
+      ref.scoped.get.entries.find(_.path.endsWith("unrelated.scala")).flatMap(_.contentSha256) shouldBe None
+      ScalaToolWorkspaceSnapshot.verifyC(ref).isSuccess shouldBe true
+      Files.writeString(root.resolve("Main.scala"), "object Changed\n")
+      ScalaToolWorkspaceSnapshot.verifyC(ref).isSuccess shouldBe false
+      ScalaToolWorkspaceSnapshot.inputBytesC(ref, path).isSuccess shouldBe false
+      val link = root.resolve("linked.scala")
+      Files.createSymbolicLink(link, root.resolve("Main.scala"))
+      _scopedReference(root).sourceOption(_path("linked.scala")) shouldBe None
+    }
+
+    "avoid reading large unrelated files and stop at links and nested Git roots" in {
+      val root = _root()
+      Files.writeString(root.resolve("Main.scala"), "object Main\n")
+      val large = root.resolve("unrelated.data")
+      val file = new java.io.RandomAccessFile(large.toFile, "rw")
+      try file.setLength(65L * 1024L * 1024L) finally file.close()
+      val nested = Files.createDirectories(root.resolve("nested"))
+      Files.createDirectory(nested.resolve(".git"))
+      Files.createSymbolicLink(nested.resolve("external"), root.resolve("missing"))
+      Files.createSymbolicLink(root.resolve("unrelated-link"), root.resolve("missing"))
+      val binding = WorkspaceBinding.createC(_workspace, root).toOption.get
+      val first = ScalaToolWorkspaceSnapshot.scopedObservationC(binding).toOption.get
+      first.entries.find(_.path == "Main.scala").flatMap(_.contentSha256) shouldBe None
+      first.entries.find(_.path == "unrelated.data").flatMap(_.contentSha256) shouldBe None
+      first.entries.find(_.path == "nested").map(_.kind) shouldBe Some("git-boundary")
+      first.entries.exists(_.path == "nested/external") shouldBe false
+      first.entries.find(_.path == "unrelated-link").map(_.kind) shouldBe Some("link")
+      ScalaToolWorkspaceSnapshot.scopedObservationC(binding).toOption.get.digest shouldBe first.digest
+      Files.writeString(root.resolve("Main.scala"), "object Other\n")
+      ScalaToolWorkspaceSnapshot.scopedObservationC(binding).toOption.get.digest should not be first.digest
+    }
+  }
 
   "Resolved formatter configuration" should {
     "bind exact UTF-8 bytes and ordered source preimages without changing the legacy target ABI" in {

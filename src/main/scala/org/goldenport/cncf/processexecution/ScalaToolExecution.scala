@@ -52,10 +52,31 @@ final case class ScalaToolSourceIdentity(path: WorkspaceRelativePath, sha256: St
 final class ScalaToolWorkspaceReference private[processexecution] (
   val target: ScalaToolWorkspaceTarget,
   val digest: String,
-  val sources: Vector[ScalaToolSourceIdentity],
+  private val initialSources: Vector[ScalaToolSourceIdentity],
   private[processexecution] val binding: WorkspaceBinding,
-  private[processexecution] val files: Vector[ScalaToolSnapshotFile]
-)
+  private[processexecution] val files: Vector[ScalaToolSnapshotFile],
+  private[processexecution] val scoped: Option[ScalaToolScopedObservation]
+ ) {
+  private val selectedSources = scala.collection.mutable.Map.empty[WorkspaceRelativePath, ScalaToolSourceIdentity]
+  private[cncf] def sourceOption(path: WorkspaceRelativePath): Option[ScalaToolSourceIdentity] = synchronized {
+    if (path.value == null || !path.value.endsWith(".scala")) None
+    else if (scoped.isEmpty) initialSources.find(_.path == path)
+    else selectedSources.get(path).orElse {
+      ScalaToolWorkspaceSnapshot.inputBytesC(this, path).toOption.map { bytes =>
+        val identity = ScalaToolSourceIdentity(path, ScalaToolWorkspaceSnapshot.sha256(bytes))
+        selectedSources.update(path, identity)
+        identity
+      }
+    }
+  }
+  /** Legacy callers may explicitly enumerate sources; direct operations select paths individually. */
+  lazy val sources: Vector[ScalaToolSourceIdentity] = if (scoped.isEmpty) initialSources else
+    scoped.toVector.flatMap(_.entries).filter(e => e.kind == "file" && e.path.endsWith(".scala"))
+      .flatMap(e => WorkspaceRelativePath.parseC(e.path).toOption.flatMap(sourceOption))
+  private[processexecution] def this(target: ScalaToolWorkspaceTarget, digest: String,
+    sources: Vector[ScalaToolSourceIdentity], binding: WorkspaceBinding, files: Vector[ScalaToolSnapshotFile]) =
+    this(target, digest, sources, binding, files, None)
+}
 
 final case class ScalaToolPosition(line: Int, character: Int)
 final case class ScalaToolRange(start: ScalaToolPosition, end: ScalaToolPosition)
@@ -93,19 +114,19 @@ object ScalafmtResolvedConfiguration {
   def createC(workspace: ScalaToolWorkspaceReference, files: Vector[WorkspaceRelativePath],
     utf8Bytes: Vector[Byte]): Consequence[ScalafmtResolvedConfiguration] = for {
     _ <- if (files.nonEmpty && files.size <= 128 && files.distinct == files &&
-      files.forall(path => workspace.sources.exists(_.path == path)) && utf8Bytes.nonEmpty && utf8Bytes.size <= MAXIMUM_BYTES)
+      files.forall(path => workspace.sourceOption(path).nonEmpty) && utf8Bytes.nonEmpty && utf8Bytes.size <= MAXIMUM_BYTES)
       Consequence.unit else Consequence.argumentPolicyViolation("configuration", "scala-tool.scalafmt.resolved-input",
         "bounded UTF-8 configuration and exact selected Scala sources", "invalid")
     _ <- ScalaToolWorkspaceSnapshot.verifyC(workspace)
     version <- ScalaToolFormatterConfiguration.versionC(utf8Bytes, requireResolved = true)
   } yield new ScalafmtResolvedConfiguration(utf8Bytes, ScalaToolWorkspaceSnapshot.sha256(utf8Bytes), version,
-    files.map(path => workspace.sources.find(_.path == path).get), workspace)
+    files.map(path => workspace.sourceOption(path).get), workspace)
 
   private[cncf] def verifyC(target: ScalafmtEffectivePreviewTarget): Consequence[Unit] = {
     val configuration = target.configuration
     if (configuration.utf8Bytes.nonEmpty && configuration.utf8Bytes.size <= MAXIMUM_BYTES &&
       (configuration.workspace eq target.workspace) &&
-      configuration.sources == target.files.flatMap(path => target.workspace.sources.find(_.path == path)) &&
+      configuration.sources == target.files.flatMap(path => target.workspace.sourceOption(path)) &&
       ScalaToolWorkspaceSnapshot.sha256(configuration.utf8Bytes) == configuration.sha256)
       ScalaToolFormatterConfiguration.versionC(configuration.utf8Bytes, requireResolved = true).flatMap { version =>
         if (version == configuration.engineVersion) Consequence.unit
@@ -274,6 +295,11 @@ enum ScalaToolExecutionAttempt {
 }
 
 private[cncf] final case class ScalaToolSnapshotFile(path: String, bytes: Vector[Byte], sha256: String)
+
+/** A metadata guard is an effect signal, not proof of the contents of unselected files. */
+private[cncf] final case class ScalaToolScopedEntry(path: String, kind: String, fileKey: String,
+  size: Long, modified: String, changed: String, contentSha256: Option[String])
+private[cncf] final case class ScalaToolScopedObservation(entries: Vector[ScalaToolScopedEntry], digest: String)
 private[cncf] final case class ScalaToolRule(identity: String, semantic: Boolean)
 private[cncf] final case class ScalaToolProgramMetadata(binding: WorkspaceBinding,
   declaration: ScalaToolRuntimeDeclaration, target: Option[ScalaToolTarget] = None,
@@ -288,6 +314,8 @@ private[cncf] final case class PreparedScalaToolProgram(definition: ProcessProgr
 private[cncf] object ScalaToolWorkspaceSnapshot {
   private val _maximum_files = 16384
   private val _maximum_bytes = 64L * 1024L * 1024L
+  private val _maximum_scoped_entries = 65536
+  private final class ScopedLimit(val reason: String) extends RuntimeException(reason)
   private val _omitted = Set(".git", "target", ".metals", ".bloop", ".scala-build")
 
   def sha256(bytes: Vector[Byte]): String = MessageDigest.getInstance("SHA-256")
@@ -301,13 +329,294 @@ private[cncf] object ScalaToolWorkspaceSnapshot {
     workspace <- context.workspaceExecutionAdmissionOption.map(Consequence.success).getOrElse(
       Consequence.serviceUnavailable("Workspace Execution admission is not configured"))
     binding <- workspace.admitC(context.cncfCore.scope, target.workspaceId, WorkspacePermission.Manage)
-    files <- inventoryC(binding)
-  } yield new ScalaToolWorkspaceReference(target, digest(files),
-    files.filter(_.path.endsWith(".scala")).map(x => ScalaToolSourceIdentity(
-      WorkspaceRelativePath.parseC(x.path).toOption.get, x.sha256)), binding, files)
+    observation <- scopedObservationC(binding)
+  } yield new ScalaToolWorkspaceReference(target, observation.digest, Vector.empty, binding, Vector.empty, Some(observation))
 
   def digest(files: Vector[ScalaToolSnapshotFile]): String = sha256(files.flatMap(x =>
     (x.path + "\u0000" + x.sha256 + "\n").getBytes(UTF_8).toVector))
+
+  /**
+   * Direct-workspace observation. It does not retain file bodies or follow links.
+   * A nested Git checkout is an ownership boundary. Only selected source and
+   * build-control classes are read; all other regular files contribute metadata.
+   * Failure to obtain stable identity or ctime is a rejection, not an empty guard.
+   */
+  def scopedObservationV2C(binding: WorkspaceBinding): Consequence[ScalaToolScopedObservation] =
+    _scopedObservationC(binding, legacy = true)
+
+  def scopedObservationV3C(binding: WorkspaceBinding): Consequence[ScalaToolScopedObservation] =
+    _scopedObservationC(binding, legacy = false, historical = true)
+
+  def scopedObservationV4C(binding: WorkspaceBinding): Consequence[ScalaToolScopedObservation] =
+    _scopedObservationC(binding, legacy = false, v4 = true)
+
+  def scopedObservationC(binding: WorkspaceBinding): Consequence[ScalaToolScopedObservation] =
+    _scopedObservationC(binding, legacy = false)
+
+  private[cncf] def scopedObservationWithLimitsC(binding: WorkspaceBinding, entries: Int, controlBytes: Long): Consequence[ScalaToolScopedObservation] =
+    _scopedObservationC(binding, legacy = false, entryLimit = entries, controlLimit = controlBytes)
+
+  private def _scopedObservationC(binding: WorkspaceBinding, legacy: Boolean, historical: Boolean = false, v4: Boolean = false,
+    entryLimit: Int = _maximum_scoped_entries, controlLimit: Long = _maximum_bytes): Consequence[ScalaToolScopedObservation] =
+    binding.workingDirectoryC.flatMap { root => try {
+      val entries = Vector.newBuilder[ScalaToolScopedEntry]
+      var count = 0
+      var controlBytes = 0L
+      val current = !legacy && !historical && !v4
+      def record(path: Path, attrs: BasicFileAttributes, kind: String): Unit = {
+        count += 1
+        if (legacy && count > 65536) throw new IllegalArgumentException("Too many project entries")
+        if (current && count > entryLimit) throw new ScopedLimit("scoped-metadata-entry-limit")
+        val name = root.relativize(path).iterator().asScala.mkString("/")
+        val relative = WorkspaceRelativePath.parseC(name).toOption.get
+        val key = Option(attrs.fileKey()).map(_.toString).getOrElse(throw new IllegalArgumentException("Missing file key"))
+        val changed = Files.getAttribute(path, "unix:ctime", LinkOption.NOFOLLOW_LINKS).toString
+        val control = kind == "file" && (name.startsWith(".bsp/") || (legacy &&
+          (name.endsWith(".scala") || name.endsWith(".java") || name.endsWith(".sbt") ||
+           name.endsWith(".sc") || name.endsWith(".properties") || name == ".scalafmt.conf")))
+        if (current && control) {
+          if (attrs.size < 0 || attrs.size > controlLimit - controlBytes) throw new ScopedLimit("scoped-control-byte-limit")
+          controlBytes += attrs.size
+        }
+        val content = if (control) Some(scopedDigestC(binding, relative, if (current) attrs.size else _maximum_bytes).toOption
+          .getOrElse(throw new IllegalArgumentException("Project input unavailable"))) else None
+        val after = Files.readAttributes(path, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+        val afterchanged = Files.getAttribute(path, "unix:ctime", LinkOption.NOFOLLOW_LINKS).toString
+        if (Option(after.fileKey()).map(_.toString) != Some(key) || after.size != attrs.size ||
+          after.lastModifiedTime != attrs.lastModifiedTime || afterchanged != changed ||
+          after.isRegularFile != attrs.isRegularFile || after.isDirectory != attrs.isDirectory ||
+          after.isSymbolicLink != attrs.isSymbolicLink) throw new IllegalArgumentException("Project entry changed")
+        val directory = kind == "directory" || kind == "git-boundary"
+        // Content-identified inputs may be atomically rewritten with identical bytes
+        // by build tools. Their kind and digest, not their inode or timestamps, bind
+        // the candidate. The reads above still check identity while hashing.
+        val identified = content.nonEmpty
+        entries += ScalaToolScopedEntry(name, kind, if (identified) "" else key,
+          if (directory || identified) 0L else attrs.size,
+          if (directory || identified) "" else attrs.lastModifiedTime.toString,
+          if (directory || identified) "" else changed, content)
+      }
+      val generatedDirectories = Set("target", "project/target", "project/project/target",
+        ".metals", ".bloop", ".scala-build")
+      def relativeName(path: Path): String = root.relativize(path).iterator().asScala.mkString("/")
+      def generatedPath(name: String): Boolean = generatedDirectories.exists(p => name == p || name.startsWith(p + "/"))
+      def generatedInput(name: String): Boolean = {
+        val leaf = name.substring(name.lastIndexOf('/') + 1)
+        name.endsWith(".scala") || name.endsWith(".java") || name.endsWith(".sc") ||
+          name.endsWith(".sbt") || name.endsWith(".properties") ||
+          leaf == ".scalafmt.conf" || leaf == ".scalafix.conf" || leaf == "build.sc"
+      }
+      val tracked = if (!legacy && !historical && !v4) _trackedPaths(root) else Some(Set.empty[String])
+      // Conservative on case-insensitive and Unicode-normalizing filesystems:
+      // equivalent names are guarded even on filesystems that distinguish them.
+      def trackingKey(name: String): String = java.text.Normalizer.normalize(name,
+        java.text.Normalizer.Form.NFD).toLowerCase(java.util.Locale.ROOT)
+      val trackedKeys = tracked.map(_.map(trackingKey))
+      Files.walkFileTree(root, new SimpleFileVisitor[Path] {
+        override def preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult = {
+          val name = relativeName(dir)
+          if (dir == root) FileVisitResult.CONTINUE
+          else if ((legacy || historical) && _omitted(dir.getFileName.toString)) FileVisitResult.SKIP_SUBTREE
+          else if (!legacy && !historical && name == ".git") FileVisitResult.SKIP_SUBTREE
+          // Generated roots are traversed without following links. Source and build
+          // inputs below them remain guarded; transient artifact directories do not.
+          else if (current && {
+            val marker = dir.resolve(".git")
+            if (Files.exists(marker, LinkOption.NOFOLLOW_LINKS)) true
+            else if (Files.notExists(marker, LinkOption.NOFOLLOW_LINKS)) false
+            else throw new IllegalArgumentException("Indeterminate nested Git marker")
+          }) {
+            if (trackedKeys.isEmpty) throw new IllegalArgumentException("Unknown index at nested Git boundary")
+            if (trackedKeys.exists(_.exists(_.startsWith(trackingKey(name) + "/"))))
+              throw new IllegalArgumentException("Tracked input inside nested Git boundary")
+            record(dir, attrs, "git-boundary"); FileVisitResult.SKIP_SUBTREE
+          }
+          else if (!legacy && !historical && generatedPath(name)) FileVisitResult.CONTINUE
+          else if (Files.exists(dir.resolve(".git"), LinkOption.NOFOLLOW_LINKS)) {
+            record(dir, attrs, "git-boundary"); FileVisitResult.SKIP_SUBTREE
+          } else { record(dir, attrs, "directory"); FileVisitResult.CONTINUE }
+        }
+        override def visitFile(path: Path, attrs: BasicFileAttributes): FileVisitResult = {
+          val name = relativeName(path)
+          val include = if (legacy || historical) !_omitted(path.getFileName.toString)
+            else name != ".git" && (!generatedPath(name) || attrs.isSymbolicLink || generatedInput(name) ||
+              (!v4 && trackedKeys.forall(_.contains(trackingKey(name)))))
+          if (include) {
+            if (attrs.isSymbolicLink) record(path, attrs, "link")
+            else if (attrs.isRegularFile) record(path, attrs, "file")
+            else throw new IllegalArgumentException("Unsupported project entry")
+          }
+          FileVisitResult.CONTINUE
+        }
+      })
+      if (!legacy && !historical && !v4 && tracked != _trackedPaths(root))
+        throw new IllegalArgumentException("Git tracking changed during observation")
+      val observed = entries.result().sortBy(_.path)
+      val encodedEntries = Json.arr(observed.map { e => Json.arr(Json.fromString(e.path), Json.fromString(e.kind),
+        Json.fromString(e.fileKey), Json.fromLong(e.size), Json.fromString(e.modified), Json.fromString(e.changed),
+        e.contentSha256.fold(Json.Null)(Json.fromString)) }*).noSpaces
+      val encoded = if (legacy || historical || v4) encodedEntries else encodedEntries + "\u0000" +
+        tracked.fold("unknown")(paths => Json.arr(paths.toVector.sorted.map(Json.fromString)*).noSpaces)
+      binding.workingDirectoryC.map(_ => ScalaToolScopedObservation(observed,
+        sha256(((if (legacy) "cncf.scala-tool.scoped-observation.v1\u0000" else if (historical) "cncf.scala-tool.scoped-observation.v3\u0000" else if (v4) "cncf.scala-tool.scoped-observation.v4\u0000" else "cncf.scala-tool.scoped-observation.v5\u0000") + encoded).getBytes(UTF_8).toVector)))
+    } catch {
+      case e: ScopedLimit => Consequence.argumentPolicyViolation("workspace", "scala-tool.execution." + e.reason,
+        "bounded scoped project observation", "exhausted")
+      case NonFatal(_) => Consequence.argumentPolicyViolation("workspace", "scala-tool.execution.scoped-observation",
+        "stable bounded project metadata and selected inputs", "unavailable")
+    } }
+
+  private def _stableMetadata(path: Path, limit: Long): Array[Byte] = {
+    val before = Files.readAttributes(path, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+    val ctime = Files.getAttribute(path, "unix:ctime", LinkOption.NOFOLLOW_LINKS)
+    if (!before.isRegularFile || before.fileKey() == null || before.size > limit)
+      throw new IllegalArgumentException("unavailable metadata")
+    val bytes = Using.resource(Files.newByteChannel(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) { channel =>
+      val out = new ByteArrayOutputStream
+      val buffer = java.nio.ByteBuffer.allocate(8192)
+      var total = 0L
+      var n = channel.read(buffer)
+      while (n >= 0) {
+        total += n
+        if (total > limit) throw new IllegalArgumentException("metadata exceeds bound")
+        buffer.flip(); val chunk = new Array[Byte](buffer.remaining()); buffer.get(chunk); out.write(chunk); buffer.clear()
+        n = channel.read(buffer)
+      }
+      out.toByteArray
+    }
+    val after = Files.readAttributes(path, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+    if (!after.isRegularFile || before.fileKey() != after.fileKey() || before.size != after.size ||
+      before.lastModifiedTime != after.lastModifiedTime || bytes.length != before.size ||
+      Files.getAttribute(path, "unix:ctime", LinkOption.NOFOLLOW_LINKS) != ctime)
+      throw new IllegalArgumentException("metadata changed")
+    bytes
+  }
+
+  private def _physicalDirectories(path: Path): Boolean = {
+    val absolute = path.toAbsolutePath.normalize()
+    var current = absolute.getRoot
+    absolute.iterator().asScala.forall { part =>
+      current = current.resolve(part)
+      Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(current)
+    }
+  }
+
+  private def _gitDirectory(found: Path): Option[Path] = try {
+    val marker = found.resolve(".git").toAbsolutePath.normalize()
+    if (!_physicalDirectories(found)) None
+    else if (Files.isDirectory(marker, LinkOption.NOFOLLOW_LINKS)) Some(marker)
+    else {
+      val markerText = new String(_stableMetadata(marker, 8192), UTF_8)
+      if (!markerText.startsWith("gitdir: ") || !markerText.endsWith("\n") || markerText.dropRight(1).contains('\n')) None
+      else {
+        val value = markerText.substring(8, markerText.length - 1)
+        val raw = java.nio.file.Paths.get(value)
+        val admin = (if (raw.isAbsolute) raw else found.resolve(raw)).toAbsolutePath.normalize()
+        val worktrees = admin.getParent
+        val common = if (worktrees == null) null else worktrees.getParent
+        if (common == null || worktrees.getFileName.toString != "worktrees" ||
+          common.getFileName.toString != ".git" || !_physicalDirectories(admin)) None
+        else {
+          val backlink = new String(_stableMetadata(admin.resolve("gitdir"), 8192), UTF_8)
+          val expected = marker.toString + "\n"
+          if (backlink != expected || new String(_stableMetadata(marker, 8192), UTF_8) != markerText) None
+          else Some(admin)
+        }
+      }
+    }
+  } catch { case NonFatal(_) => None }
+
+  // None means unknown: observe every file, never infer an empty index from an
+  // unsupported or unstable repository. No Git process or index refresh is used.
+  private def _trackedPaths(root: Path): Option[Set[String]] = try {
+    var parent: Path = root
+    var found: Path = null
+    while (parent != null && found == null) {
+      val marker = parent.resolve(".git")
+      if (Files.exists(marker, LinkOption.NOFOLLOW_LINKS)) found = parent
+      else if (Files.notExists(marker, LinkOption.NOFOLLOW_LINKS)) parent = parent.getParent
+      else throw new IllegalArgumentException("ambiguous Git marker")
+    }
+    if (found == null) Some(Set.empty)
+    else {
+      val selectedGit = _gitDirectory(found)
+      if (selectedGit.isEmpty) None
+      else {
+        val git = selectedGit.get
+        val bytes = _stableMetadata(git.resolve("index"), _maximum_bytes)
+        if (bytes.length < 32 || _gitDirectory(found) != selectedGit ||
+          !java.util.Arrays.equals(MessageDigest.getInstance("SHA-1").digest(bytes.dropRight(20)), bytes.takeRight(20))) None
+        else {
+            val b = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.BIG_ENDIAN)
+            if (b.getInt() != 0x44495243) None
+            else {
+              val version = b.getInt(); val count = b.getInt()
+              if ((version != 2 && version != 3) || count < 0 || count > 1000000) None
+              else {
+                val paths = Set.newBuilder[String]
+                val prefix = found.relativize(root).iterator().asScala.mkString("/")
+                var i = 0
+                while (i < count) {
+                  val start = b.position(); if (start + 62 > bytes.length - 20) throw new IllegalArgumentException("short index")
+                  b.position(start + 60); val flags = b.getShort() & 0xffff
+                  if ((flags & 0x4000) != 0) { if (version != 3) throw new IllegalArgumentException("extended flags"); b.getShort() }
+                  val pathStart = b.position(); var end = pathStart
+                  while (end < bytes.length - 20 && bytes(end) != 0) end += 1
+                  if (end == bytes.length - 20) throw new IllegalArgumentException("unterminated path")
+                  val decoder = UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT).onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                  val path = decoder.decode(java.nio.ByteBuffer.wrap(bytes, pathStart, end - pathStart)).toString
+                  if (path.isEmpty || path.startsWith("/") || path.split("/", -1).exists(p => p.isEmpty || p == "." || p == "..")) throw new IllegalArgumentException("invalid path")
+                  if (prefix.isEmpty) paths += path else if (path.startsWith(prefix + "/")) paths += path.substring(prefix.length + 1)
+                  val next = start + (((end - start + 1) + 7) & ~7)
+                  if (next > bytes.length - 20) throw new IllegalArgumentException("short padding")
+                  b.position(next); i += 1
+                }
+                // Optional uppercase extensions do not alter membership. Mandatory,
+                // split-index and sparse-index extensions are not safely supported.
+                var supported = true
+                while (b.position() < bytes.length - 20 && supported) {
+                  if (b.remaining() < 28) throw new IllegalArgumentException("short extension")
+                  val signature = new Array[Byte](4); b.get(signature)
+                  val size = b.getInt()
+                  if (size < 0 || size > bytes.length - 20 - b.position()) throw new IllegalArgumentException("short extension body")
+                  if (signature(0) < 'A'.toByte || signature(0) > 'Z'.toByte) supported = false
+                  else b.position(b.position() + size)
+                }
+                if (!supported || b.position() != bytes.length - 20) None else Some(paths.result())
+              }
+            }
+          }
+        }
+    }
+  } catch { case NonFatal(_) => None }
+
+  private def scopedDigestC(binding: WorkspaceBinding, path: WorkspaceRelativePath, maximumBytes: Long): Consequence[String] =
+    binding.resolveRelativeC(path).flatMap { resolved => try {
+      val before = Files.readAttributes(resolved, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+      val ctime = Files.getAttribute(resolved, "unix:ctime", LinkOption.NOFOLLOW_LINKS)
+      if (!before.isRegularFile || before.size > maximumBytes || Option(before.fileKey()).isEmpty)
+        throw new IllegalArgumentException("Input is not a bounded identified file")
+      val digest = MessageDigest.getInstance("SHA-256")
+      var total = 0L
+      Using.resource(Files.newByteChannel(resolved, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) { channel =>
+        val buffer = java.nio.ByteBuffer.allocate(8192)
+        var count = channel.read(buffer)
+        while (count >= 0) {
+          total += count
+          if (total > maximumBytes) throw new IllegalArgumentException("Input exceeds bound")
+          buffer.flip()
+          digest.update(buffer)
+          buffer.clear()
+          count = channel.read(buffer)
+        }
+      }
+      val after = Files.readAttributes(resolved, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+      if (!after.isRegularFile || after.fileKey() != before.fileKey() || after.size != before.size ||
+        after.lastModifiedTime != before.lastModifiedTime || total != before.size ||
+        Files.getAttribute(resolved, "unix:ctime", LinkOption.NOFOLLOW_LINKS) != ctime)
+        throw new IllegalArgumentException("Input changed while reading")
+      binding.resolveRelativeC(path).map(_ => digest.digest().iterator.map(b => f"${b & 255}%02x").mkString)
+    } catch { case NonFatal(_) => Consequence.configurationInvalid("Scala tool scoped input unavailable during bounded read") } }
 
   def readBoundedC(binding: WorkspaceBinding, path: WorkspaceRelativePath, maximumBytes: Long): Consequence[Vector[Byte]] =
     binding.resolveRelativeC(path).flatMap { resolved => try {
@@ -371,20 +680,46 @@ private[cncf] object ScalaToolWorkspaceSnapshot {
       "bounded regular project input without symlinks", "unavailable") } }
 
   def verifyC(reference: ScalaToolWorkspaceReference): Consequence[Unit] =
-    inventoryC(reference.binding).flatMap { files =>
-      if (digest(files) == reference.digest) Consequence.unit
-      else Consequence.stateConflict("Scala tool candidate source changed since workspace selection")
+    (reference.scoped match {
+      case Some(_) => scopedObservationC(reference.binding).map(_.digest)
+      case None => inventoryC(reference.binding).map(digest)
+    }).flatMap { observed =>
+      if (observed == reference.digest) Consequence.unit
+      else Consequence.argumentPolicyViolation("workspace", "scala-tool.execution.stale-candidate",
+        "unchanged admitted candidate observation", "changed")
+    }
+
+  def inputBytesC(reference: ScalaToolWorkspaceReference, path: WorkspaceRelativePath): Consequence[Vector[Byte]] =
+    reference.files.find(_.path == path.value) match {
+      case None if reference.scoped.nonEmpty =>
+        val baseline = reference.scoped.get.entries.find(e => e.path == path.value && e.kind == "file")
+        def current: Option[ScalaToolScopedEntry] = scopedObservationC(reference.binding).toOption
+          .flatMap(_.entries.find(_.path == path.value))
+        if (baseline.isEmpty || current != baseline) Consequence.stateConflict("Input was not bound to the selected candidate")
+        else readBoundedC(reference.binding, path, _maximum_bytes).flatMap { bytes =>
+          if (current == baseline) Consequence.success(bytes)
+          else Consequence.stateConflict("Input changed while selected")
+        }
+      case None => Consequence.stateConflict("Input was not bound to the selected candidate")
+      case Some(file) if reference.scoped.isEmpty => Consequence.success(file.bytes)
+      case Some(file) => readBoundedC(reference.binding, path, _maximum_bytes).flatMap { bytes =>
+        if (sha256(bytes) == file.sha256) Consequence.success(bytes)
+        else Consequence.stateConflict("Input changed since workspace selection")
+      }
     }
 
   def materializeC(metadata: ScalaToolProgramMetadata, area: ProcessExecutionWorkArea): Consequence[Unit] = for {
     target <- metadata.target.map(Consequence.success).getOrElse(Consequence.configurationInvalid("Missing Scala tool intent"))
     _ <- verifyC(target.workspace)
-    _ <- if (target.workspace.files.map(_.bytes.size.toLong).sum <= metadata.declaration.limits.workAreaBytes.get)
+    files <- if (metadata.declaration.operation.usesDirectWorkspace) Consequence.success(Vector.empty[ScalaToolSnapshotFile])
+      else if (target.workspace.scoped.isDefined) inventoryC(target.workspace.binding)
+      else Consequence.success(target.workspace.files)
+    _ <- if (files.map(_.bytes.size.toLong).sum <= metadata.declaration.limits.workAreaBytes.get)
       Consequence.unit else Consequence.configurationInvalid("Scala tool project exceeds the admitted WorkArea bound")
     _ <- if (metadata.declaration.operation.usesDirectWorkspace) Consequence.unit else try {
       val root = area.root.resolve("project")
       Files.createDirectory(root)
-      target.workspace.files.foreach { file =>
+      files.foreach { file =>
         val path = root.resolve(file.path)
         Files.createDirectories(path.getParent)
         Files.write(path, file.bytes.toArray)
@@ -395,7 +730,7 @@ private[cncf] object ScalaToolWorkspaceSnapshot {
       case t: ScalafixPreviewTarget if !metadata.declaration.operation.usesDirectWorkspace => t.semanticDb.fold(Consequence.unit) { semantic =>
         readBoundedC(metadata.binding, semantic.path, 16L * 1024L * 1024L).flatMap { bytes =>
           if (sha256(bytes) != semantic.sha256) Consequence.stateConflict("SemanticDB changed since selection")
-          else if (bytes.size.toLong + target.workspace.files.map(_.bytes.size.toLong).sum > metadata.declaration.limits.workAreaBytes.get)
+          else if (bytes.size.toLong + files.map(_.bytes.size.toLong).sum > metadata.declaration.limits.workAreaBytes.get)
             Consequence.configurationInvalid("SemanticDB and project exceed the admitted WorkArea bound")
           else try {
             val dest = area.root.resolve("project").resolve(semantic.path.value)
@@ -413,6 +748,32 @@ private[cncf] object ScalaToolWorkspaceSnapshot {
 
 /** Collect effects from disk independently of the tool's reported success. */
 private[cncf] object ScalaToolEffects {
+  def observeScoped(target: ScalaToolApplyTarget, operation: ScalaToolOperation,
+    preimages: Vector[ScalaToolSnapshotFile]): ScalaToolEffectReceipt = {
+    val baseline = target.workspace.scoped.get
+    val after = ScalaToolWorkspaceSnapshot.scopedObservationC(target.workspace.binding).toOption
+    val selected = target.authorizedPaths.map(_.value).toSet
+    val beforeOther = baseline.entries.filterNot(e => selected(e.path))
+    val afterOther = after.toVector.flatMap(_.entries).filterNot(e => selected(e.path))
+    val unknown = Vector.newBuilder[ScalaToolUnobservedFile]
+    val changes = preimages.flatMap { old =>
+      val path = WorkspaceRelativePath.parseC(old.path).toOption.get
+      ScalaToolWorkspaceSnapshot.readBoundedC(target.workspace.binding, path, 64L * 1024L * 1024L).toOption match {
+        case Some(bytes) =>
+          val current = ScalaToolSnapshotFile(old.path, bytes, ScalaToolWorkspaceSnapshot.sha256(bytes))
+          Option.when(current.sha256 != old.sha256)(_file_effect(old.path, Some(old), Some(current)))
+        case None =>
+          val absent = target.workspace.binding.resolveRelativeC(path).toOption
+            .exists(actual => Files.notExists(actual, LinkOption.NOFOLLOW_LINKS))
+          if (absent) Some(_file_effect(old.path, Some(old), None))
+          else { unknown += ScalaToolUnobservedFile(path, old.bytes, old.sha256); None }
+      }
+    }
+    val unobserved = unknown.result()
+    new ScalaToolEffectReceipt(target, operation, changes,
+      after.nonEmpty && beforeOther == afterOther && unobserved.isEmpty, target.workspace.binding, unobserved)
+  }
+
   def observe(target: ScalaToolApplyTarget, operation: ScalaToolOperation): ScalaToolEffectReceipt = {
     val prior = target.workspace.files.map(f => f.path -> f).toMap
     ScalaToolWorkspaceSnapshot.inventoryC(target.workspace.binding).toOption match {
@@ -472,7 +833,8 @@ private[cncf] object ScalaToolEffects {
             selected.head.edits.groupBy(_.path).toVector.foldLeft(Option(Vector.empty[(WorkspaceRelativePath, String)])) {
               case (prior, (path, edits)) => for {
                 values <- prior
-                text <- ScalaToolWire.editedText(receipt.target.workspace, path, edits)
+                original <- receipt.changes.find(_.path == path).flatMap(_.originalBytes)
+                text <- ScalaToolWire.editedText(original, edits)
               } yield values :+ (path -> ScalaToolWorkspaceSnapshot.sha256(text.getBytes(UTF_8).toVector))
             }
           }
@@ -580,7 +942,7 @@ private[cncf] object ScalaToolExecutionAdmission {
       d.code.forall(x => x != null && x.length <= 512) && d.severity.forall(x => x >= 1 && x <= 4)
     def _selection_(s: ScalaToolProjectSelection): Boolean = s != null && s.sourceSet != null &&
       s.buildTarget != null && s.buildTarget.nonEmpty && s.buildTarget.length <= 1024 && !s.buildTarget.exists(_.isControl) &&
-      target.workspace.sources.exists(_.path == s.source)
+      target.workspace.sourceOption(s.source).nonEmpty
     if (operation == ScalaToolOperation.ScalafmtEffectivePreview && !target.isInstanceOf[ScalafmtEffectivePreviewTarget])
       return Consequence.argumentPolicyViolation("scalaTool", "scala-tool.execution.intent",
         "direct read-only resolved formatter target", "invalid")
@@ -590,7 +952,7 @@ private[cncf] object ScalaToolExecutionAdmission {
     if (operation.isApplication) return target match {
       case t: ScalaToolApplyTarget if t.tool != null && !t.tool.isInstanceOf[ScalaToolApplyTarget] &&
         t.authorizedPaths != null && t.authorizedPaths.nonEmpty && t.authorizedPaths.size <= 128 &&
-        t.authorizedPaths.distinct == t.authorizedPaths && t.authorizedPaths.forall(p => t.workspace.sources.exists(_.path == p)) &&
+        t.authorizedPaths.distinct == t.authorizedPaths && t.authorizedPaths.forall(p => t.workspace.sourceOption(p).nonEmpty) &&
         t.actionTitle.forall(x => x != null && x.nonEmpty && x.length <= 8192) =>
         val selected = ScalaToolTargets.underlying(t.tool) match {
           case x: MetalsCodeActionsTarget => t.authorizedPaths.contains(x.selection.source)
@@ -607,17 +969,17 @@ private[cncf] object ScalaToolExecutionAdmission {
     }
     val valid = target != null && target.workspace != null && target.profile != null &&
       target.profile.matches("[a-z][a-z0-9-]{0,63}") && ((ScalaToolTargets.underlying(target), operation) match {
-        case (t: ScalaToolBspDiscoveryTarget, ScalaToolOperation.BspTargetDiscovery) => Option(t.source.value).nonEmpty && t.workspace.sources.exists(_.path == t.source)
+        case (t: ScalaToolBspDiscoveryTarget, ScalaToolOperation.BspTargetDiscovery) => Option(t.source.value).nonEmpty && t.workspace.sourceOption(t.source).nonEmpty
         case (t: MetalsCodeActionsTarget, ScalaToolOperation.MetalsCodeActions) => _selection_(t.selection) && _diagnostic_(t.diagnostic) && ScalaToolWire.rangeMatches(t.workspace, t.selection.source, t.diagnostic.range)
         case (t: ScalafixPreviewTarget, ScalaToolOperation.ScalafixPreview) => _selection_(t.selection) && _diagnostic_(t.diagnostic) && ScalaToolWire.rangeMatches(t.workspace, t.selection.source, t.diagnostic.range) &&
           t.rule != null && t.rule.matches("[A-Za-z][A-Za-z0-9.]{0,127}") && t.semanticDb.forall(s =>
             s != null && s.path.value.endsWith(".semanticdb") && s.sha256.matches("[0-9a-f]{64}"))
         case (t: ScalafmtEffectivePreviewTarget, ScalaToolOperation.ScalafmtEffectivePreview) =>
           t.files.nonEmpty && t.files.size <= 128 && t.files.distinct == t.files &&
-          t.files.forall(p => target.workspace.sources.exists(_.path == p)) && ScalafmtResolvedConfiguration.verifyC(t).isSuccess
+          t.files.forall(p => target.workspace.sourceOption(p).nonEmpty) && ScalafmtResolvedConfiguration.verifyC(t).isSuccess
         case (t: ScalafmtPreviewTarget, ScalaToolOperation.ScalafmtPreview) => t.files != null && t.files.nonEmpty &&
-          t.files.size <= 128 && t.files.distinct == t.files && t.files.forall(p => target.workspace.sources.exists(_.path == p)) &&
-          target.workspace.files.exists(_.path == t.configuration.value)
+          t.files.size <= 128 && t.files.distinct == t.files && t.files.forall(p => target.workspace.sourceOption(p).nonEmpty) &&
+          ScalaToolWorkspaceSnapshot.inputBytesC(target.workspace, t.configuration).isSuccess
         case _ => false
       })
     if (valid) Consequence.unit else Consequence.argumentPolicyViolation("scalaTool", "scala-tool.execution.intent",
@@ -626,12 +988,28 @@ private[cncf] object ScalaToolExecutionAdmission {
 
   def resolveC(context: ExecutionContext, target: ScalaToolTarget,
     operation: ScalaToolOperation): Consequence[ResolvedProcessExecution] = for {
-    _ <- validateC(target, operation)
+    _ <- if (target != null && target.workspace != null) Consequence.unit
+      else Consequence.argumentPolicyViolation("scalaTool", "scala-tool.execution.intent", "typed workspace target", "missing")
+    _ <- if (target != null && target.workspace != null && target.workspace.scoped.nonEmpty) {
+      val paths = ScalaToolTargets.underlying(target) match {
+        case t: ScalaToolBspDiscoveryTarget => Vector(t.source)
+        case t: MetalsCodeActionsTarget => Option(t.selection).toVector.map(_.source)
+        case t: ScalafixPreviewTarget => Option(t.selection).toVector.map(_.source)
+        case t: ScalafmtPreviewTarget => Option(t.files).getOrElse(Vector.empty) :+ t.configuration
+        case t: ScalafmtEffectivePreviewTarget => Option(t.files).getOrElse(Vector.empty)
+        case _ => Vector.empty
+      }
+      val selected = paths ++ (target match { case t: ScalaToolApplyTarget => Option(t.authorizedPaths).getOrElse(Vector.empty); case _ => Vector.empty })
+      if (selected.forall(p => Option(p).exists(path => target.workspace.scoped.get.entries.exists(e => e.path == path.value && e.kind == "file"))))
+        Consequence.unit else Consequence.argumentPolicyViolation("workspace", "scala-tool.execution.selected-path",
+          "bound nonlinked project files", "missing or linked")
+    } else Consequence.unit
     workspace <- context.workspaceExecutionAdmissionOption.map(Consequence.success).getOrElse(
       Consequence.serviceUnavailable("Workspace Execution admission is not configured"))
     binding <- workspace.admitC(context.cncfCore.scope, target.workspace.target.workspaceId, WorkspacePermission.Manage)
     _ <- if (binding eq target.workspace.binding) ScalaToolWorkspaceSnapshot.verifyC(target.workspace)
       else Consequence.stateConflict("Scala tool selection belongs to a different physical workspace binding")
+    _ <- validateC(target, operation)
     _ <- ScalaToolTargets.underlying(target) match {
       case t: ScalafmtEffectivePreviewTarget => ScalafmtResolvedConfiguration.verifyC(t)
       case t: ScalafixPreviewTarget => t.semanticDb.fold(Consequence.unit) { semantic =>
@@ -698,7 +1076,8 @@ private[cncf] object ScalaToolProgramDefinition {
     for {
       _ <- if (ruleallowed) Consequence.unit else Consequence.argumentPolicyViolation("rule", "scala-tool.execution.rule",
         "explicit admitted rule and required SemanticDB", "unapproved or missing")
-      input = ScalaToolWire.input(target, declaration).noSpaces.getBytes(UTF_8).toVector
+      input = if (declaration.operation.usesDirectWorkspace) Vector.empty[Byte]
+        else ScalaToolWire.input(target, declaration).noSpaces.getBytes(UTF_8).toVector
     } yield ProcessProgramDefinition.bindPrepared(definition, scalaTool = Some(metadata.copy(target = Some(target), input = input)))
   }
 
@@ -726,13 +1105,23 @@ private[cncf] object ScalaToolWire {
     "severity" -> d.severity.fold(Json.Null)(Json.fromInt))
 
   def input(target: ScalaToolTarget, declaration: ScalaToolRuntimeDeclaration): Json = {
+    val paths = ScalaToolTargets.underlying(target) match {
+      case t: ScalaToolBspDiscoveryTarget => Vector(t.source)
+      case t: MetalsCodeActionsTarget => Vector(t.selection.source)
+      case t: ScalafixPreviewTarget => Vector(t.selection.source)
+      case t: ScalaToolScalafmtTarget => t.files
+      case _ => Vector.empty
+    }
+    val selected = paths ++ (target match { case t: ScalaToolApplyTarget => t.authorizedPaths; case _ => Vector.empty })
+    val sources = if (declaration.operation.usesDirectWorkspace)
+      selected.distinct.flatMap(target.workspace.sourceOption) else target.workspace.sources
     val base = Json.obj("schema" -> Json.fromString("cncf.scala-tool.input.v1"),
       "operation" -> Json.fromString(declaration.operation.wireName),
       "candidate" -> Json.fromString(target.workspace.target.candidate), "digest" -> Json.fromString(target.workspace.digest),
       "originalRoot" -> Json.fromString(target.workspace.binding.workingDirectoryC.toOption.get.toString),
       "tool" -> Json.fromValues((declaration.toolExecutable.toString +: declaration.toolArguments).map(Json.fromString)),
       "bsp" -> Json.fromValues((declaration.bspExecutable.toVector.map(_.toString) ++ declaration.bspArguments).map(Json.fromString)),
-      "sources" -> Json.obj(target.workspace.sources.map(s => s.path.value -> Json.fromString(s.sha256))*),
+      "sources" -> Json.obj(sources.map(s => s.path.value -> Json.fromString(s.sha256))*),
       "maximumBytes" -> Json.fromLong(math.min(declaration.limits.stdoutBytes.get, 4L * 1024L * 1024L)),
       "timeoutMillis" -> Json.fromLong(math.max(1L, declaration.limits.executionTimeoutMillis.get - 2000L)))
     def _project_(selection: ScalaToolProjectSelection, diagnostic: ScalaToolDiagnostic): Json = base.mapObject(_
@@ -755,7 +1144,8 @@ private[cncf] object ScalaToolWire {
         .add("configurationSha256", Json.fromString(t.configuration.sha256)))
       case t: ScalafmtPreviewTarget => base.mapObject(_.add("files", Json.fromValues(t.files.map(p => Json.fromString(p.value))))
         .add("configuration", Json.fromString(t.configuration.value))
-        .add("configurationSha256", Json.fromString(t.workspace.files.find(_.path == t.configuration.value).get.sha256)))
+        .add("configurationSha256", Json.fromString(ScalaToolWorkspaceSnapshot.sha256(
+          ScalaToolWorkspaceSnapshot.inputBytesC(t.workspace, t.configuration).toOption.get))))
       case _ => throw new IllegalArgumentException("Unsupported nested Scala tool target")
     }
     application.fold(prepared)(a => prepared.mapObject(_.add("apply", Json.fromBoolean(true))
@@ -806,7 +1196,7 @@ private[cncf] object ScalaToolWire {
         case t: ScalafixPreviewTarget => actions.isEmpty && files.forall(_.path == t.selection.source) &&
           rule.contains(t.rule) && config.isEmpty && (disposition != ScalaToolDisposition.Proposed || files.exists(_.proposedText.nonEmpty))
         case t: ScalafmtPreviewTarget => actions.isEmpty && rule.isEmpty &&
-          config.contains(t.workspace.files.find(_.path == t.configuration.value).get.sha256) &&
+          config == ScalaToolWorkspaceSnapshot.inputBytesC(t.workspace, t.configuration).toOption.map(ScalaToolWorkspaceSnapshot.sha256) &&
           (if (files.nonEmpty) files.map(_.path) == t.files else !Set(ScalaToolDisposition.Proposed, ScalaToolDisposition.Empty).contains(disposition)) &&
           (disposition != ScalaToolDisposition.Proposed || files.exists(_.disposition == "changed"))
         case _ => false
@@ -863,7 +1253,7 @@ private[cncf] object ScalaToolWire {
     decoded <- _sequence(edits.map { edit => for {
       _ <- Option.when(edit.asObject.exists(_.keys.toSet == Set("path", "sourceSha256", "range", "newText")))(())
       path <- edit.hcursor.get[String]("path").toOption.flatMap(WorkspaceRelativePath.parseC(_).toOption)
-      hash <- edit.hcursor.get[String]("sourceSha256").toOption.filter(h => reference.sources.exists(s => s.path == path && s.sha256 == h))
+      hash <- edit.hcursor.get[String]("sourceSha256").toOption.filter(h => reference.sourceOption(path).exists(_.sha256 == h))
       rangejson <- edit.hcursor.downField("range").focus
       range <- _range(rangejson)
       _ <- _offsets(reference, path, range)
@@ -881,9 +1271,12 @@ private[cncf] object ScalaToolWire {
     _offsets(reference, path, range).nonEmpty
 
   def editedText(reference: ScalaToolWorkspaceReference, path: WorkspaceRelativePath,
-    edits: Vector[ScalaToolTextEdit]): Option[String] = try {
-    val text = UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(reference.files.find(_.path == path.value).get.bytes.toArray)).toString
-    val offsets = edits.map(edit => _offsets(reference, path, edit.range).map { case (start, end) => (start, end, edit.newText) })
+    edits: Vector[ScalaToolTextEdit]): Option[String] =
+    ScalaToolWorkspaceSnapshot.inputBytesC(reference, path).toOption.flatMap(editedText(_, edits))
+
+  def editedText(original: Vector[Byte], edits: Vector[ScalaToolTextEdit]): Option[String] = try {
+    val text = UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(original.toArray)).toString
+    val offsets = edits.map(edit => _offsetsText(text, edit.range).map { case (start, end) => (start, end, edit.newText) })
     _sequence(offsets).map(_.sortBy(_._1).reverse.foldLeft(text) { case (current, (start, end, value)) =>
       current.substring(0, start) + value + current.substring(end)
     })
@@ -891,7 +1284,12 @@ private[cncf] object ScalaToolWire {
 
   private def _offsets(reference: ScalaToolWorkspaceReference, path: WorkspaceRelativePath,
     range: ScalaToolRange): Option[(Int, Int)] = try {
-    val text = UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(reference.files.find(_.path == path.value).get.bytes.toArray)).toString
+    val bytes = ScalaToolWorkspaceSnapshot.inputBytesC(reference, path).toOption.get
+    val text = UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes.toArray)).toString
+    _offsetsText(text, range)
+  } catch { case NonFatal(_) => None }
+
+  private def _offsetsText(text: String, range: ScalaToolRange): Option[(Int, Int)] = try {
     val lines = text.split("\n", -1).toVector
     def _offset_(position: ScalaToolPosition): Option[Int] = lines.lift(position.line).flatMap { raw =>
       val line = raw.stripSuffix("\r")
@@ -905,7 +1303,7 @@ private[cncf] object ScalaToolWire {
   private def _file(reference: ScalaToolWorkspaceReference, json: Json): Option[ScalaToolFilePreview] = for {
     _ <- Option.when(json.asObject.exists(_.keys.toSet == Set("path", "sourceSha256", "disposition", "proposedText")))(())
     path <- json.hcursor.get[String]("path").toOption.flatMap(WorkspaceRelativePath.parseC(_).toOption)
-    hash <- json.hcursor.get[String]("sourceSha256").toOption.filter(h => reference.sources.exists(s => s.path == path && s.sha256 == h))
+    hash <- json.hcursor.get[String]("sourceSha256").toOption.filter(h => reference.sourceOption(path).exists(_.sha256 == h))
     status <- json.hcursor.get[String]("disposition").toOption.filter(Set("changed", "unchanged", "excluded", "parse-error"))
     text <- json.hcursor.get[Option[String]]("proposedText").toOption
     _ <- Option.when((status == "changed" && text.exists(t => ScalaToolWorkspaceSnapshot.sha256(t.getBytes(UTF_8).toVector) != hash)) ||
@@ -1585,6 +1983,22 @@ private[cncf] object ScalaToolApplication {
       case value: ScalaToolApplyTarget => Some(value)
       case _ => None
     } else None
+    val scopedPreimages = application.filter(_.workspace.scoped.nonEmpty).map { selected =>
+      selected.authorizedPaths.foldLeft(Consequence.success(Vector.empty[ScalaToolSnapshotFile])) { (prior, path) => for {
+        files <- prior
+        bytes <- ScalaToolWorkspaceSnapshot.inputBytesC(selected.workspace, path)
+        _ <- if (files.map(_.bytes.size.toLong).sum + bytes.size <= 64L * 1024L * 1024L) Consequence.unit
+          else Consequence.argumentPolicyViolation("workspace", "scala-tool.execution.preimage-limit",
+            "bounded authorized source preimages", "exceeded")
+      } yield files :+ ScalaToolSnapshotFile(path.value, bytes, ScalaToolWorkspaceSnapshot.sha256(bytes)) }.flatMap { files =>
+        ScalaToolWorkspaceSnapshot.verifyC(selected.workspace).map(_ => files)
+      }
+    }
+    scopedPreimages match {
+      case Some(Consequence.Failure(c)) =>
+        return Consequence.success(ScalaToolExecutionAttempt.AdmissionRejected(target, operation, c))
+      case _ => ()
+    }
     var discovery = Option.empty[ScalaToolBspDiscoveryObservation]
     val receipts = scala.collection.mutable.ArrayBuffer.empty[ProcessExecutionResult]
     var protocolfailure = Option.empty[Conclusion]
@@ -1596,7 +2010,7 @@ private[cncf] object ScalaToolApplication {
     var formatterversion = Option.empty[String]
     val formatterdigest = ScalaToolTargets.underlying(target) match {
       case value: ScalafmtEffectivePreviewTarget => Some(value.configuration.sha256)
-      case value: ScalafmtPreviewTarget => value.workspace.files.find(_.path == value.configuration.value).map(_.sha256)
+      case value: ScalafmtPreviewTarget => ScalaToolWorkspaceSnapshot.inputBytesC(value.workspace, value.configuration).toOption.map(ScalaToolWorkspaceSnapshot.sha256)
       case _ => None
     }
     var temporaryconfiguration = Option.empty[Path]
@@ -1650,7 +2064,7 @@ private[cncf] object ScalaToolApplication {
     }
     def _source_(path: WorkspaceRelativePath): String = {
       val bytes = _take(ScalaToolWorkspaceSnapshot.readBoundedC(metadata.binding, path, 64L * 1024L * 1024L))
-      if (!target.workspace.sources.exists(s => s.path == path && s.sha256 == ScalaToolWorkspaceSnapshot.sha256(bytes))) _stop("stale-source")
+      if (!target.workspace.sourceOption(path).exists(_.sha256 == ScalaToolWorkspaceSnapshot.sha256(bytes))) _stop("stale-source")
       UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes.toArray)).toString
     }
     def _local_(uri: String): Path =
@@ -1658,7 +2072,13 @@ private[cncf] object ScalaToolApplication {
     def _name_(uri: String): WorkspaceRelativePath = {
       val path = _local_(uri)
       val name = _take(WorkspaceRelativePath.parseC(root.relativize(path).iterator().asScala.mkString("/")))
-      if (!target.workspace.sources.exists(_.path == name)) _stop("unselected-edit-source")
+      val allowed = application.map(_.authorizedPaths).getOrElse(ScalaToolTargets.underlying(target) match {
+        case t: MetalsCodeActionsTarget => Vector(t.selection.source)
+        case t: ScalafixPreviewTarget => Vector(t.selection.source)
+        case t: ScalaToolScalafmtTarget => t.files
+        case _ => Vector.empty
+      })
+      if (!allowed.contains(name) || target.workspace.sourceOption(name).isEmpty) _stop("unselected-edit-source")
       name
     }
     def _write_(path: WorkspaceRelativePath, text: String): Unit = {
@@ -1676,7 +2096,7 @@ private[cncf] object ScalaToolApplication {
         }
         val after = Files.readAttributes(actual, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
         if (!before.isRegularFile || before.fileKey != after.fileKey ||
-          !target.workspace.sources.exists(s => s.path == path && s.sha256 == ScalaToolWorkspaceSnapshot.sha256(bytes.toByteArray.toVector)))
+          !target.workspace.sourceOption(path).exists(_.sha256 == ScalaToolWorkspaceSnapshot.sha256(bytes.toByteArray.toVector)))
           _stop("source-changed-before-apply")
         _take(metadata.binding.resolveRelativeC(path))
         channel.position(0)
@@ -1761,19 +2181,19 @@ private[cncf] object ScalaToolApplication {
       }
       retained.foreach { value =>
         if (!(value.target.workspace eq target.workspace) || value.source.path != selection.source ||
-          value.sourceUri != sourceuri || !target.workspace.sources.contains(value.source) || value.evidence != selected)
+          value.sourceUri != sourceuri || !target.workspace.sourceOption(value.source.path).contains(value.source) || value.evidence != selected)
           _stop("stale-bsp-target-selection", ScalaToolDisposition.Ineligible)
       }
       _take(ScalaToolWorkspaceSnapshot.verifyC(target.workspace))
       inputevidence = Some(ScalaToolDirectInputEvidence(target.workspace.target, root.toString,
-        target.workspace.digest, target.workspace.sources.find(_.path == selection.source).get, sourceuri, selected))
+        target.workspace.digest, target.workspace.sourceOption(selection.source).get, sourceuri, selected))
       ScalaToolProjectEvidence(root.toString, selected.buildTargetUri, sourceuri, sourceuri,
         selected.sourceSet, selected.scalaVersion, selected.compilerOptions, selected.classpath)
     }
     def _discover_(selected: ScalaToolBspDiscoveryTarget): ScalaToolObservation = {
       val candidates = _targets_(selected.source)
       _take(ScalaToolWorkspaceSnapshot.verifyC(selected.workspace))
-      val source = selected.workspace.sources.find(_.path == selected.source).get
+      val source = selected.workspace.sourceOption(selected.source).get
       val sourceuri = root.resolve(selected.source.value).toRealPath().toUri.toString
       val disposition = if (candidates.isEmpty) ScalaToolBspDiscoveryDisposition.Absent
         else if (candidates.size == 1) ScalaToolBspDiscoveryDisposition.Unique else ScalaToolBspDiscoveryDisposition.Ambiguous
@@ -1811,7 +2231,7 @@ private[cncf] object ScalaToolApplication {
         val name = _name_(uri)
         _source_(name)
         edits.asArray.getOrElse(_stop("invalid-text-edits")).map { edit =>
-          _obj("path" -> _string(name.value), "sourceSha256" -> _string(target.workspace.sources.find(_.path == name).get.sha256),
+          _obj("path" -> _string(name.value), "sourceSha256" -> _string(target.workspace.sourceOption(name).get.sha256),
             "range" -> edit.hcursor.downField("range").focus.getOrElse(_stop("missing-edit-range")), "newText" -> _string(_text(edit, "newText")))
         }
       }
@@ -2008,7 +2428,7 @@ private[cncf] object ScalaToolApplication {
       val changed = text != original
       ScalaToolObservation(if (changed) ScalaToolDisposition.Proposed else ScalaToolDisposition.Empty, "direct-scalafix",
         Some(version), project, files = Vector(ScalaToolFilePreview(selection.selection.source,
-          if (changed) "changed" else "unchanged", target.workspace.sources.find(_.path == selection.selection.source).get.sha256,
+          if (changed) "changed" else "unchanged", target.workspace.sourceOption(selection.selection.source).get.sha256,
           Option.when(changed)(text))), rule = Some(selection.rule))
     }
     def _format_(selection: ScalaToolScalafmtTarget): ScalaToolObservation = {
@@ -2068,7 +2488,7 @@ private[cncf] object ScalaToolApplication {
           formatterlines.headOption.contains(nofiles) && formatterlines.drop(1).forall(line => line.startsWith("\tat ") || line.isEmpty)
         val parseerror = native.termination == ProcessExecutionTermination.Exited(2) && output.isEmpty &&
           errlines.exists(line => line.startsWith(root.resolve(path.value).toString + ":") && line.contains("error: [dialect "))
-        val hash = target.workspace.sources.find(_.path == path).get.sha256
+        val hash = target.workspace.sourceOption(path).get.sha256
         if (excluded) ScalaToolFilePreview(path, "excluded", hash, None)
         else if (parseerror) ScalaToolFilePreview(path, "parse-error", hash, None)
         else {
@@ -2140,7 +2560,7 @@ private[cncf] object ScalaToolApplication {
     if (operation == ScalaToolOperation.BspTargetDiscovery) {
       val selected = target.asInstanceOf[ScalaToolBspDiscoveryTarget]
       val unchanged = ScalaToolWorkspaceSnapshot.verifyC(selected.workspace).isSuccess
-      val source = selected.workspace.sources.find(_.path == selected.source).get
+      val source = selected.workspace.sourceOption(selected.source).get
       val disposition = if (!unchanged) ScalaToolBspDiscoveryDisposition.Stale
         else if (executionuncertain || receipts.exists(_.termination == ProcessExecutionTermination.TerminationUnconfirmed)) ScalaToolBspDiscoveryDisposition.Unverified
         else observed.disposition match {
@@ -2161,7 +2581,10 @@ private[cncf] object ScalaToolApplication {
         receipts.last, observed.copy(reason = detail.reason), detail, receipts.toVector, failures.reduceOption(_ ++ _))))
     }
     val applytarget = application.get
-    val effects = ScalaToolEffects.observe(applytarget, operation)
+    val effects = scopedPreimages.flatMap(_.toOption) match {
+      case Some(preimages) => ScalaToolEffects.observeScoped(applytarget, operation, preimages)
+      case None => ScalaToolEffects.observe(applytarget, operation)
+    }
     val finaleffects = if (executionuncertain || receipts.exists(_.termination == ProcessExecutionTermination.TerminationUnconfirmed)) {
       new ScalaToolEffectReceipt(applytarget, operation, effects.changes, false, effects.binding, effects.unobservedFiles)
     } else {

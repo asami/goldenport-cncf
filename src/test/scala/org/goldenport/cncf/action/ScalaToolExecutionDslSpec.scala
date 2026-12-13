@@ -108,15 +108,17 @@ final class ScalaToolExecutionDslSpec extends AnyWordSpec with Matchers with Giv
         When("the old input is reused after a change")
         fixture.evaluate(UnitOfWorkOp.ScalaToolExecAttempt(application, ScalaToolOperation.ScalafmtApply)) shouldBe a[ScalaToolExecutionAttempt.AdmissionRejected]
         fixture.evaluate(UnitOfWorkOp.ScalaToolRestore(applied.effectReceipt.get)).disposition shouldBe ScalaToolRestorationDisposition.Restored
+        ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe false
         When("the input pins a different engine than the provisioned CLI")
-        val mismatching = ScalafmtResolvedConfiguration.createC(reference, selected, "version=3.8.3\n".getBytes(UTF_8).toVector).toOption.get
-        val refused = _observed(fixture.evaluate(UnitOfWorkOp.ScalaToolExecAttempt(target.copy(configuration = mismatching), ScalaToolOperation.ScalafmtEffectivePreview)))
+        val restoredReference = fixture.evaluate(UnitOfWorkOp.ScalaToolBind(ScalaToolWorkspaceTarget(fixture.workspaceId, "resolved-candidate")))
+        val mismatching = ScalafmtResolvedConfiguration.createC(restoredReference, selected, "version=3.8.3\n".getBytes(UTF_8).toVector).toOption.get
+        val refused = _observed(fixture.evaluate(UnitOfWorkOp.ScalaToolExecAttempt(target.copy(workspace = restoredReference, configuration = mismatching), ScalaToolOperation.ScalafmtEffectivePreview)))
         Then("the actual version-only invocation is retained and no source operation follows")
         refused.observation.disposition shouldBe ScalaToolDisposition.Unavailable
         refused.observation.engineVersion shouldBe Some("3.8.6")
         refused.observation.configurationSha256 shouldBe Some(mismatching.sha256)
         refused.processReceipts.size shouldBe 1
-        ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe true
+        ScalaToolWorkspaceSnapshot.verifyC(restoredReference).isSuccess shouldBe true
       } finally fixture.close()
     }
 
@@ -826,9 +828,9 @@ final class ScalaToolExecutionDslSpec extends AnyWordSpec with Matchers with Giv
           Vector(10.toByte, document.size.toByte) ++ document
         }
         Files.createDirectories(fixture.root.resolve(semanticpath.value).getParent)
-        val reference = fixture.evaluate(UnitOfWorkOp.ScalaToolBind(ScalaToolWorkspaceTarget(fixture.workspaceId, "semantic-candidate")))
         def _execute_(bytes: Vector[Byte]): ScalaToolExecutionResult = {
           Files.write(fixture.root.resolve(semanticpath.value), bytes.toArray)
+          val reference = fixture.evaluate(UnitOfWorkOp.ScalaToolBind(ScalaToolWorkspaceTarget(fixture.workspaceId, "semantic-candidate")))
           val semantic = ScalaToolSemanticDb(semanticpath, ScalaToolWorkspaceSnapshot.sha256(bytes))
           val target = ScalaToolApplyTarget(ScalafixPreviewTarget(reference, "local",
             ScalaToolProjectSelection(path, "main", ScalaToolSourceSet.Main), _diagnostic, "SemanticRule", Some(semantic)), Vector(path))
@@ -901,6 +903,109 @@ final class ScalaToolExecutionDslSpec extends AnyWordSpec with Matchers with Giv
     }
   }
 
+  "Direct worktree qualification" should {
+    if (sys.env.contains("CNCF_SCALA_TOOL_DIRECT_SCOPE_FIXTURE")) {
+    "bind the large worktree and discover its main source through the admitted BSP" in {
+      val location = sys.env("CNCF_SCALA_TOOL_DIRECT_SCOPE_FIXTURE")
+        val fixture = new ScalaToolApplicationFixture("large-worktree", Some(Paths.get(location)))
+        var primary = Option.empty[Throwable]
+        val effects = scala.collection.mutable.ArrayBuffer.empty[ScalaToolEffectReceipt]
+        try {
+          val (bytes, links) = fixture.worktreeShape
+          withClue(s"large worktree bytes=$bytes nested links=$links: ") {
+            bytes should be > (64L * 1024L * 1024L)
+            links should be > 0
+          }
+          fixture.requireProvisionedMetaBuild()
+          val other = fixture.reference(1)
+          val reference = fixture.reference(0)
+          val failedCompile = fixture.failedCompileEvidence()
+          withClue(s"failed Compile evidence=$failedCompile: ") {
+            failedCompile.disposition shouldBe SbtCompilerEvidenceDisposition.Authoritative
+            failedCompile.candidateDigest shouldBe reference.digest
+          }
+          val source = fixture.path("mainSource")
+          val sourceFile = fixture.physicalSource(source)
+          val diagnostic = failedCompile.diagnostics.filter(d => d.source.path == sourceFile.toString &&
+            d.message == fixture.diagnostic.message)
+          diagnostic.size shouldBe 1
+          diagnostic.head.source.sha256 shouldBe ScalaToolWorkspaceSnapshot.sha256(fixture.readBytes(source))
+          val target = ScalaToolBspDiscoveryTarget(reference, fixture.profile, source)
+          val result = fixture.observed(fixture.run(UnitOfWorkOp.ScalaToolExecAttempt(target, ScalaToolOperation.BspTargetDiscovery)))
+          val discovery = result.targetDiscovery.get
+          withClue(s"BSP discovery=$discovery receipts=${result.processReceipts}: ") {
+            discovery.disposition shouldBe ScalaToolBspDiscoveryDisposition.Unique
+          }
+          discovery.source.path shouldBe source
+          discovery.selection should not be empty
+          discovery.selection.get.target.workspace.digest shouldBe failedCompile.candidateDigest
+          discovery.selection.get.source.sha256 shouldBe diagnostic.head.source.sha256
+          result.processReceipts.map(_.termination).distinct shouldBe Vector(ProcessExecutionTermination.Exited(0))
+          ScalaToolWorkspaceSnapshot.verifyC(other).isSuccess shouldBe true
+          val metals = discovery.selection.get.metalsTargetC(fixture.diagnostic).toOption.get
+          val action = ScalaToolApplyTarget(metals, Vector(source), fixture.optionalText("metalsActionTitle"))
+          action.actionTitle should not be empty
+          def _metalsAttempt_(): ScalaToolExecutionResult = {
+            val result = fixture.observed(fixture.run(UnitOfWorkOp.ScalaToolExecAttempt(action, ScalaToolOperation.MetalsApply)))
+            result.effectReceipt.foreach(effects += _)
+            result
+          }
+          var fixed = _metalsAttempt_()
+          var attempts = 1
+          def _safeToRetry_(result: ScalaToolExecutionResult): Boolean =
+            result.observation.disposition == ScalaToolDisposition.Unavailable &&
+              result.observation.reason == "action-selection-ambiguous-or-missing" &&
+              result.processReceipts.nonEmpty &&
+              result.processReceipts.forall(_.termination == ProcessExecutionTermination.Exited(0)) &&
+              result.protocolFailure.isEmpty &&
+              result.effectReceipt.exists(receipt => receipt.complete && receipt.changes.isEmpty) &&
+              ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess
+          while (attempts < 3 && _safeToRetry_(fixed)) {
+            fixed = _metalsAttempt_()
+            attempts += 1
+          }
+          withClue(s"Metals observation=${fixed.observation} receipts=${fixed.processReceipts}: ") {
+            fixed.observation.disposition shouldBe ScalaToolDisposition.Proposed
+            fixed.observation.actions.count(_.title == action.actionTitle.get) shouldBe 1
+          }
+          fixed.effectReceipt.get.complete shouldBe true
+          fixed.effectReceipt.get.changes.map(_.path) shouldBe Vector(source)
+          fixture.validate(SbtOperation.Compile, effects.toVector)
+          val semanticpath = fixture.semanticDbPath
+          val semantic = ScalaToolSemanticDb(semanticpath, ScalaToolWorkspaceSnapshot.sha256(fixture.readBytes(semanticpath)))
+          val fixsource = fixture.path("semanticSource")
+          val fixdiagnostic = ScalaToolDiagnostic(ScalaToolRange(
+            ScalaToolPosition(fixture.int("semanticDiagnosticLine", 0), fixture.int("semanticDiagnosticStart", 0)),
+            ScalaToolPosition(fixture.int("semanticDiagnosticLine", 0), fixture.int("semanticDiagnosticEnd", 0))),
+            fixture.text("semanticDiagnosticMessage"))
+          val fixtarget = ScalaToolApplyTarget(ScalafixPreviewTarget(fixture.reference(0), fixture.profile,
+            ScalaToolProjectSelection(fixsource, fixture.text("mainTarget"), ScalaToolSourceSet.Main),
+            fixdiagnostic, fixture.text("scalafixRule"), Some(semantic)), Vector(fixsource))
+          val fix = fixture.observed(fixture.run(UnitOfWorkOp.ScalaToolExecAttempt(fixtarget, ScalaToolOperation.ScalafixApply)))
+          fix.effectReceipt.foreach(effects += _)
+          withClue(s"Scalafix observation=${fix.observation} receipts=${fix.processReceipts}: ") {
+            fix.observation.disposition shouldBe ScalaToolDisposition.Proposed
+          }
+          fix.observation.rule shouldBe Some(fixture.text("scalafixRule"))
+          val files = Vector(fixture.path("formatEligible"), fixture.path("formatExcluded"))
+          val formatter = ScalaToolApplyTarget(ScalafmtPreviewTarget(fixture.reference(0), fixture.profile,
+            files, fixture.path("formatterConfig")), files)
+          val formatted = fixture.observed(fixture.run(UnitOfWorkOp.ScalaToolExecAttempt(formatter, ScalaToolOperation.ScalafmtApply)))
+          formatted.effectReceipt.foreach(effects += _)
+          withClue(s"Scalafmt observation=${formatted.observation} receipts=${formatted.processReceipts}: ") {
+            formatted.observation.files.map(_.disposition) shouldBe Vector("changed", "excluded")
+          }
+          fixture.validate(SbtOperation.Compile, effects.toVector)
+          ScalaToolWorkspaceSnapshot.verifyC(other).isSuccess shouldBe true
+        } catch { case NonFatal(e) => primary = Some(e); throw e }
+        finally ScalaToolFixtureCleanup.complete(primary, effects.reverseIterator.map(receipt => () => {
+          val restored = fixture.run(UnitOfWorkOp.ScalaToolRestore(receipt))
+          require(Set(ScalaToolRestorationDisposition.Restored, ScalaToolRestorationDisposition.NoChange).contains(restored.disposition))
+          ()
+        }).toVector :+ (() => fixture.close()))
+    }
+    }
+  }
 }
 
 private final class ScalaToolDslBehavior(val behaviorCore: Behavior.Core) extends Behavior {
@@ -1502,6 +1607,8 @@ private final class ScalaToolApplicationFixture(name: String, fixturePath: Optio
     ScalaToolSemanticDb(WorkspaceRelativePath.parseC(value.get[String]("path").toOption.get).toOption.get,
       value.get[String]("sha256").toOption.get)
   }
+  def semanticDbPath: WorkspaceRelativePath =
+    WorkspaceRelativePath.parseC(_fixture.downField("semanticDb").get[String]("path").toOption.get).toOption.get
   private val _plan_path = Paths.get(text("plan"))
   require(_plan_path.isAbsolute)
   private val _plan = RuntimeProcessExecutionPlanCodec.decode(org.goldenport.configuration.ConfigurationValue.StringValue(
@@ -1512,7 +1619,10 @@ private final class ScalaToolApplicationFixture(name: String, fixturePath: Optio
   _ids.foreach { id =>
     val root = _plan.workspaceAdmissionOption.get.bindingC(id).toOption.get.workingDirectoryC.toOption.get
     require(root.startsWith(_target_root) && Files.readString(root.resolve(".cncf-scala-tool-fixture")).trim == "CNCF-P34-HARMLESS")
-    require(Files.isRegularFile(root.resolve(".git"))) // actual Git worktree marker; linkage is retained by fixture provisioning.
+    val git = root.resolve(".git")
+    val nofollow = java.nio.file.LinkOption.NOFOLLOW_LINKS
+    require(Files.isRegularFile(git, nofollow) ||
+      (Files.isDirectory(git, nofollow) && Files.isRegularFile(git.resolve("index"), nofollow)))
   }
   private val _base = Files.createTempDirectory(Files.createDirectories(Paths.get("target", "scala-tool-apply-live-spec").toAbsolutePath), name + "-")
   private val _driver = new LocalProcessExecutionDriver()
@@ -1529,8 +1639,43 @@ private final class ScalaToolApplicationFixture(name: String, fixturePath: Optio
   private val _context = _execution.withScope(Component.Context(_owner.name, _runtime, _component, ComponentOrigin.Unknown)
     .createChildScope(ScopeKind.Service, "qualification").createChildScope(ScopeKind.Action, "application"))
   def reference(index: Int): ScalaToolWorkspaceReference = run(UnitOfWorkOp.ScalaToolBind(ScalaToolWorkspaceTarget(_ids(index), "retained-live-source")))
+  private def _root: Path = _plan.workspaceAdmissionOption.get.bindingC(_ids.head).toOption.get.workingDirectoryC.toOption.get
+  def requireProvisionedMetaBuild(): Unit = {
+    val directory = _root.resolve("project/project/project")
+    require(Files.isDirectory(directory, java.nio.file.LinkOption.NOFOLLOW_LINKS) &&
+      directory.toRealPath().startsWith(_root.toRealPath()),
+      "Prepare the harmless fixture meta-build directory project/project/project before qualification")
+  }
+  def physicalSource(path: WorkspaceRelativePath): Path =
+    _plan.workspaceAdmissionOption.get.bindingC(_ids.head).toOption.get.resolveRelativeC(path).toOption.get.toRealPath()
+  def worktreeShape: (Long, Int) = {
+    val root = _plan.workspaceAdmissionOption.get.bindingC(_ids.head).toOption.get.workingDirectoryC.toOption.get
+    Using.resource(Files.walk(root)) { paths =>
+      paths.iterator().asScala.foldLeft((0L, 0)) { case ((bytes, links), path) =>
+        if (Files.isSymbolicLink(path)) (bytes, links + (if (root.relativize(path).getNameCount > 1) 1 else 0))
+        else if (Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) (bytes + Files.size(path), links)
+        else (bytes, links)
+      }
+    }
+  }
   def readBytes(path: WorkspaceRelativePath): Vector[Byte] = ScalaToolWorkspaceSnapshot.readBoundedC(
     _plan.workspaceAdmissionOption.get.bindingC(_ids.head).toOption.get, path, 65536).toOption.get
+  def failedCompileEvidence(): SbtCompilerEvidence = {
+    run(UnitOfWorkOp.SbtExecAttempt(SbtTarget(_ids.head).copy(compilerEvidenceRequested = true), SbtOperation.Compile)) match {
+      case SbtExecutionAttempt.Observed(result) =>
+        val native = result.processResult
+        val evidence = result.compilerEvidence.getOrElse(throw new IllegalStateException("Failed Compile omitted compiler evidence"))
+        _receipts += Json.obj("validationOperation" -> Json.fromString("failed-Compile-with-compiler-evidence"),
+          "outcome" -> Json.fromString(result.outcome.toString), "termination" -> Json.fromString(native.termination.toString),
+          "stdoutBase64" -> Json.fromString(java.util.Base64.getEncoder.encodeToString(native.stdout.content.toArray)),
+          "stderrBase64" -> Json.fromString(java.util.Base64.getEncoder.encodeToString(native.stderr.content.toArray)),
+          "stdoutTruncated" -> Json.fromBoolean(native.stdout.truncated), "stderrTruncated" -> Json.fromBoolean(native.stderr.truncated),
+          "compilerEvidence" -> io.circe.parser.parse(SbtCompilerEvidence.encode(evidence)).toOption.get)
+        require(result.outcome.isInstanceOf[SbtExecutionOutcome.Failed], "Expected actual failed Compile")
+        evidence
+      case other => throw new IllegalStateException("Failed Compile did not yield a native result: " + other)
+    }
+  }
   def run[A](operation: UnitOfWorkOp[A]): A = {
     val uow = new UnitOfWork(_context)
     val result = try new UnitOfWorkInterpreter(uow).interpret(operation) finally uow.dispose()
