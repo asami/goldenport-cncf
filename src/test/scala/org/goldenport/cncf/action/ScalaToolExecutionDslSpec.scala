@@ -1,6 +1,6 @@
 /**
  * @since   Dec. 11, 2026
- * @version Dec. 12, 2026
+ * @version Dec. 14, 2026
  */
 package org.goldenport.cncf.action
 
@@ -917,9 +917,20 @@ final class ScalaToolExecutionDslSpec extends AnyWordSpec with Matchers with Giv
             links should be > 0
           }
           fixture.requireProvisionedMetaBuild()
+          val streams = fixture.moduleStreamPaths
+          if (streams.nonEmpty) {
+            fixture.failedCompileEvidence() // warm the real sbt outputs before candidate binding
+            val warmTarget = ScalaToolBspDiscoveryTarget(fixture.reference(0), fixture.profile, fixture.path("mainSource"))
+            val warm = fixture.observed(fixture.run(UnitOfWorkOp.ScalaToolExecAttempt(warmTarget, ScalaToolOperation.BspTargetDiscovery)))
+            require(warm.processReceipts.nonEmpty && warm.processReceipts.forall(_.termination == ProcessExecutionTermination.Exited(0)),
+              "Warm BSP must actually terminate successfully")
+            fixture.awaitFixtureSbtIdle("warm-bsp", warm)
+          }
           val other = fixture.reference(1)
           val reference = fixture.reference(0)
+          val compileScopeBefore = fixture.scopedObservation()
           val failedCompile = fixture.failedCompileEvidence()
+          fixture.recordScopedChanges("failed-compile", compileScopeBefore, fixture.scopedObservation())
           withClue(s"failed Compile evidence=$failedCompile: ") {
             failedCompile.disposition shouldBe SbtCompilerEvidenceDisposition.Authoritative
             failedCompile.candidateDigest shouldBe reference.digest
@@ -931,7 +942,15 @@ final class ScalaToolExecutionDslSpec extends AnyWordSpec with Matchers with Giv
           diagnostic.size shouldBe 1
           diagnostic.head.source.sha256 shouldBe ScalaToolWorkspaceSnapshot.sha256(fixture.readBytes(source))
           val target = ScalaToolBspDiscoveryTarget(reference, fixture.profile, source)
+          withClue("candidate remains valid before BSP discovery: ") {
+            ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe true
+          }
+          val beforeStreams = fixture.moduleStreamObservations(streams)
+          val bspScopeBefore = fixture.scopedObservation()
           val result = fixture.observed(fixture.run(UnitOfWorkOp.ScalaToolExecAttempt(target, ScalaToolOperation.BspTargetDiscovery)))
+          val afterStreams = fixture.moduleStreamObservations(streams)
+          fixture.recordScopedChanges("bsp-discovery", bspScopeBefore, fixture.scopedObservation())
+          if (streams.nonEmpty) fixture.recordModuleStreamObservations(beforeStreams, afterStreams)
           val discovery = result.targetDiscovery.get
           withClue(s"BSP discovery=$discovery receipts=${result.processReceipts}: ") {
             discovery.disposition shouldBe ScalaToolBspDiscoveryDisposition.Unique
@@ -941,10 +960,12 @@ final class ScalaToolExecutionDslSpec extends AnyWordSpec with Matchers with Giv
           discovery.selection.get.target.workspace.digest shouldBe failedCompile.candidateDigest
           discovery.selection.get.source.sha256 shouldBe diagnostic.head.source.sha256
           result.processReceipts.map(_.termination).distinct shouldBe Vector(ProcessExecutionTermination.Exited(0))
+          if (streams.nonEmpty) fixture.awaitFixtureSbtIdle("counted-bsp", result)
           ScalaToolWorkspaceSnapshot.verifyC(other).isSuccess shouldBe true
           val metals = discovery.selection.get.metalsTargetC(fixture.diagnostic).toOption.get
           val action = ScalaToolApplyTarget(metals, Vector(source), fixture.optionalText("metalsActionTitle"))
           action.actionTitle should not be empty
+          if (streams.nonEmpty) fixture.provisionMetalsChoice(action)
           def _metalsAttempt_(): ScalaToolExecutionResult = {
             val result = fixture.observed(fixture.run(UnitOfWorkOp.ScalaToolExecAttempt(action, ScalaToolOperation.MetalsApply)))
             result.effectReceipt.foreach(effects += _)
@@ -1596,6 +1617,65 @@ private final class ScalaToolApplicationFixture(name: String, fixturePath: Optio
   private val _fixture = io.circe.parser.parse(Files.readString(_fixture_path)).toOption.get.hcursor
   def text(field: String): String = _fixture.get[String](field).toOption.get
   def optionalText(field: String): Option[String] = _fixture.get[Option[String]](field).toOption.flatten
+  def moduleStreamPaths: Vector[String] = _fixture.get[Option[Vector[String]]]("moduleStreamPaths").toOption.flatten.getOrElse(Vector.empty)
+  def moduleStreamObservations(paths: Vector[String]): Vector[Json] = paths.map { name =>
+    val relative = WorkspaceRelativePath.parseC(name).toOption.get
+    val root = _root.toRealPath()
+    val path = root.resolve(relative.value).normalize()
+    val nofollow = java.nio.file.LinkOption.NOFOLLOW_LINKS
+    require(path.startsWith(root))
+    val components = Paths.get(relative.value).iterator().asScala.toVector.scanLeft(root)((parent, part) => parent.resolve(part)).tail
+    components.foreach { component =>
+      require(!Files.isSymbolicLink(component), "linked module output path")
+      require(Files.exists(component, nofollow) || Files.notExists(component, nofollow), "indeterminate module output path")
+    }
+    if (Files.notExists(path, nofollow)) Json.obj("path" -> Json.fromString(name), "state" -> Json.fromString("missing"))
+    else {
+      val attrs = Files.readAttributes(path, classOf[java.nio.file.attribute.BasicFileAttributes], nofollow)
+      require(attrs.isRegularFile && attrs.size <= 1024 * 1024 && !Files.isSymbolicLink(path))
+      val bytes = Files.readAllBytes(path)
+      val after = Files.readAttributes(path, classOf[java.nio.file.attribute.BasicFileAttributes], nofollow)
+      require(after.isRegularFile && after.fileKey() == attrs.fileKey() && after.size == attrs.size &&
+        after.lastModifiedTime() == attrs.lastModifiedTime() && bytes.length.toLong == attrs.size)
+      Json.obj("path" -> Json.fromString(name), "sha256" -> Json.fromString(ScalaToolWorkspaceSnapshot.sha256(bytes.toVector)),
+        "fileKey" -> Json.fromString(Option(attrs.fileKey()).get.toString), "size" -> Json.fromLong(attrs.size),
+        "mtime" -> Json.fromString(attrs.lastModifiedTime.toString),
+        "ctime" -> Json.fromString(Files.getAttribute(path, "unix:ctime", nofollow).toString))
+    }
+  }
+  def recordModuleStreamObservations(before: Vector[Json], after: Vector[Json]): Unit = {
+    _receipts += Json.obj("moduleStreamsBefore" -> Json.fromValues(before), "moduleStreamsAfter" -> Json.fromValues(after))
+
+  }
+
+  def scopedObservation(): Option[ScalaToolScopedObservation] =
+    ScalaToolWorkspaceSnapshot.scopedObservationC(_plan.workspaceAdmissionOption.get.bindingC(_ids.head).toOption.get).toOption
+
+  def recordScopedChanges(stage: String, before: Option[ScalaToolScopedObservation], after: Option[ScalaToolScopedObservation]): Unit = {
+    val old = before.toVector.flatMap(_.entries).map(x => x.path -> x).toMap
+    val current = after.toVector.flatMap(_.entries).map(x => x.path -> x).toMap
+    val changes = (old.keySet ++ current.keySet).toVector.sorted.flatMap { path =>
+      val a = old.get(path)
+      val b = current.get(path)
+      val fields = (a, b) match {
+        case (Some(x), Some(y)) => Vector(
+          "kind" -> (x.kind != y.kind), "fileKey" -> (x.fileKey != y.fileKey),
+          "size" -> (x.size != y.size), "modified" -> (x.modified != y.modified),
+          "changed" -> (x.changed != y.changed), "contentSha256" -> (x.contentSha256 != y.contentSha256)
+        ).collect { case (field, true) => field }
+        case (None, Some(_)) => Vector("added")
+        case (Some(_), None) => Vector("removed")
+        case _ => Vector.empty
+      }
+      Option.when(fields.nonEmpty)(Json.obj("path" -> Json.fromString(path),
+        "changedFields" -> Json.fromValues(fields.map(Json.fromString))))
+    }
+    _receipts += Json.obj("scopedStage" -> Json.fromString(stage),
+      "beforeDigest" -> before.fold(Json.Null)(x => Json.fromString(x.digest)),
+      "afterDigest" -> after.fold(Json.Null)(x => Json.fromString(x.digest)),
+      "changes" -> Json.fromValues(changes))
+  }
+
   def int(field: String, default: Int): Int = _fixture.get[Int](field).toOption.getOrElse(default)
   def path(field: String): WorkspaceRelativePath = WorkspaceRelativePath.parseC(text(field)).toOption.get
   val profile: String = text("profile")
@@ -1638,6 +1718,352 @@ private final class ScalaToolApplicationFixture(name: String, fixturePath: Optio
   private val _component = Component.create(_owner.name, _owner, ComponentInstanceId.default(_owner), Protocol.empty)
   private val _context = _execution.withScope(Component.Context(_owner.name, _runtime, _component, ComponentOrigin.Unknown)
     .createChildScope(ScopeKind.Service, "qualification").createChildScope(ScopeKind.Action, "application"))
+  /** Observe only the server endpoint attributed to this marked fixture's completed BSP. */
+  def awaitFixtureSbtIdle(stage: String, result: ScalaToolExecutionResult): Unit = {
+    val started = System.nanoTime()
+    var mode = "unresolved"
+    var endpoint = Option.empty[String]
+    var failure = Option.empty[String]
+    var rpcErrorCode = Option.empty[Int]
+    var rpcErrorMessage = Option.empty[String]
+    try {
+      require(result.processReceipts.nonEmpty && result.processReceipts.forall(_.termination == ProcessExecutionTermination.Exited(0)),
+        "Idle observation requires completed native BSP receipts")
+      val root = _root.toRealPath()
+      val nofollow = java.nio.file.LinkOption.NOFOLLOW_LINKS
+      val marker = root.resolve(".cncf-scala-tool-fixture")
+      require(Files.isRegularFile(marker, nofollow) && Files.readString(marker).trim == "CNCF-P34-HARMLESS")
+      val active = root.resolve("project/target/active.json")
+      require(!Files.isSymbolicLink(root.resolve("project")) && !Files.isSymbolicLink(active.getParent) && !Files.isSymbolicLink(active))
+      val fromReceipt = result.processReceipts.flatMap { receipt =>
+        Vector(receipt.stdout, receipt.stderr).flatMap { capture =>
+          require(!capture.truncated, "Truncated BSP capture cannot attribute the server")
+          "local://[^\\s\\\"']+/sock".r.findAllIn(new String(capture.content.toArray, UTF_8)).toVector
+        }
+      }.distinct
+      def activeUri(): Option[String] = {
+        if (!Files.exists(active, nofollow)) {
+          require(Files.notExists(active, nofollow), "Unable to observe sbt owner marker")
+          None
+        } else {
+          require(Files.isRegularFile(active, nofollow) && Files.size(active) <= 4096, "Invalid sbt owner marker")
+          val json = io.circe.parser.parse(Files.readString(active)).toOption.getOrElse(throw new IllegalArgumentException("Malformed sbt owner marker"))
+          Some(json.hcursor.get[String]("uri").toOption.getOrElse(throw new IllegalArgumentException("Missing sbt owner URI")))
+        }
+      }
+      val markerUri = activeUri()
+      val candidates = (fromReceipt ++ markerUri.toVector).distinct
+      require(candidates.size == 1, s"Ambiguous or unavailable fixture sbt endpoint: $candidates")
+      val uri = new java.net.URI(candidates.head)
+      require(uri.getScheme == "local" && uri.getAuthority == null && uri.getQuery == null && uri.getFragment == null)
+      val socket = Paths.get(uri.getPath).toAbsolutePath.normalize()
+      val serverRoot = Paths.get(System.getProperty("user.home"), ".sbt", "1.0", "server").toAbsolutePath.normalize()
+      val relative = serverRoot.relativize(socket)
+      require(socket.startsWith(serverRoot) && relative.getNameCount == 2 &&
+        relative.getName(0).toString.matches("[0-9a-f]+") && relative.getName(1).toString == "sock")
+      val components = socket.iterator().asScala.toVector.scanLeft(socket.getRoot)((p, part) => p.resolve(part)).tail
+      require(!components.exists(Files.isSymbolicLink(_)), "Linked sbt server endpoint")
+      endpoint = Some(uri.toString)
+      // A receipt must identify the endpoint independently of the mutable owner marker.
+      require(fromReceipt.contains(uri.toString), "BSP receipt does not identify the fixture endpoint")
+      val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30)
+      val socketKey = if (Files.exists(socket, nofollow)) {
+        val attrs = Files.readAttributes(socket, classOf[java.nio.file.attribute.BasicFileAttributes], nofollow)
+        require(attrs.isOther && attrs.fileKey() != null, "Invalid or unattributable sbt socket")
+        Some(attrs.fileKey())
+      } else {
+        require(Files.notExists(socket, nofollow), "Unable to observe sbt socket")
+        None
+      }
+      def checkIdentity(): Option[String] = {
+        require(Files.isRegularFile(marker, nofollow) && Files.readString(marker).trim == "CNCF-P34-HARMLESS",
+          "Fixture identity changed")
+        require(!components.exists(Files.isSymbolicLink(_)) && !Files.isSymbolicLink(root.resolve("project")) &&
+          !Files.isSymbolicLink(active.getParent) && !Files.isSymbolicLink(active), "Linked sbt endpoint or owner marker")
+        if (Files.exists(socket, nofollow)) {
+          val attrs = Files.readAttributes(socket, classOf[java.nio.file.attribute.BasicFileAttributes], nofollow)
+          require(attrs.isOther && socketKey.contains(attrs.fileKey()), "sbt socket identity changed")
+        } else require(Files.notExists(socket, nofollow), "Unable to observe sbt socket")
+        val owner = activeUri()
+        require(owner.forall(_ == uri.toString), "Fixture sbt owner marker changed")
+        owner
+      }
+      def absent(): Boolean = {
+        val present = Files.exists(socket, nofollow)
+        require(present || Files.notExists(socket, nofollow), "Unable to observe sbt socket")
+        !present
+      }
+      def connect(): Option[java.nio.channels.SocketChannel] = {
+        val channel = java.nio.channels.SocketChannel.open(java.net.StandardProtocolFamily.UNIX)
+        try {
+          channel.configureBlocking(false)
+          channel.connect(java.net.UnixDomainSocketAddress.of(socket))
+          while (!channel.finishConnect()) {
+            require(System.nanoTime() < deadline, "sbt socket connection timed out")
+            Thread.sleep(20)
+          }
+          Some(channel)
+        } catch {
+          case e: java.net.ConnectException if Option(e.getMessage).exists(_.toLowerCase(java.util.Locale.ROOT).contains("connection refused")) =>
+            channel.close()
+            None
+          case NonFatal(e) => channel.close(); throw e
+        }
+      }
+      def exchange(channel: java.nio.channels.SocketChannel, value: Json, id: String): Json = {
+        val body = value.noSpaces.getBytes(UTF_8)
+        val frame = (s"Content-Length: ${body.length}\r\n\r\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII) ++ body)
+        val output = java.nio.ByteBuffer.wrap(frame)
+        while (output.hasRemaining) {
+          require(System.nanoTime() < deadline, "sbt shutdown write timed out")
+          if (channel.write(output) == 0) Thread.sleep(10)
+        }
+        var bytes = Vector.empty[Byte]
+        val buffer = java.nio.ByteBuffer.allocate(4096)
+        while (System.nanoTime() < deadline) {
+          val n = channel.read(buffer)
+          if (n < 0) throw new java.io.EOFException("sbt closed before response")
+          if (n == 0) Thread.sleep(10)
+          else {
+            buffer.flip()
+            val chunk = new Array[Byte](buffer.remaining())
+            buffer.get(chunk); buffer.clear()
+            bytes = bytes ++ chunk
+            require(bytes.size <= 1024 * 1024, "sbt shutdown response exceeds limit")
+            var parsing = true
+            while (parsing) {
+              val headerEnd = bytes.sliding(4).indexWhere(_ == Vector[Byte](13, 10, 13, 10))
+              if (headerEnd < 0) parsing = false
+              else {
+                val header = new String(bytes.take(headerEnd).toArray, java.nio.charset.StandardCharsets.US_ASCII)
+                val lengths = header.split("\r\n").toVector.filter(_.toLowerCase(java.util.Locale.ROOT).startsWith("content-length:"))
+                require(lengths.size == 1, "Invalid sbt response framing")
+                val length = lengths.head.substring(lengths.head.indexOf(':') + 1).trim.toInt
+                require(length >= 0 && length <= 1024 * 1024, "Invalid sbt response length")
+                if (bytes.size < headerEnd + 4 + length) parsing = false
+                else {
+                  val payload = bytes.slice(headerEnd + 4, headerEnd + 4 + length)
+                  bytes = bytes.drop(headerEnd + 4 + length)
+                  val json = io.circe.parser.parse(new String(payload.toArray, UTF_8)).toOption.getOrElse(
+                    throw new IllegalArgumentException("Invalid sbt response JSON"))
+                  if (json.hcursor.get[String]("id").toOption.contains(id)) {
+                    val error = json.hcursor.downField("error")
+                    if (error.focus.nonEmpty) {
+                      rpcErrorCode = error.get[Int]("code").toOption
+                      rpcErrorMessage = Some("sbt RPC returned an error")
+                      throw new IllegalStateException("sbt RPC returned an error")
+                    }
+                    require(json.hcursor.downField("result").focus.nonEmpty, "sbt response lacks result")
+                    return json
+                  }
+                }
+              }
+            }
+          }
+        }
+        throw new IllegalStateException("sbt shutdown response timed out")
+      }
+      def awaitExited(): Unit = {
+        var idle = false
+        while (!idle && System.nanoTime() < deadline) {
+          val current = checkIdentity()
+          if (current.isEmpty) {
+            if (absent()) idle = checkIdentity().isEmpty
+            else connect() match {
+              case None => idle = checkIdentity().isEmpty
+              case Some(probe) => probe.close(); throw new IllegalStateException("Live endpoint has no owner marker")
+            }
+          }
+          if (!idle) Thread.sleep(100)
+        }
+        require(idle, "Fixture sbt marker or endpoint did not become inactive within deadline")
+      }
+      val owner = checkIdentity()
+      if (absent()) {
+        awaitExited()
+        mode = "socket-already-absent"
+      } else connect() match {
+        case None =>
+          awaitExited()
+          mode = "socket-connection-refused"
+        case Some(channel) =>
+          try {
+            require(owner.contains(uri.toString) && checkIdentity().contains(uri.toString),
+              "Live sbt endpoint has no matching fixture owner marker")
+            val init = Json.obj("jsonrpc" -> Json.fromString("2.0"), "id" -> Json.fromString("cncf-fixture-initialize"),
+              "method" -> Json.fromString("initialize"), "params" -> Json.obj(
+                "processId" -> Json.Null, "rootUri" -> Json.fromString(root.toUri.toString),
+                "capabilities" -> Json.obj(), "initializationOptions" -> Json.obj("skipAnalysis" -> Json.fromBoolean(true))))
+            val initialized = exchange(channel, init, "cncf-fixture-initialize")
+            require(initialized.hcursor.downField("result").focus.exists(_.isObject), "Invalid sbt initialize result")
+            require(checkIdentity().contains(uri.toString), "sbt owner changed before shutdown")
+            try exchange(channel, Json.obj("jsonrpc" -> Json.fromString("2.0"), "id" -> Json.fromString("cncf-fixture-shutdown"),
+              "method" -> Json.fromString("sbt/exec"), "params" -> Json.obj("commandLine" -> Json.fromString("shutdown"))), "cncf-fixture-shutdown")
+            catch { case _: java.io.EOFException => () }
+            mode = "graceful-shutdown-requested"
+          } finally channel.close()
+          var idle = false
+          while (!idle && System.nanoTime() < deadline) {
+            val current = checkIdentity()
+            if (current.isEmpty) {
+              if (absent()) idle = true
+              else connect() match {
+                case None => idle = checkIdentity().isEmpty
+                case Some(probe) => probe.close()
+              }
+            }
+            if (!idle) Thread.sleep(100)
+          }
+          require(idle, "Fixture sbt server did not shut down within deadline")
+          mode = "graceful-shutdown-confirmed"
+      }
+    } catch { case NonFatal(e) => failure = Some(e.toString); throw e }
+    finally _receipts += Json.obj("fixtureSbtIdleStage" -> Json.fromString(stage),
+      "workspaceRoot" -> Json.fromString(_root.toString), "endpoint" -> endpoint.fold(Json.Null)(Json.fromString),
+      "mode" -> Json.fromString(mode), "elapsedMillis" -> Json.fromLong((System.nanoTime() - started) / 1000000L),
+      "failure" -> failure.fold(Json.Null)(Json.fromString),
+      "rpcErrorCode" -> rpcErrorCode.fold(Json.Null)(Json.fromInt),
+      "rpcErrorMessage" -> rpcErrorMessage.fold(Json.Null)(Json.fromString))
+  }
+  /** Select only the already-admitted sbt server in the disposable live fixture. */
+  def provisionMetalsChoice(target: ScalaToolApplyTarget): Unit = {
+    val descriptor = _root.resolve(".bsp/sbt.json")
+    require(!Files.isSymbolicLink(descriptor.getParent) && Files.isRegularFile(descriptor, java.nio.file.LinkOption.NOFOLLOW_LINKS) &&
+      !Files.isSymbolicLink(descriptor) && descriptor.toRealPath().startsWith(_root.toRealPath()))
+    val before = Files.readAllBytes(descriptor).toVector
+    val execution = ScalaToolExecutionAdmission.resolveC(_context, target, ScalaToolOperation.MetalsApply).toOption.get
+    val declaration = execution.definition._scala_tool_metadata.get.declaration
+    val bsp = io.circe.parser.parse(new String(before.toArray, UTF_8)).toOption.get.hcursor
+    require(bsp.get[String]("name").toOption.contains("sbt") &&
+      bsp.get[Vector[String]]("argv").toOption.contains(declaration.bspExecutable.toVector.map(_.toString) ++ declaration.bspArguments))
+    val area = ProcessExecutionWorkArea.allocateC(_space).toOption.get
+    var handle = Option.empty[ProcessExecutionDialogueHandle]
+    var result = Option.empty[ProcessExecutionResult]
+    var selected = false
+    var selectionPrompts = 0
+    var importPrompts = 0
+    var targets = Json.Null
+    var failure = Option.empty[String]
+    try {
+      require(area.materializeInputsC(execution).isSuccess && area.prepareOutputsC(execution).isSuccess)
+      val channel = _driver.startDialogueC(execution, area).toOption.get
+      handle = Some(channel)
+      var buffer = Vector.empty[Byte]
+      var total = 0L
+      def send(value: Json): Unit = {
+        val bytes = value.mapObject(_.add("jsonrpc", Json.fromString("2.0"))).noSpaces.getBytes(UTF_8).toVector
+        require(bytes.size <= 1024 * 1024)
+        val header = s"Content-Length: ${bytes.size}\r\n\r\n".getBytes(java.nio.charset.StandardCharsets.US_ASCII).toVector
+        require(channel.writeC(header ++ bytes).isSuccess)
+      }
+      def receive(): Json = {
+        val delimiter = Vector[Byte](13, 10, 13, 10)
+        def more(): Unit = {
+          val bytes = channel.readC(8192).toOption.get
+          require(bytes.nonEmpty, "Metals closed before setup completed")
+          total += bytes.size
+          require(total <= 16L * 1024 * 1024)
+          buffer ++= bytes
+        }
+        var end = buffer.indexOfSlice(delimiter)
+        while (end < 0) { require(buffer.size <= 8192); more(); end = buffer.indexOfSlice(delimiter) }
+        require(end <= 8192)
+        val headers = new String(buffer.take(end).toArray, java.nio.charset.StandardCharsets.US_ASCII).split("\r\n").toVector
+        val lengths = headers.filter(_.toLowerCase(java.util.Locale.ROOT).startsWith("content-length:"))
+        require(lengths.size == 1 && headers.forall(_.contains(":")))
+        val size = lengths.head.split(":", 2)(1).trim.toInt
+        require(size > 0 && size <= 1024 * 1024)
+        buffer = buffer.drop(end + 4)
+        while (buffer.size < size) more()
+        val value = io.circe.parser.parse(new String(buffer.take(size).toArray, UTF_8)).toOption.get
+        buffer = buffer.drop(size)
+        require(value.hcursor.get[String]("jsonrpc").toOption.contains("2.0"))
+        value
+      }
+      def call(id: Int, method: String, params: Json): Json = {
+        send(Json.obj("id" -> Json.fromInt(id), "method" -> Json.fromString(method), "params" -> params))
+        var answer = Option.empty[Json]
+        var count = 0
+        while (answer.isEmpty) {
+          count += 1
+          require(count <= 16384)
+          val value = receive()
+          val cursor = value.hcursor
+          cursor.get[String]("method").toOption match {
+            case Some(incoming) => cursor.downField("id").focus.foreach { identity =>
+              val p = cursor.downField("params").focus.getOrElse(Json.obj()).hcursor
+              val response = incoming match {
+                case "workspace/configuration" => Json.fromValues(p.get[Vector[Json]]("items").toOption.getOrElse(Vector.empty).map(_ => Json.obj()))
+                case "workspace/applyEdit" => Json.obj("applied" -> Json.False, "failureReason" -> Json.fromString("fixture server selection only"))
+                case "window/showMessageRequest" if p.get[String]("message").toOption.contains("Multiple build servers detected, which one do you want to use?") =>
+                  val matches = p.get[Vector[Json]]("actions").toOption.get.filter { action =>
+                    action.hcursor.get[String]("title").toOption.exists(Set("sbt", "sbt (currently using)"))
+                  }
+                  selectionPrompts += 1
+                  require(matches.size == 1 && selectionPrompts <= 3, "Ambiguous or repeated BSP server selection")
+                  selected = true
+                  matches.head
+                case "window/showMessageRequest" if p.get[String]("message").toOption.contains("New sbt workspace detected, would you like to import the build?") =>
+                  val actions = p.get[Vector[Json]]("actions").toOption.getOrElse(Vector.empty)
+                  val matches = actions.filter(_.hcursor.get[String]("title").toOption.contains("Not now"))
+                  importPrompts += 1
+                  require(matches.size == 1 && importPrompts <= 3,
+                    s"Ambiguous or repeated sbt import prompt: ${Json.fromValues(actions).noSpaces.take(512)}")
+                  matches.head // Do not import a build. Only the admitted BSP connection is provisioned here.
+                case "window/showMessageRequest" =>
+                  val message = p.downField("message").focus.getOrElse(Json.Null).noSpaces.take(512)
+                  val actions = p.downField("actions").focus.getOrElse(Json.Null).noSpaces.take(512)
+                  throw new IllegalArgumentException(s"Unexpected Metals setup prompt: message=$message actions=$actions")
+                case _ => Json.Null
+              }
+              send(Json.obj("id" -> identity, "result" -> response))
+            }
+            case None =>
+              require(cursor.get[Int]("id").toOption.contains(id) && cursor.downField("error").focus.isEmpty)
+              answer = cursor.downField("result").focus
+          }
+        }
+        answer.get
+      }
+      val uri = _root.toRealPath().toUri.toString.stripSuffix("/") + "/"
+      val init = call(1, "initialize", Json.obj("processId" -> Json.fromLong(ProcessHandle.current().pid()),
+        "rootUri" -> Json.fromString(uri), "workspaceFolders" -> Json.arr(Json.obj("uri" -> Json.fromString(uri), "name" -> Json.fromString("p17-harmless"))),
+        "initializationOptions" -> Json.obj("statusBarProvider" -> Json.fromString("off"), "isHttpEnabled" -> Json.False),
+        "capabilities" -> Json.obj("workspace" -> Json.obj("applyEdit" -> Json.False))))
+      send(Json.obj("method" -> Json.fromString("initialized"), "params" -> Json.obj()))
+      call(2, "workspace/executeCommand", Json.obj("command" -> Json.fromString("bsp-switch"), "arguments" -> Json.arr()))
+      var id = 3
+      def targetsReady: Boolean = targets.asArray.exists { items =>
+        val names = items.flatMap(_.asString)
+        names.contains("app") && names.contains("model")
+      }
+      while (id <= 122 && !targetsReady) {
+        targets = call(id, "workspace/executeCommand", Json.obj("command" -> Json.fromString("list-build-targets"), "arguments" -> Json.arr()))
+        if (!targetsReady) Thread.sleep(250)
+        id += 1
+      }
+      require(targetsReady, "sbt app and model targets were not ready")
+      call(123, "shutdown", Json.Null)
+      send(Json.obj("method" -> Json.fromString("exit"), "params" -> Json.Null))
+      require(channel.closeInputC.isSuccess)
+      result = channel.awaitC.toOption
+      require(result.exists(_.termination == ProcessExecutionTermination.Exited(0)))
+      _receipts += Json.obj("metalsSetupServer" -> init.hcursor.downField("serverInfo").focus.getOrElse(Json.Null))
+    } catch { case NonFatal(e) => failure = Some(e.toString); handle.foreach(_.cancelC); throw e }
+    finally {
+      if (result.isEmpty) handle.foreach(h => result = h.awaitC.toOption)
+      _receipts += Json.obj("metalsSetupSelection" -> Json.fromBoolean(selected), "targets" -> targets,
+        "failure" -> failure.fold(Json.Null)(Json.fromString),
+        "termination" -> result.fold(Json.Null)(r => Json.fromString(r.termination.toString)),
+        "stdoutBase64" -> result.fold(Json.Null)(r => Json.fromString(java.util.Base64.getEncoder.encodeToString(r.stdout.content.toArray))),
+        "stdoutTruncated" -> result.fold(Json.Null)(r => Json.fromBoolean(r.stdout.truncated)),
+        "stderrTruncated" -> result.fold(Json.Null)(r => Json.fromBoolean(r.stderr.truncated)),
+        "stderrBase64" -> result.fold(Json.Null)(r => Json.fromString(java.util.Base64.getEncoder.encodeToString(r.stderr.content.toArray))))
+      area.close()
+    }
+    require(Files.readAllBytes(descriptor).toVector == before, "BSP descriptor changed during setup")
+    require(ScalaToolWorkspaceSnapshot.verifyC(target.workspace).isSuccess, "Candidate changed during Metals setup")
+  }
   def reference(index: Int): ScalaToolWorkspaceReference = run(UnitOfWorkOp.ScalaToolBind(ScalaToolWorkspaceTarget(_ids(index), "retained-live-source")))
   private def _root: Path = _plan.workspaceAdmissionOption.get.bindingC(_ids.head).toOption.get.workingDirectoryC.toOption.get
   def requireProvisionedMetaBuild(): Unit = {

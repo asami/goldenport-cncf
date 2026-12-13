@@ -1,6 +1,6 @@
 /**
  * @since   Dec. 11, 2026
- * @version Dec. 12, 2026
+ * @version Dec. 14, 2026
  */
 package org.goldenport.cncf.processexecution
 
@@ -147,6 +147,55 @@ final class ScalaToolExecutionSpec extends AnyWordSpec with Matchers with GivenW
       val nextAgain = _scopedReference(root)
       Files.writeString(ordinary.resolve("ordinary"), "after\n")
       ScalaToolWorkspaceSnapshot.verifyC(nextAgain).isSuccess shouldBe false
+    }
+
+    "exclude untracked module outputs while guarding real inputs and legacy observations" in {
+      val root = _root()
+      val app = Files.createDirectories(root.resolve("app/src/main/scala")).resolve("Main.scala")
+      val nested = Files.createDirectories(root.resolve("group/model/src/main/scala")).resolve("Model.scala")
+      Files.writeString(app, "object Main\n")
+      Files.writeString(nested, "object Model\n")
+      val output = Files.createDirectories(root.resolve("app/target/cache"))
+      val nestedOutput = Files.createDirectories(root.resolve("group/model/target/cache"))
+      val first = Files.writeString(output.resolve("arbitrary"), "before")
+      val second = Files.writeString(nestedOutput.resolve("arbitrary"), "before")
+      val tracked = Files.writeString(output.resolve("tracked.bin"), "tracked")
+      _index(root, Vector("app/src/main/scala/Main.scala", "group/model/src/main/scala/Model.scala", "app/target/cache/tracked.bin"))
+      val binding = WorkspaceBinding.createC(_workspace, root).toOption.get
+      val old = ScalaToolWorkspaceSnapshot.scopedObservationV6C(binding).toOption.get.digest
+      val reference = _scopedReference(root)
+      Files.writeString(first, "different bytes")
+      Files.delete(second)
+      Files.writeString(nestedOutput.resolve("new"), "new")
+      ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe true
+      val historical = ScalaToolWorkspaceSnapshot.scopedObservationV6C(binding).toOption.get.digest
+      historical should not be old
+      val current = ScalaToolWorkspaceSnapshot.scopedObservationC(binding).toOption.get.digest
+      SbtCompilerCapture.observationDigestC(binding, "scope-v7:invocation").toOption.get shouldBe current
+      SbtCompilerCapture.observationDigestC(binding, "scope-v6:invocation").toOption.get shouldBe historical
+      current should not be historical
+      Vector("scope-v2:", "scope-v3:", "scope-v4:", "scope-v5:", "scope-v6:", "scope-v7:").foreach { prefix =>
+        SbtCompilerCapture.observationDigestC(binding, prefix).isSuccess shouldBe false
+      }
+      SbtCompilerCapture.observationDigestC(binding, "legacy-invocation").toOption.get shouldBe
+        ScalaToolWorkspaceSnapshot.digest(ScalaToolWorkspaceSnapshot.inventoryC(binding).toOption.get)
+      Files.writeString(tracked, "changed")
+      ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe false
+      val generatedSource = Files.writeString(output.resolve("Generated.scala"), "object Generated")
+      val sourceRef = _scopedReference(root)
+      Files.writeString(generatedSource, "object Changed")
+      ScalaToolWorkspaceSnapshot.verifyC(sourceRef).isSuccess shouldBe false
+      val config = Files.writeString(output.resolve("build.sbt"), "name := \"x\"")
+      val configRef = _scopedReference(root)
+      Files.writeString(config, "name := \"y\"")
+      ScalaToolWorkspaceSnapshot.verifyC(configRef).isSuccess shouldBe false
+      val appConfig = Files.writeString(output.resolve("application.conf"), "setting = 1")
+      val appConfigRef = _scopedReference(root)
+      Files.writeString(appConfig, "setting = 2")
+      ScalaToolWorkspaceSnapshot.verifyC(appConfigRef).isSuccess shouldBe false
+      val linkRef = _scopedReference(root)
+      Files.createSymbolicLink(output.resolve("linked"), app)
+      ScalaToolWorkspaceSnapshot.verifyC(linkRef).isSuccess shouldBe false
     }
 
     "guard tracked generated-root inputs and stop at nested Git boundaries" in {

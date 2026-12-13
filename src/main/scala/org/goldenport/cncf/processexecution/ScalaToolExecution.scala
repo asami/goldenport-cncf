@@ -1,6 +1,6 @@
 /**
  * @since   Dec. 11, 2026
- * @version Dec. 12, 2026
+ * @version Dec. 14, 2026
  */
 package org.goldenport.cncf.processexecution
 
@@ -350,19 +350,55 @@ private[cncf] object ScalaToolWorkspaceSnapshot {
   def scopedObservationV4C(binding: WorkspaceBinding): Consequence[ScalaToolScopedObservation] =
     _scopedObservationC(binding, legacy = false, v4 = true)
 
+  def scopedObservationV5C(binding: WorkspaceBinding): Consequence[ScalaToolScopedObservation] =
+    _scopedObservationC(binding, legacy = false, v5 = true)
+
+  def scopedObservationV6C(binding: WorkspaceBinding): Consequence[ScalaToolScopedObservation] =
+    _scopedObservationC(binding, legacy = false, v6 = true)
+
   def scopedObservationC(binding: WorkspaceBinding): Consequence[ScalaToolScopedObservation] =
     _scopedObservationC(binding, legacy = false)
 
   private[cncf] def scopedObservationWithLimitsC(binding: WorkspaceBinding, entries: Int, controlBytes: Long): Consequence[ScalaToolScopedObservation] =
     _scopedObservationC(binding, legacy = false, entryLimit = entries, controlLimit = controlBytes)
 
-  private def _scopedObservationC(binding: WorkspaceBinding, legacy: Boolean, historical: Boolean = false, v4: Boolean = false,
+  private def _scopedObservationC(binding: WorkspaceBinding, legacy: Boolean, historical: Boolean = false, v4: Boolean = false, v5: Boolean = false, v6: Boolean = false,
     entryLimit: Int = _maximum_scoped_entries, controlLimit: Long = _maximum_bytes): Consequence[ScalaToolScopedObservation] =
     binding.workingDirectoryC.flatMap { root => try {
       val entries = Vector.newBuilder[ScalaToolScopedEntry]
       var count = 0
       var controlBytes = 0L
       val current = !legacy && !historical && !v4
+      val tracked = if (current) _trackedPaths(root) else Some(Set.empty[String])
+      def trackingKey(name: String): String = java.text.Normalizer.normalize(name,
+        java.text.Normalizer.Form.NFD).toLowerCase(java.util.Locale.ROOT)
+      val trackedKeys = tracked.map(_.map(trackingKey))
+      val modulePrefixes = trackedKeys.toVector.flatten.flatMap { key =>
+        val parts = key.split("/").toVector
+        val source = parts.indexOf("src")
+        val fromSource = if (source > 0) Vector(parts.take(source).mkString("/")) else Vector.empty
+        val fromBuild = if (parts.size > 1 && Set("build.sbt", "build.sc").contains(parts.last))
+          Vector(parts.dropRight(1).mkString("/")) else Vector.empty
+        fromSource ++ fromBuild
+      }.toSet
+      // Only the observed sbt stream leaves in a single top-level module are
+      // content guarded. Unknown index membership never grants this exception.
+      val moduleStreamLeaves = Set(
+        "target/streams/compile/externalDependencyClasspath/_global/streams/export",
+        "target/streams/compile/managedClasspath/_global/streams/export",
+        "target/streams/compile/unmanagedClasspath/_global/streams/export",
+        "target/streams/compile/unmanagedJars/_global/streams/export",
+        "target/streams/_global/ivyConfiguration/_global/streams/out")
+      def stableModuleStream(name: String): Boolean = {
+        val slash = name.indexOf('/')
+        if (slash <= 0) false
+        else {
+          val module = name.substring(0, slash)
+          module != "target" && module != "project" && !module.startsWith(".") &&
+            moduleStreamLeaves(name.substring(slash + 1)) &&
+            trackedKeys.exists(keys => !keys.contains(trackingKey(name)))
+        }
+      }
       def record(path: Path, attrs: BasicFileAttributes, kind: String): Unit = {
         count += 1
         if (legacy && count > 65536) throw new IllegalArgumentException("Too many project entries")
@@ -371,7 +407,8 @@ private[cncf] object ScalaToolWorkspaceSnapshot {
         val relative = WorkspaceRelativePath.parseC(name).toOption.get
         val key = Option(attrs.fileKey()).map(_.toString).getOrElse(throw new IllegalArgumentException("Missing file key"))
         val changed = Files.getAttribute(path, "unix:ctime", LinkOption.NOFOLLOW_LINKS).toString
-        val control = kind == "file" && (name.startsWith(".bsp/") || (legacy &&
+        val stream = current && v6 && kind == "file" && stableModuleStream(name)
+        val control = kind == "file" && (stream || name.startsWith(".bsp/") || (legacy &&
           (name.endsWith(".scala") || name.endsWith(".java") || name.endsWith(".sbt") ||
            name.endsWith(".sc") || name.endsWith(".properties") || name == ".scalafmt.conf")))
         if (current && control) {
@@ -391,27 +428,46 @@ private[cncf] object ScalaToolWorkspaceSnapshot {
         // by build tools. Their kind and digest, not their inode or timestamps, bind
         // the candidate. The reads above still check identity while hashing.
         val identified = content.nonEmpty
-        entries += ScalaToolScopedEntry(name, kind, if (identified) "" else key,
-          if (directory || identified) 0L else attrs.size,
+        val mode = if (stream) Files.getAttribute(path, "unix:mode", LinkOption.NOFOLLOW_LINKS).toString else ""
+        if (stream) {
+          val finalAttrs = Files.readAttributes(path, classOf[BasicFileAttributes], LinkOption.NOFOLLOW_LINKS)
+          if (Option(finalAttrs.fileKey()).map(_.toString) != Some(key) ||
+            finalAttrs.size != attrs.size || finalAttrs.lastModifiedTime != attrs.lastModifiedTime ||
+            Files.getAttribute(path, "unix:ctime", LinkOption.NOFOLLOW_LINKS).toString != changed ||
+            Files.getAttribute(path, "unix:mode", LinkOption.NOFOLLOW_LINKS).toString != mode)
+            throw new IllegalArgumentException("Module stream changed during observation")
+        }
+        entries += ScalaToolScopedEntry(name, kind, if (stream) key + ":" + mode else if (identified) "" else key,
+          if (stream) attrs.size else if (directory || identified) 0L else attrs.size,
           if (directory || identified) "" else attrs.lastModifiedTime.toString,
           if (directory || identified) "" else changed, content)
       }
       val generatedDirectories = Set("target", "project/target", "project/project/target",
         ".metals", ".bloop", ".scala-build")
       def relativeName(path: Path): String = root.relativize(path).iterator().asScala.mkString("/")
-      def generatedPath(name: String): Boolean = generatedDirectories.exists(p => name == p || name.startsWith(p + "/"))
+      def legacyGeneratedPath(name: String): Boolean = generatedDirectories.exists(p => name == p || name.startsWith(p + "/"))
+      // A module is evidenced by tracked conventional inputs, not merely by a
+      // directory name. Never treat a target below a source tree as output.
+      def generatedPath(name: String): Boolean = if (legacy || historical || v4 || v5 || v6) legacyGeneratedPath(name) else {
+        val parts = name.split("/").toVector
+        parts.indices.exists { i =>
+          val prefix = parts.take(i).mkString("/")
+          val target = parts.take(i + 1).mkString("/")
+          val rootOutput = generatedDirectories.contains(target)
+          val module = i > 0 && !parts.take(i).exists(p => p == "src" || p == "resources" || p.startsWith(".")) &&
+            modulePrefixes.contains(trackingKey(prefix))
+          val eligible = rootOutput || (parts(i) == "target" && module)
+          eligible && Files.isDirectory(root.resolve(target), LinkOption.NOFOLLOW_LINKS)
+        }
+      }
       def generatedInput(name: String): Boolean = {
         val leaf = name.substring(name.lastIndexOf('/') + 1)
         name.endsWith(".scala") || name.endsWith(".java") || name.endsWith(".sc") ||
           name.endsWith(".sbt") || name.endsWith(".properties") ||
-          leaf == ".scalafmt.conf" || leaf == ".scalafix.conf" || leaf == "build.sc"
+          leaf == ".scalafmt.conf" || leaf == ".scalafix.conf" || leaf == "build.sc" ||
+          (!legacy && !historical && !v4 && !v5 && !v6 &&
+            (leaf == "application.conf" || leaf == "reference.conf"))
       }
-      val tracked = if (!legacy && !historical && !v4) _trackedPaths(root) else Some(Set.empty[String])
-      // Conservative on case-insensitive and Unicode-normalizing filesystems:
-      // equivalent names are guarded even on filesystems that distinguish them.
-      def trackingKey(name: String): String = java.text.Normalizer.normalize(name,
-        java.text.Normalizer.Form.NFD).toLowerCase(java.util.Locale.ROOT)
-      val trackedKeys = tracked.map(_.map(trackingKey))
       Files.walkFileTree(root, new SimpleFileVisitor[Path] {
         override def preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult = {
           val name = relativeName(dir)
@@ -438,6 +494,8 @@ private[cncf] object ScalaToolWorkspaceSnapshot {
         }
         override def visitFile(path: Path, attrs: BasicFileAttributes): FileVisitResult = {
           val name = relativeName(path)
+          if (!legacy && !historical && !v4 && !v5 && !v6 && !attrs.isRegularFile && !attrs.isSymbolicLink)
+            throw new IllegalArgumentException("Unsupported project entry")
           val include = if (legacy || historical) !_omitted(path.getFileName.toString)
             else name != ".git" && (!generatedPath(name) || attrs.isSymbolicLink || generatedInput(name) ||
               (!v4 && trackedKeys.forall(_.contains(trackingKey(name)))))
@@ -458,7 +516,7 @@ private[cncf] object ScalaToolWorkspaceSnapshot {
       val encoded = if (legacy || historical || v4) encodedEntries else encodedEntries + "\u0000" +
         tracked.fold("unknown")(paths => Json.arr(paths.toVector.sorted.map(Json.fromString)*).noSpaces)
       binding.workingDirectoryC.map(_ => ScalaToolScopedObservation(observed,
-        sha256(((if (legacy) "cncf.scala-tool.scoped-observation.v1\u0000" else if (historical) "cncf.scala-tool.scoped-observation.v3\u0000" else if (v4) "cncf.scala-tool.scoped-observation.v4\u0000" else "cncf.scala-tool.scoped-observation.v5\u0000") + encoded).getBytes(UTF_8).toVector)))
+        sha256(((if (legacy) "cncf.scala-tool.scoped-observation.v1\u0000" else if (historical) "cncf.scala-tool.scoped-observation.v3\u0000" else if (v4) "cncf.scala-tool.scoped-observation.v4\u0000" else if (v5) "cncf.scala-tool.scoped-observation.v5\u0000" else if (v6) "cncf.scala-tool.scoped-observation.v6\u0000" else "cncf.scala-tool.scoped-observation.v7\u0000") + encoded).getBytes(UTF_8).toVector)))
     } catch {
       case e: ScopedLimit => Consequence.argumentPolicyViolation("workspace", "scala-tool.execution." + e.reason,
         "bounded scoped project observation", "exhausted")

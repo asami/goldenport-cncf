@@ -11,7 +11,7 @@ import org.scalatest.wordspec.AnyWordSpec
 /** Preliminary legacy JVM guards using synthetic receipts; no command or old CAR is executed.
  * @since   Nov.  7, 2026
  *  version Nov. 12, 2026
- * @version Dec. 12, 2026
+ * @version Dec. 14, 2026
  */
 final class SbtExecutionBinaryCompatibilitySpec extends AnyWordSpec with Matchers with GivenWhenThen {
   private val _workspace = WorkspaceId.parseC("abi-project").toOption.get
@@ -80,6 +80,18 @@ final class SbtExecutionBinaryCompatibilitySpec extends AnyWordSpec with Matcher
       SbtCompilerEvidence.decodeRetainedC(v4wire, process).toOption shouldBe Some(v4)
       SbtCompilerEvidence.decodeRetainedC(v4wire.replace("scope-v4:nonce", "scope-v4:"), process).isSuccess shouldBe false
       SbtCompilerEvidence.decodeRetainedC(v4wire.replace("scope-v4:", "scope-v3:"), process).isSuccess shouldBe false
+      val v6 = legacy.copy(candidateDigest = "e" * 64, invocationId = "scope-v6:nonce")
+      val v6wire = SbtCompilerEvidence.encode(v6)
+      v6wire should include ("cncf.sbt-compiler-evidence.v6")
+      SbtCompilerEvidence.decodeRetainedC(v6wire, process).toOption shouldBe Some(v6)
+      SbtCompilerEvidence.decodeRetainedC(v6wire.replace("scope-v6:nonce", "scope-v6:"), process).isSuccess shouldBe false
+      SbtCompilerEvidence.decodeRetainedC(v6wire.replace("scope-v6:", "scope-v5:"), process).isSuccess shouldBe false
+      val v7 = legacy.copy(candidateDigest = "f" * 64, invocationId = "scope-v7:nonce")
+      val v7wire = SbtCompilerEvidence.encode(v7)
+      v7wire should include ("cncf.sbt-compiler-evidence.v7")
+      SbtCompilerEvidence.decodeRetainedC(v7wire, process).toOption shouldBe Some(v7)
+      SbtCompilerEvidence.decodeRetainedC(v7wire.replace("scope-v7:nonce", "scope-v7:"), process).isSuccess shouldBe false
+      SbtCompilerEvidence.decodeRetainedC(v7wire.replace("scope-v7:", "scope-v6:"), process).isSuccess shouldBe false
       val v5 = legacy.copy(candidateDigest = "d" * 64, invocationId = "scope-v5:nonce")
       val v5wire = SbtCompilerEvidence.encode(v5)
       v5wire should include ("cncf.sbt-compiler-evidence.v5")

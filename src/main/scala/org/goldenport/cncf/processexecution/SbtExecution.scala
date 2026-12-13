@@ -21,7 +21,7 @@ enum SbtTestScope {
  * @since   Oct. 15, 2026
  *  version Oct. 24, 2026
  *  version Nov. 30, 2026
- * @version Dec. 12, 2026
+ * @version Dec. 14, 2026
  * @author  ASAMI, Tomoharu
  */
 final case class SbtTarget(workspaceId: WorkspaceId, scenario: Option[SbtScenarioSelection] = None,
@@ -641,6 +641,8 @@ object SbtCompilerEvidence {
   private val _scoped_schema = "cncf.sbt-compiler-evidence.v2"
   private val _scoped_schema_v3 = "cncf.sbt-compiler-evidence.v3"
   private val _scoped_schema_v4 = "cncf.sbt-compiler-evidence.v4"
+  private val _scoped_schema_v7 = "cncf.sbt-compiler-evidence.v7"
+  private val _scoped_schema_v6 = "cncf.sbt-compiler-evidence.v6"
   private val _scoped_schema_v5 = "cncf.sbt-compiler-evidence.v5"
   private[cncf] def fileJson(file: SbtCompilerFileIdentity): Json =
     Json.obj("path" -> Json.fromString(file.path), "sha256" -> Json.fromString(file.sha256))
@@ -656,7 +658,7 @@ object SbtCompilerEvidence {
     "line" -> value.line.map(Json.fromInt).getOrElse(Json.Null), "message" -> Json.fromString(value.message))
 
   def encode(evidence: SbtCompilerEvidence): String = Json.obj(
-    "schema" -> Json.fromString(if (evidence.invocationId.startsWith("scope-v5:")) _scoped_schema_v5 else if (evidence.invocationId.startsWith("scope-v4:")) _scoped_schema_v4 else if (evidence.invocationId.startsWith("scope-v3:")) _scoped_schema_v3 else if (evidence.invocationId.startsWith("scope-v2:")) _scoped_schema else _schema), "disposition" -> Json.fromString(evidence.disposition.toString),
+    "schema" -> Json.fromString(if (evidence.invocationId.startsWith("scope-v7:")) _scoped_schema_v7 else if (evidence.invocationId.startsWith("scope-v6:")) _scoped_schema_v6 else if (evidence.invocationId.startsWith("scope-v5:")) _scoped_schema_v5 else if (evidence.invocationId.startsWith("scope-v4:")) _scoped_schema_v4 else if (evidence.invocationId.startsWith("scope-v3:")) _scoped_schema_v3 else if (evidence.invocationId.startsWith("scope-v2:")) _scoped_schema else _schema), "disposition" -> Json.fromString(evidence.disposition.toString),
     "reason" -> Json.fromString(evidence.reason), "workspaceId" -> Json.fromString(evidence.workspaceId),
     "workspaceRoot" -> Json.fromString(evidence.workspaceRoot), "candidateDigest" -> Json.fromString(evidence.candidateDigest),
     "invocationId" -> Json.fromString(evidence.invocationId), "operation" -> Json.fromString(evidence.operation.toString),
@@ -676,17 +678,7 @@ object SbtCompilerEvidence {
     root <- binding.workingDirectoryC
     digest <- if (!evidence.candidateDigest.matches("[0-9a-f]{64}"))
       Consequence.stateConflict("Compiler evidence has an unknown workspace observation")
-    else if (evidence.invocationId.startsWith("scope-v5:") && evidence.invocationId.length > "scope-v5:".length)
-      ScalaToolWorkspaceSnapshot.scopedObservationC(binding).map(_.digest)
-    else if (evidence.invocationId.startsWith("scope-v4:") && evidence.invocationId.length > "scope-v4:".length)
-      ScalaToolWorkspaceSnapshot.scopedObservationV4C(binding).map(_.digest)
-    else if (evidence.invocationId.startsWith("scope-v3:") && evidence.invocationId.length > "scope-v3:".length)
-      ScalaToolWorkspaceSnapshot.scopedObservationV3C(binding).map(_.digest)
-    else if (evidence.invocationId.startsWith("scope-v2:") && evidence.invocationId.length > "scope-v2:".length)
-      ScalaToolWorkspaceSnapshot.scopedObservationV2C(binding).map(_.digest)
-    else if (!evidence.invocationId.startsWith("scope-v2:") && !evidence.invocationId.startsWith("scope-v3:") && !evidence.invocationId.startsWith("scope-v4:") && !evidence.invocationId.startsWith("scope-v5:"))
-      ScalaToolWorkspaceSnapshot.inventoryC(binding).map(ScalaToolWorkspaceSnapshot.digest)
-    else Consequence.stateConflict("Compiler evidence has an unknown workspace observation")
+    else SbtCompilerCapture.observationDigestC(binding, evidence.invocationId)
     _ <- if (root.toString == evidence.workspaceRoot && digest == evidence.candidateDigest)
       Consequence.unit else Consequence.stateConflict("Compiler evidence workspace or candidate inputs changed")
     _ <- Consequence(evidence.configurations.forall(SbtCompilerCapture.configurationUnchanged)).flatMap(valid =>
@@ -699,13 +691,17 @@ object SbtCompilerEvidence {
     val value = _parser.parse(json).toOption.get
     def _text_(key: String): String = value.hcursor.get[String](key).toOption.get
     val schema = _text_("schema")
-    require(schema == _schema || schema == _scoped_schema || schema == _scoped_schema_v3 || schema == _scoped_schema_v4 || schema == _scoped_schema_v5)
+    require(schema == _schema || schema == _scoped_schema || schema == _scoped_schema_v3 || schema == _scoped_schema_v4 || schema == _scoped_schema_v5 || schema == _scoped_schema_v6 || schema == _scoped_schema_v7)
     val evidence = SbtCompilerEvidence(SbtCompilerEvidenceDisposition.valueOf(_text_("disposition")), _text_("reason"),
       _text_("workspaceId"), _text_("workspaceRoot"), _text_("candidateDigest"), _text_("invocationId"),
       SbtOperation.valueOf(_text_("operation")),
       value.hcursor.get[Vector[Json]]("configurations").toOption.get.map(readConfiguration),
       value.hcursor.get[Vector[Json]]("diagnostics").toOption.get.map(readDiagnostic), _text_("processDigest"))
-    require(if (schema == _scoped_schema_v5) evidence.invocationId.startsWith("scope-v5:") &&
+    require(if (schema == _scoped_schema_v7) evidence.invocationId.startsWith("scope-v7:") &&
+      evidence.invocationId.length > "scope-v7:".length
+      else if (schema == _scoped_schema_v6) evidence.invocationId.startsWith("scope-v6:") &&
+      evidence.invocationId.length > "scope-v6:".length
+      else if (schema == _scoped_schema_v5) evidence.invocationId.startsWith("scope-v5:") &&
       evidence.invocationId.length > "scope-v5:".length
       else if (schema == _scoped_schema_v4) evidence.invocationId.startsWith("scope-v4:") &&
       evidence.invocationId.length > "scope-v4:".length
@@ -713,7 +709,7 @@ object SbtCompilerEvidence {
       evidence.invocationId.length > "scope-v3:".length
       else if (schema == _scoped_schema) evidence.invocationId.startsWith("scope-v2:") &&
         evidence.invocationId.length > "scope-v2:".length
-      else !evidence.invocationId.startsWith("scope-v2:") && !evidence.invocationId.startsWith("scope-v3:") && !evidence.invocationId.startsWith("scope-v4:") && !evidence.invocationId.startsWith("scope-v5:"))
+      else !evidence.invocationId.startsWith("scope-v2:") && !evidence.invocationId.startsWith("scope-v3:") && !evidence.invocationId.startsWith("scope-v4:") && !evidence.invocationId.startsWith("scope-v5:") && !evidence.invocationId.startsWith("scope-v6:") && !evidence.invocationId.startsWith("scope-v7:"))
     require(evidence.operation == SbtOperation.Compile || evidence.operation == SbtOperation.TestCompile)
     require(evidence.processDigest == SbtCompilerCapture.processDigest(process))
     require(evidence.disposition != SbtCompilerEvidenceDisposition.Authoritative ||
@@ -722,7 +718,7 @@ object SbtCompilerEvidence {
           d.configuration == evidence.configurations.head.identity && evidence.configurations.head.sources.contains(d.source)) &&
         SbtCompilerCapture.verifyRetainedEvents(evidence, process)))
     Consequence.success(evidence)
-  } catch { case NonFatal(_) => Consequence.argumentFormatError("compilerEvidence", "complete matching v1 through v5 retained evidence", "invalid") }
+  } catch { case NonFatal(_) => Consequence.argumentFormatError("compilerEvidence", "complete matching v1 through v7 retained evidence", "invalid") }
 
   private[cncf] def readFile(value: Json): SbtCompilerFileIdentity = {
     val file = SbtCompilerFileIdentity(value.hcursor.get[String]("path").toOption.get,
@@ -763,6 +759,23 @@ private[cncf] object SbtCompilerCapture {
   val absentClasspathSha256: String = ScalaToolWorkspaceSnapshot.sha256(
     "cncf.sbt-compiler-classpath-absent.v1\u0000".getBytes(UTF_8).toVector)
   private val _empty_sha256 = ScalaToolWorkspaceSnapshot.sha256(Vector.empty)
+
+  /** Select the same observation for initial reconciliation and retained readback. */
+  private[cncf] def observationDigestC(binding: WorkspaceBinding, invocation: String): Consequence[String] = {
+    val versions = Vector("scope-v2:", "scope-v3:", "scope-v4:", "scope-v5:", "scope-v6:", "scope-v7:")
+    versions.find(invocation.startsWith) match {
+      case Some(prefix) if invocation.length == prefix.length =>
+        Consequence.stateConflict("Compiler evidence has an unknown workspace observation")
+      case Some("scope-v7:") => ScalaToolWorkspaceSnapshot.scopedObservationC(binding).map(_.digest)
+      case Some("scope-v6:") => ScalaToolWorkspaceSnapshot.scopedObservationV6C(binding).map(_.digest)
+      case Some("scope-v5:") => ScalaToolWorkspaceSnapshot.scopedObservationV5C(binding).map(_.digest)
+      case Some("scope-v4:") => ScalaToolWorkspaceSnapshot.scopedObservationV4C(binding).map(_.digest)
+      case Some("scope-v3:") => ScalaToolWorkspaceSnapshot.scopedObservationV3C(binding).map(_.digest)
+      case Some("scope-v2:") => ScalaToolWorkspaceSnapshot.scopedObservationV2C(binding).map(_.digest)
+      case Some(_) => Consequence.stateConflict("Compiler evidence has an unknown workspace observation")
+      case None => ScalaToolWorkspaceSnapshot.inventoryC(binding).map(ScalaToolWorkspaceSnapshot.digest)
+    }
+  }
 
   /** Resolve an absent suffix through an existing physical parent without creating it. */
   def canonicalPath(path: Path): Path = {
@@ -812,7 +825,7 @@ private[cncf] object SbtCompilerCapture {
       case Some(metadata) if requested && (metadata.operation == SbtOperation.Compile || metadata.operation == SbtOperation.TestCompile) =>
         metadata.binding.workingDirectoryC.flatMap { root =>
           val snapshot = ScalaToolWorkspaceSnapshot.scopedObservationC(metadata.binding).toOption.map(_.digest)
-          val capture = SbtCompilerCaptureContext("scope-v5:" + java.util.UUID.randomUUID().toString, root, snapshot)
+          val capture = SbtCompilerCaptureContext("scope-v7:" + java.util.UUID.randomUUID().toString, root, snapshot)
           val commands = _command(capture, metadata)
           val tasks = if (metadata.discovery.nonEmpty) SbtValidationDiscovery.tasks.size else 1
           val arguments = definition.fixedArguments.dropRight(tasks) ++ commands ++ definition.fixedArguments.takeRight(tasks)
@@ -887,15 +900,7 @@ private[cncf] object SbtCompilerCapture {
         require(inputs.map(_.identity).distinct.size == inputs.size)
         require(errors.forall(d => inputs.exists(c => c.identity == d.configuration && c.sources.contains(d.source))))
         val observed = base.copy(configurations = inputs, diagnostics = errors)
-        val snapshot = if (current.invocation.startsWith("scope-v5:"))
-          ScalaToolWorkspaceSnapshot.scopedObservationC(metadata.binding).toOption.map(_.digest)
-        else if (current.invocation.startsWith("scope-v4:"))
-          ScalaToolWorkspaceSnapshot.scopedObservationV4C(metadata.binding).toOption.map(_.digest)
-        else if (current.invocation.startsWith("scope-v3:"))
-          ScalaToolWorkspaceSnapshot.scopedObservationV3C(metadata.binding).toOption.map(_.digest)
-        else if (current.invocation.startsWith("scope-v2:"))
-          ScalaToolWorkspaceSnapshot.scopedObservationV2C(metadata.binding).toOption.map(_.digest)
-        else ScalaToolWorkspaceSnapshot.inventoryC(metadata.binding).toOption.map(ScalaToolWorkspaceSnapshot.digest)
+        val snapshot = observationDigestC(metadata.binding, current.invocation).toOption
         if (current.snapshot.isEmpty || unavailable.nonEmpty) observed.copy(reason =
           "compiler-input-capture-unavailable" + (if (stages.size == 1) "-" + stages.head else ""))
         else if (!_complete_event_groups(inputs, errors))
