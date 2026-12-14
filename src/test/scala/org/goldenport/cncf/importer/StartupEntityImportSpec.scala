@@ -6,10 +6,12 @@ import java.net.InetSocketAddress
 import java.nio.file.{Files, Path}
 import com.sun.net.httpserver.{HttpExchange, HttpHandler, HttpServer}
 import org.goldenport.Consequence
+import org.goldenport.cncf.bootstrap.{BootstrapConfig, CncfBootstrap}
 import org.goldenport.cncf.cli.CncfRuntime
 import org.goldenport.cncf.component.{Component, ComponentId, ComponentInstanceId, ComponentInit, ComponentOrigin}
 import org.goldenport.cncf.context.{DataStoreContext, EntityStoreContext, ExecutionContext, ObservabilityContext, RuntimeContext, ScopeContext, ScopeKind, TraceId}
 import org.goldenport.cncf.entity.{EntityPersistent, EntityQuery, EntityStoreSpace}
+import org.goldenport.cncf.entity.EntityStoreImportSeedSpec.{MappedSeedEntity, _mapped_seed_persistent}
 import org.goldenport.cncf.entity.runtime.{EntityCollection, EntityDescriptor, EntityLoader, EntityMemoryPolicy, EntityRealm, EntityRealmState, EntityStorage, EntityRuntimePlan, PartitionStrategy}
 import org.goldenport.cncf.unitofwork.UnitOfWorkOp
 import org.goldenport.cncf.http.FakeHttpDriver
@@ -25,7 +27,8 @@ import org.simplemodeling.model.datatype.{EntityCollectionId, EntityId}
  *  version Apr. 10, 2026
  *  version Apr. 14, 2026
  *  version Aug. 11, 2026
- * @version Oct. 17, 2026
+ *  version Oct. 17, 2026
+ * @version Dec. 15, 2026
  * @author  ASAMI, Tomoharu
  */
 final class StartupEntityImportSpec
@@ -40,6 +43,51 @@ final class StartupEntityImportSpec
   private val _p2_id = _parse_entity_id(_p2_id_text)
 
   "Startup import for cncf.import.entity.file" should {
+    "persist a mapped startup seed in SQLite and read it after restarting without the seed" in {
+      Given("a startup seed with an ordered list of content references and a fresh SQLite database")
+      val cwd = Files.createTempDirectory("cncf-startup-mapped-seed")
+      val file = cwd.resolve("seed.yaml")
+      Files.writeString(file, s"""entitystore:
+        |  - collection: test.a.person
+        |    records:
+        |      - id: $_p1_id_text
+        |        contentReferences:
+        |          - alpha
+        |          - beta
+        |""".stripMargin)
+      val expected = MappedSeedEntity(_p1_id, Vector("alpha", "beta"))
+
+      def _read_after_startup_(args: Array[String]): Consequence[Option[MappedSeedEntity]] = {
+        val handle = CncfBootstrap.initialize(BootstrapConfig(
+          cwd = cwd,
+          args = args,
+          extraComponents = _entity_components(_, _mapped_seed_persistent)
+        )) match {
+          case Consequence.Success(value) => value
+          case Consequence.Failure(conclusion) => fail(conclusion.show)
+        }
+        try {
+          val config = handle.subsystem.globalRuntimeContext.config
+          given ExecutionContext = _execution_context(config.dataStoreSpace, config.entityStoreSpace)
+          config.entityStoreSpace.load(UnitOfWorkOp.EntityStoreLoad(_p1_id, _mapped_seed_persistent))
+        } finally {
+          handle.close()
+        }
+      }
+
+      When("starting the runtime with the import file")
+      val imported = _read_after_startup_(_args(cwd, file.toString))
+
+      Then("the normal EntityStore read returns the mapped logical entity")
+      imported shouldBe Consequence.success(Some(expected))
+
+      When("starting a new runtime against the same SQLite file without an import")
+      val reopened = _read_after_startup_(_args(cwd))
+
+      Then("the content references remain readable from the persisted row")
+      reopened shouldBe Consequence.success(Some(expected))
+    }
+
     "import entities from a URL via startup reading helper" in {
       Given("a bootstrap URL source served over HTTP")
       val cwd = Files.createTempDirectory("cncf-startup-entity-url")
@@ -515,6 +563,12 @@ final class StartupEntityImportSpec
 
   private def _extra_components(
     subsystem: org.goldenport.cncf.subsystem.Subsystem
+  ): Seq[Component] =
+    _entity_components(subsystem, _persistent)
+
+  private def _entity_components[E](
+    subsystem: org.goldenport.cncf.subsystem.Subsystem,
+    persistent: EntityPersistent[E]
   ): Seq[Component] = {
     val component = new Component() {}
     val name = "startup_entity_registry"
@@ -532,16 +586,16 @@ final class StartupEntityImportSpec
         origin = ComponentOrigin.Embed
       )
     )
-    component.entitySpace.registerEntity("person", _collection())
+    component.entitySpace.registerEntity("person", _collection(persistent))
     Seq(component)
   }
 
-  private def _collection(): EntityCollection[PersonEntity] = {
-    given EntityPersistent[PersonEntity] = _persistent
-    val storerealm = new EntityRealm[PersonEntity](
+  private def _collection[E](persistent: EntityPersistent[E]): EntityCollection[E] = {
+    given EntityPersistent[E] = persistent
+    val storerealm = new EntityRealm[E](
       entityName = "person",
-      loader = EntityLoader[PersonEntity](_ => None),
-      state = new IdRef[EntityRealmState[PersonEntity]](EntityRealmState(Map.empty))
+      loader = EntityLoader[E](_ => None),
+      state = new IdRef[EntityRealmState[E]](EntityRealmState(Map.empty))
     )
     val descriptor = EntityDescriptor(
       collectionId = _collection_id,
@@ -553,9 +607,9 @@ final class StartupEntityImportSpec
         maxPartitions = 4,
         maxEntitiesPerPartition = 16
       ),
-      persistent = _persistent
+      persistent = persistent
     )
-    new EntityCollection[PersonEntity](
+    new EntityCollection[E](
       descriptor = descriptor,
       storage = EntityStorage(storerealm, None)
     )

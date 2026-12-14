@@ -25,7 +25,8 @@ import org.goldenport.cncf.unitofwork.UnitOfWorkOp.*
  *  version Apr. 14, 2026
  *  version May. 11, 2026
  *  version Jul. 29, 2026
- * @version Oct. 15, 2026
+ *  version Oct. 15, 2026
+ * @version Dec. 15, 2026
  * @author  ASAMI, Tomoharu
  */
 class EntityStoreSpace {
@@ -255,13 +256,6 @@ class EntityStoreSpace {
     ) {
       seed.entries.foldLeft(Consequence.unit) { (z, entry) =>
         z.flatMap { _ =>
-          val createtc = new EntityPersistentCreate[T] {
-            def id(e: T): Option[EntityId] = Some(tc.id(e))
-            def toRecord(e: T): org.goldenport.record.Record = tc.toRecord(e)
-            override def toStoreRecord(e: T): org.goldenport.record.Record = tc.toStoreRecord(e)
-            def collection(e: T): EntityCollectionId = tc.id(e).collection
-          }
-          given EntityPersistentCreate[T] = createtc
           val id = tc.id(entry.entity)
           val cid = id.collection
           for {
@@ -269,7 +263,7 @@ class EntityStoreSpace {
             dscid <- dataStoreCollection(cid)
             dsid <- dataStoreEntryId(id)
             ds <- ctx.dataStoreSpace.dataStore(dscid)
-            source = tc.toStoreRecord(entry.entity)
+            source <- EntityPersistent._to_provider_record(tc, cid, entry.entity)
             record = EntityConcurrencyMetadata.initializeForCreate(source)
             _ <- _with_calltree(
               "space:datastore:create",

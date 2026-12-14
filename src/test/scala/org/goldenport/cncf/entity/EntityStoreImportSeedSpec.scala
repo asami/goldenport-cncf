@@ -6,7 +6,8 @@ import org.goldenport.cncf.context.{DataStoreContext, EntityStoreContext, Execut
 import org.goldenport.cncf.datastore.{DataStore, DataStoreSpace}
 import org.goldenport.cncf.unitofwork.{UnitOfWork, UnitOfWorkOp}
 import org.goldenport.record.Record
-import org.simplemodeling.model.datatype.{EntityCollectionId, EntityId}
+import org.goldenport.schema.{Multiplicity, ValueDomain}
+import org.simplemodeling.model.datatype.{EntityCollectionId, EntityId, EntityRevision}
 import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
@@ -16,13 +17,15 @@ import org.scalatest.wordspec.AnyWordSpec
  *  version Apr. 10, 2026
  *  version Apr. 14, 2026
  *  version Apr. 26, 2026
- * @version Sep. 28, 2026
+ *  version Sep. 28, 2026
+ * @version Dec. 15, 2026
  * @author  ASAMI, Tomoharu
  */
 final class EntityStoreImportSeedSpec
   extends AnyWordSpec
   with Matchers
   with GivenWhenThen {
+  import EntityStoreImportSeedSpec.{MappedSeedEntity, _mapped_seed_persistent}
 
   private val _collection_id = EntityCollectionId("test", "a", "import_seed_person")
 
@@ -76,6 +79,44 @@ final class EntityStoreImportSeedSpec
       entitystorespace.load(
         UnitOfWorkOp.EntityStoreLoad(e1.id, summon[EntityPersistent[StoreStylePersonEntity]])
       ) shouldBe Consequence.success(Some(e1))
+    }
+
+    "store mapped seed values as provider text and keep the revision on reseed" in {
+      Given("a seeded entity with an ordered list mapped to a physical text column")
+      val datastorespace = DataStoreSpace.default()
+      val entitystorespace = new EntityStoreSpace().addEntityStore(EntityStore.standard())
+      given ExecutionContext = _execution_context(datastorespace, entitystorespace)
+      given EntityPersistent[MappedSeedEntity] = _mapped_seed_persistent
+      val id = org.goldenport.cncf.EntityIdFixtureBridge.fromParts("test", "mapped", _collection_id, entropy = "mapped")
+      val entity = MappedSeedEntity(id, Vector("alpha", "beta"))
+      val collection = DataStore.CollectionId.EntityStore(_collection_id)
+      val entryid = DataStore.EntryId(id)
+      val store = datastorespace.dataStore(collection).get.get
+
+      When("importing and reading the seed through the datastore and entity APIs")
+      entitystorespace.importSeed(EntityStoreSeed(Vector(EntityStoreSeedEntry(entity)))) shouldBe Consequence.unit
+      val initial = store.load(collection, entryid).get.flatten.get
+
+      Then("the datastore has the encoded text and normal reads reconstruct the entity")
+      initial.getAny("content_references") shouldBe Some("""["alpha","beta"]""")
+      initial.getAny("contentReferences") shouldBe None
+      EntityConcurrencyMetadata.revision(initial) shouldBe Consequence.success(EntityRevision.INITIAL)
+      entitystorespace.load(UnitOfWorkOp.EntityStoreLoad(id, _mapped_seed_persistent)) shouldBe
+        Consequence.success(Some(entity))
+
+      When("reseeding the same identity after its stored revision has advanced")
+      val existing = EntityConcurrencyMetadata.withoutManagedField(initial) ++
+        Record.dataAuto(EntityConcurrencyMetadata.STORAGE_FIELD_NAME -> 7L)
+      store.save(collection, entryid, existing).get shouldBe defined
+      val updated = entity.copy(references = Vector("gamma", "delta"))
+      entitystorespace.importSeed(EntityStoreSeed(Vector(EntityStoreSeedEntry(updated)))) shouldBe Consequence.unit
+
+      Then("the new payload uses the same mapping and keeps the existing revision")
+      val reseeded = store.load(collection, entryid).get.flatten.get
+      reseeded.getAny("content_references") shouldBe Some("""["gamma","delta"]""")
+      EntityConcurrencyMetadata.revision(reseeded) shouldBe EntityRevision.createC(7L)
+      entitystorespace.load(UnitOfWorkOp.EntityStoreLoad(id, _mapped_seed_persistent)) shouldBe
+        Consequence.success(Some(updated))
     }
   }
 
@@ -174,5 +215,37 @@ final class EntityStoreImportSeedSpec
             Consequence.argumentInvalid("invalid store style person record")
         }
       }
+    }
+}
+
+object EntityStoreImportSeedSpec {
+  private[cncf] final case class MappedSeedEntity(id: EntityId, references: Vector[String])
+
+  private[cncf] val _mapped_seed_persistent: EntityPersistent[MappedSeedEntity] =
+    new EntityPersistent[MappedSeedEntity] {
+      private val _reference_binding = EntityStoreFieldBinding.array(EntityStoreFieldBinding.string)
+      override val storeRowMapping: Option[EntityStoreRowMapping] = Some(EntityStoreRowMapping(
+        Vector(EntityStoreField(
+          "contentReferences",
+          "content_references",
+          ValueDomain(_reference_binding.datatype, Multiplicity.ZeroMore),
+          _reference_binding
+        )),
+        Set("id", EntityConcurrencyMetadata.STORAGE_FIELD_NAME)
+      ))
+
+      def id(value: MappedSeedEntity): EntityId = value.id
+
+      def toRecord(value: MappedSeedEntity): Record =
+        Record.createFull(Vector("id" -> value.id, "contentReferences" -> value.references))
+
+      def fromRecord(record: Record): Consequence[MappedSeedEntity] =
+        (record.getAny("id"), record.getStringVector("contentReferences")) match {
+          case (Some(id: EntityId), Some(references)) =>
+            Consequence.success(MappedSeedEntity(id, references))
+          case (Some(id: String), Some(references)) =>
+            EntityId.parse(id).map(MappedSeedEntity(_, references))
+          case _ => Consequence.argumentInvalid("invalid mapped seed record")
+        }
     }
 }
