@@ -404,7 +404,10 @@ private[cncf] object RuntimeProcessExecutionPlan {
   } yield RuntimeSemanticPreparation(declaration, effectivegrants, sbttagged, gittagged, checktagged, fluttertagged, scalatooltagged)
   }
 
-  def bindPreparedC(prepared: RuntimeSemanticPreparation): Consequence[RuntimeProcessExecutionPlan] = {
+  def bindPreparedC(prepared: RuntimeSemanticPreparation): Consequence[RuntimeProcessExecutionPlan] =
+    bindPreparedC(prepared, false)
+
+  def bindPreparedC(prepared: RuntimeSemanticPreparation, retainAbsent: Boolean): Consequence[RuntimeProcessExecutionPlan] = {
     val declaration = prepared.declaration
     def _bind_c_[A](values: Vector[(WorkspaceId, A)], workspace: WorkspaceExecutionAdmission,
       bind: (A, WorkspaceBinding) => Consequence[ProcessProgramDefinition]): Consequence[Vector[ProcessProgramDefinition]] =
@@ -415,17 +418,20 @@ private[cncf] object RuntimeProcessExecutionPlan {
       } yield previous :+ definition }
     for {
       workspace <- WorkspaceExecutionAdmission.createC(declaration.workspaceDeclarations.map(x => x.identity -> x.root),
-        declaration.workspaceGrants, declaration.candidatePolicies)
+        declaration.workspaceGrants, declaration.candidatePolicies, retainAbsent)
       sbt <- _bind_c_(prepared.sbt, workspace, (program: PreparedSbtProgram, binding: WorkspaceBinding) =>
-        if (!binding.isDormant) program.bindC(binding)
+        if (!binding.isDormant && !binding.isUnavailable) program.bindC(binding)
         else Consequence.success(ProcessProgramDefinition.bindPrepared(program.definition,
           sbt = Some(SbtProgramMetadata(binding, program.operation, program.testclasses,
             validationMode = program.validationmode, discovery = program.discovery,
             discoveredTests = program.discoveredtests, lintEnabled = program.lintenabled)))))
       git <- _bind_c_(prepared.git, workspace, (program: PreparedGitProgram, binding: WorkspaceBinding) =>
-        if (!binding.isDormant) program.bindC(binding)
+        if (!binding.isDormant && !binding.isUnavailable) program.bindC(binding)
         else Consequence.success(ProcessProgramDefinition.bindPrepared(program.definition, git = Some(program.parameters.bind(binding)))))
-      checks <- _bind_c_(prepared.checks, workspace, (program: PreparedValidationCheckProgram, binding: WorkspaceBinding) => program.bindC(binding))
+      checks <- _bind_c_(prepared.checks, workspace, (program: PreparedValidationCheckProgram, binding: WorkspaceBinding) =>
+        if (!binding.isUnavailable) program.bindC(binding)
+        else Consequence.success(ProcessProgramDefinition.bindPrepared(program.definition,
+          check = Some(ValidationCheckProgramMetadata(binding, program.checkidentity, program.purpose)))))
       flutter <- _bind_c_(prepared.flutter, workspace, (program: PreparedFlutterProgram, binding: WorkspaceBinding) => program.bindC(binding))
       scalatools <- _bind_c_(prepared.scalaTools, workspace, (program: PreparedScalaToolProgram, binding: WorkspaceBinding) => program.bindC(binding))
       policy <- ProcessExecutionPolicy.createC(declaration.programs ++ sbt ++ git ++ checks ++ flutter ++ scalatools)

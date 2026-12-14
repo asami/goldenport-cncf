@@ -535,15 +535,34 @@ final class WorkspaceFirstUseInitializationSpec extends AnyWordSpec with Matcher
       } }
     }
 
-    "retain V7 preexisting-root requirements and its existing source-alias compatibility" in _with_root { root =>
+    "retain absent V7 roots without granting their use or initialization" in _with_root { root =>
       Given("legacy V7 data without the V8 opt-in")
       val declaration = _declaration(root).copy(schemaVersion = RuntimeProcessExecutionPlanCodec.SCHEMA_V7,
         workspaceInitializations = Vector.empty)
       When("selected admission encounters absent legacy roots")
-      val missing = _admit(declaration)
-      Then("it refuses without implicitly initializing")
-      missing.isSuccess shouldBe false
+      val workspace = _take(_admit(declaration)).get.workspaceAdmissionOption.get
+      Then("it binds the live source and preserves the unavailable entries without initializing them")
+      _take(workspace.bindingC(_source).flatMap(_.workingDirectoryC)) shouldBe root.resolve("source")
+      val missing = _take(workspace.bindingC(_alias))
+      missing.workingDirectoryC.isSuccess shouldBe false
+      missing.isDormant shouldBe false
+      RuntimeProcessExecutionPlanCodec.decode(ConfigurationValue.StringValue(_wire(declaration))).isSuccess shouldBe false
+      _admit(declaration.copy(workspaceGrants = declaration.workspaceGrants :+ declaration.workspaceGrants.head)).isSuccess shouldBe false
       _absent(root)
+      When("a filesystem object subsequently occupies the unavailable path")
+      Files.createDirectory(root.resolve(".sm-workflow"))
+      Files.writeString(root.resolve(".sm-workflow/dormant"), "ordinary file")
+      Then("the existing binding and a new admission refuse it")
+      missing.workingDirectoryC.isSuccess shouldBe false
+      _admit(declaration).isSuccess shouldBe false
+      Files.delete(root.resolve(".sm-workflow/dormant"))
+      Files.createDirectory(root.resolve(".sm-workflow/dormant"))
+      missing.workingDirectoryC.isSuccess shouldBe false
+    }
+
+    "retain V7 existing source-alias compatibility" in _with_root { root =>
+      val declaration = _declaration(root).copy(schemaVersion = RuntimeProcessExecutionPlanCodec.SCHEMA_V7,
+        workspaceInitializations = Vector.empty)
       Given("a legacy parent exists and the dormant alias intentionally shares the existing source")
       Files.createDirectory(root.resolve(".sm-workflow"))
       Files.createDirectory(root.resolve(".sm-workflow/candidates"))

@@ -38,7 +38,8 @@ private[cncf] final case class RuntimeProcessExecutionPlanDeclaration(
           if (initialize) roots.initializeC else roots.verifyExistingC
         }
         else Consequence.unit
-      plan <- RuntimeProcessExecutionPlan.bindPreparedC(prepared)
+      plan <- RuntimeProcessExecutionPlan.bindPreparedC(prepared,
+        retainAbsent = initialize && schemaVersion == RuntimeProcessExecutionPlanCodec.SCHEMA_V7)
     } yield plan._with_io_default_omissions(_io_default_omissions)
 }
 

@@ -74,11 +74,12 @@ private[cncf] final class WorkspaceBinding private (
   private val _canonical_root: Path,
   private val _file_key: Option[AnyRef],
   private val _dormant: Boolean = false,
-  private val _guard: () => Consequence[Unit] = () => Consequence.unit
+  private val _guard: () => Consequence[Unit] = () => Consequence.unit,
+  private val _unavailable: Boolean = false
 ) {
   /** Recheck configured symlinks and the canonical directory identity before use. */
   def workingDirectoryC: Consequence[Path] =
-    if (_dormant) WorkspaceBinding.unavailableC else try {
+    if (_dormant || _unavailable) WorkspaceBinding.unavailableC else try {
       val current = _configured_root.toRealPath()
       val attributes = Files.readAttributes(current, classOf[BasicFileAttributes])
       if (current == _canonical_root && attributes.isDirectory &&
@@ -91,6 +92,7 @@ private[cncf] final class WorkspaceBinding private (
     }
 
   private[cncf] def isDormant: Boolean = _dormant
+  private[cncf] def isUnavailable: Boolean = _unavailable
   private[cncf] def configuredRoot: Path = _configured_root
 
   /** Resolution seam only; no file content is read, written or enumerated here. */
@@ -159,6 +161,12 @@ private[cncf] object WorkspaceBinding {
   def dormantC(workspaceId: WorkspaceId, root: Path): Consequence[WorkspaceBinding] =
     if (root == null || !root.isAbsolute || root.normalize() != root) unavailableC
     else Consequence.success(new WorkspaceBinding(workspaceId, root, root, None, true))
+
+  def bindRuntimeC(workspaceId: WorkspaceId, root: Path, retainAbsent: Boolean): Consequence[WorkspaceBinding] =
+    if (retainAbsent && root != null && root.isAbsolute && root.normalize() == root &&
+        Files.notExists(root, LinkOption.NOFOLLOW_LINKS))
+      Consequence.success(new WorkspaceBinding(workspaceId, root, root, None, _unavailable = true))
+    else createC(workspaceId, root)
 
   def guardedC(workspaceId: WorkspaceId, root: Path, guard: () => Consequence[Unit]): Consequence[WorkspaceBinding] =
     createC(workspaceId, root).flatMap { binding =>
@@ -261,12 +269,20 @@ private[cncf] object WorkspaceExecutionAdmission {
     grants: Vector[WorkspaceGrant],
     candidatePolicies: Vector[SessionCandidateWorkspacePolicy]
   ): Consequence[WorkspaceExecutionAdmission] =
+    createC(roots, grants, candidatePolicies, false)
+
+  def createC(
+    roots: Vector[(WorkspaceId, Path)],
+    grants: Vector[WorkspaceGrant],
+    candidatePolicies: Vector[SessionCandidateWorkspacePolicy],
+    retainAbsent: Boolean
+  ): Consequence[WorkspaceExecutionAdmission] =
     validateDeclarationsC(roots, grants, candidatePolicies).flatMap { _ =>
       roots.foldLeft(Consequence.success(Map.empty[WorkspaceId, WorkspaceBinding])) {
         case (acc, (id, root)) => for {
           bindings <- acc
           binding <- if (candidatePolicies.exists(p => p.alias == id && p.managedSource.nonEmpty)) WorkspaceBinding.dormantC(id, root)
-            else WorkspaceBinding.createC(id, root)
+            else WorkspaceBinding.bindRuntimeC(id, root, retainAbsent)
         } yield bindings.updated(id, binding)
       }.map(bindings => new WorkspaceExecutionAdmission(
         bindings, grants.map(x => (x.componentId -> x.workspaceId) -> x.permission).toMap, candidatePolicies

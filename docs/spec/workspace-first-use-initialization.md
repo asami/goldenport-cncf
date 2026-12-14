@@ -134,10 +134,14 @@ actors. An IO failure or observed race returns failure with no successful
 runtime admission. Prefixes already created remain on disk; there is no
 rollback, deletion, lock or reservation store.
 
-V7 and earlier continue to require preexisting roots. Their established
-existing-source alias compatibility remains available. Consumers must adopt
-the explicit V8 policy through their own owner; this producer contract does
-not establish that a consumer has been fixed or migrated.
+An admitted V7 runtime plan retains an absent ordinary workspace as
+unavailable for that runtime. Unrelated operations can continue. An operation
+that selects the unavailable workspace fails its normal workspace admission.
+An absent path grants no execution or creation authority and stays unavailable
+even if a directory appears there after startup. Existing roots still bind
+their identity, and malformed declarations, invalid grants and paths occupied
+by other objects are refused. Direct decoding remains strict. Existing-source
+alias compatibility and explicit V8 initialization continue to apply.
 
 Executable specifications: `WorkspaceFirstUseInitializationSpec`,
 `SelectedCarConfigurationDefaultsSpec`, `RuntimeProcessExecutionPlanCodecSpec`,
