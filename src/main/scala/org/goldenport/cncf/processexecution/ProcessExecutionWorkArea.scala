@@ -1,6 +1,6 @@
 package org.goldenport.cncf.processexecution
 
-import java.nio.file.attribute.BasicFileAttributes
+import java.nio.file.attribute.{BasicFileAttributes, PosixFilePermissions}
 import java.nio.file.{FileVisitResult, Files, LinkOption, Path, SimpleFileVisitor}
 import scala.util.control.NonFatal
 import org.goldenport.Consequence
@@ -8,7 +8,8 @@ import org.goldenport.cncf.workarea.WorkAreaSpace
 
 /*
  * @since   Jul. 17, 2026
- * @version Dec. 12, 2026
+ *  version Dec. 12, 2026
+ * @version Dec. 15, 2026
  * @author  ASAMI, Tomoharu
  */
 /**
@@ -21,6 +22,22 @@ final class ProcessExecutionWorkArea private[processexecution] (
 ) extends AutoCloseable {
   private var _closed = false
   private var _scala_tool_socket_root = Option.empty[Path]
+  private var _sbt_serial_control_root = Option.empty[Path]
+
+  /** Driver-owned control records are outside caller artifact traversal and quotas. */
+  private[processexecution] def sbtSerialControlRootC: Consequence[Path] = synchronized {
+    if (_closed) Consequence.serviceUnavailable("Process WorkArea has closed")
+    else _sbt_serial_control_root.map(Consequence.success).getOrElse {
+      try {
+        val permissions = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
+        val root = Files.createTempDirectory("cncf-sbt-control-", permissions)
+        _sbt_serial_control_root = Some(root)
+        Consequence.success(root)
+      } catch {
+        case NonFatal(_) => Consequence.serviceUnavailable("SBT serial wrapper control area is unavailable")
+      }
+    }
+  }
 
   /** Short Unix socket root, owned and removed by this invocation's UoW resource. */
   private[cncf] def scalaToolSocketRootC: Consequence[Path] = synchronized {
@@ -175,7 +192,7 @@ final class ProcessExecutionWorkArea private[processexecution] (
     if (!_closed) {
       _closed = true
       try {
-        (_scala_tool_socket_root.toVector :+ _root).foreach { root =>
+        (_scala_tool_socket_root.toVector ++ _sbt_serial_control_root :+ _root).foreach { root =>
         if (Files.exists(root, LinkOption.NOFOLLOW_LINKS))
           Files.walkFileTree(root, new SimpleFileVisitor[Path] {
             override def visitFile(file: Path, attributes: BasicFileAttributes): FileVisitResult = {

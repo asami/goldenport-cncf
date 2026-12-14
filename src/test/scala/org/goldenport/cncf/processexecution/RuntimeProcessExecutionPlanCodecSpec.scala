@@ -20,7 +20,8 @@ import org.scalacheck.{Gen, Prop, Test}
  * @since   Oct.  7, 2026
  *  version Oct. 29, 2026
  *  version Nov. 20, 2026
- * @version Dec. 12, 2026
+ *  version Dec. 12, 2026
+ * @version Dec. 15, 2026
  * @author  ASAMI, Tomoharu
  */
 final class RuntimeProcessExecutionPlanCodecSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -138,6 +139,61 @@ final class RuntimeProcessExecutionPlanCodecSpec extends AnyWordSpec with Matche
     _.add("schema", Json.fromString("cncf.runtime-process-execution.v4"))
       .add("registeredSbtHost", Json.obj("requestFile" -> Json.fromString(root.resolve("request.json").toString),
         "responseFile" -> Json.fromString(root.resolve("response.json").toString))))
+
+  "Host-selected SBT serial wrapper in a v11 plan" should {
+    "preserve the literal SBT executable, arguments and grants through a versioned round-trip" in {
+      Given("separately granted compile and test programs for one managed checkout")
+      val root = _directory()
+      val workspace = _take(WorkspaceId.parseC("serial-checked"))
+      val compile = _take(ProcessCapabilityId.parseC("serial-compile"))
+      val test = _take(ProcessCapabilityId.parseC("serial-test"))
+      val executable = Path.of("/usr/bin/true")
+      val wrapper = Path.of("/bin/sh")
+      val limits = _limits.copy(argumentCount = Some(16))
+      val declaration = RuntimeProcessExecutionPlanDeclaration(
+        Vector.empty,
+        Map(_owner -> Vector(ProcessExecutionGrant(compile), ProcessExecutionGrant(test))),
+        RuntimeProcessExecutionPlanCodec.SCHEMA_V11,
+        Vector(WorkspaceRuntimeDeclaration(workspace, root)),
+        Vector(WorkspaceGrant(_owner, workspace, WorkspacePermission.Manage)),
+        Vector(
+          SbtRuntimeDeclaration(workspace, SbtOperation.Compile, compile, "serial-compile", executable, limits,
+            Map.empty, serialWrapper = Some(wrapper)),
+          SbtRuntimeDeclaration(workspace, SbtOperation.Test, test, "serial-test", executable, limits, Map.empty)
+        )
+      )
+
+      When("the host round-trips the plan and admits both tagged definitions")
+      val wire = _take(RuntimeProcessExecutionPlanCodec.encodeDeclarationC(declaration)).asInstanceOf[ConfigurationValue.StringValue]
+      val admitted = _take(RuntimeProcessExecutionPlanCodec.decode(wire))
+      val shared = _take(admitted.workspaceAdmissionOption.get.bindingC(workspace))
+      val parsed = _take(RuntimeProcessExecutionPlanCodec.decodeDeclarationC(wire))
+      val definitions = _take(RuntimeProcessExecutionPlan.prepareSemanticC(parsed)).sbt.map { case (_, program) =>
+        program.operation -> _take(program.bindC(shared))
+      }.toMap
+      val compiledefinition = definitions(SbtOperation.Compile)
+      val testdefinition = definitions(SbtOperation.Test)
+
+      Then("the wrapper selection remains private to the configured program and grants and build argv are unchanged")
+      _take(RuntimeProcessExecutionPlanCodec.encode(admitted)) shouldBe wire
+      compiledefinition._executable_location shouldBe executable.toRealPath().toString
+      compiledefinition.fixedArguments.last shouldBe "compile"
+      compiledefinition._sbt_metadata.get.serialWrapper shouldBe Some(wrapper.toRealPath())
+      testdefinition._sbt_metadata.get.serialWrapper shouldBe None
+      testdefinition.fixedArguments.last shouldBe "test"
+      parsed.grants shouldBe declaration.grants
+
+      When("the wrapper selection is placed in a v10 plan or points to an invalid runtime location")
+      val old = wire.value.replace(RuntimeProcessExecutionPlanCodec.SCHEMA_V11, RuntimeProcessExecutionPlanCodec.SCHEMA_V10)
+      val invalid = wire.value.replace(wrapper.toString, root.resolve("missing-wrapper").toString)
+      val oldresult = RuntimeProcessExecutionPlanCodec.decode(ConfigurationValue.StringValue(old))
+      val invalidresult = RuntimeProcessExecutionPlanCodec.decode(ConfigurationValue.StringValue(invalid))
+
+      Then("both declarations fail before execution")
+      oldresult.isFaillure shouldBe true
+      invalidresult.isFaillure shouldBe true
+    }
+  }
 
   private def _v5_root(root: Path): Json = {
     val wire = _v3_root(root)

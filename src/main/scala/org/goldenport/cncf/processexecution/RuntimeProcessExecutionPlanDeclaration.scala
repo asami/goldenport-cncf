@@ -7,7 +7,8 @@ import org.goldenport.configuration.{ConfigurationValue, ConfigurationValueCodec
 
 /*
  * @since   Nov. 16, 2026
- * @version Dec. 11, 2026
+ *  version Dec. 11, 2026
+ * @version Dec. 15, 2026
  */
 /** Parsed host data. It contains neither workspace bindings nor process admission. */
 private[cncf] final case class RuntimeProcessExecutionPlanDeclaration(
@@ -32,7 +33,7 @@ private[cncf] final case class RuntimeProcessExecutionPlanDeclaration(
       RuntimeProcessExecutionPlan.createC(programs, grants).map(_._with_io_default_omissions(_io_default_omissions))
     else for {
       prepared <- RuntimeProcessExecutionPlan.prepareSemanticC(this)
-      _ <- if (Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9, RuntimeProcessExecutionPlanCodec.SCHEMA_V10).contains(schemaVersion))
+      _ <- if (Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9, RuntimeProcessExecutionPlanCodec.SCHEMA_V10, RuntimeProcessExecutionPlanCodec.SCHEMA_V11).contains(schemaVersion))
         WorkspaceRootInitialization.prepareC(workspaceDeclarations.map(x => x.identity -> x.root),
           workspaceGrants, candidatePolicies, workspaceInitializations).flatMap { roots =>
           if (initialize) roots.initializeC else roots.verifyExistingC

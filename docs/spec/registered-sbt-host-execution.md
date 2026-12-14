@@ -31,8 +31,8 @@ or additional ProcessExecutionRequest construction site.
 
 The normal runtime factory installs `LocalProcessExecutionDriver` directly.
 `SystemNode` owns that driver as a runtime resource. After UnitOfWork admission,
-the driver launches the ordinary configured SBT executable with the admitted
-fixed argument vector, runtime-owned environment and canonical workspace cwd.
+direct execution launches the ordinary configured SBT executable with the
+admitted fixed argument vector, runtime-owned environment and canonical workspace cwd.
 The same program owns launch, waiting, process observation and result collection.
 UnitOfWork retains the existing calltree, WorkArea, handle registration, Job
 cancellation and resource cleanup responsibilities.
@@ -41,12 +41,52 @@ V1, V2 and V3 configuration retain their exact wire shapes, fixed declarations,
 workspace authority and independent process grants. The retired
 `cncf.runtime-process-execution.v4` schema is explicitly unsupported, including
 when its underlying V3 declarations are valid. V1–V3 reject
-`registeredSbtHost` as an unknown field. There is no V4-to-V3 fallback,
-file rendezvous, provider response receipt or external runner in this product
-execution route.
+`registeredSbtHost` as an unknown field. The direct launch route owns its
+child process and result, without the retired V4 external runner.
 
-Independent SBT invocations use SBT's native boot, dependency-cache and workspace
-locks. There is no application-owned machine-wide lock or manual response step.
+Schema `cncf.runtime-process-execution.v11` supports an optional absolute
+`serialWrapper` path on an `sbtPrograms` declaration. The remaining fields
+have the V10 shape. For example, these fields select the workstation wrapper
+for the declared operation:
+
+```json
+{
+  "sbtExecutable": "sbt",
+  "serialWrapper": "/Users/asami/.agents/skills/cncf-sbt-serial-execution/scripts/run-native-sbt-serial.sh"
+}
+```
+
+The host declares the wrapper independently of the normal SBT executable.
+Omitted selection uses the normal executable. The selected wrapper uses the
+canonical workspace and exact argument vector of the already-admitted typed
+operation. It is a child owned by the same local driver and inherits the
+same cancellation and termination limits. Host plans V1–V10 reject the new
+field. Both workspace and process grants are still required after configuration.
+
+Native handoff uses `run-native-sbt-serial.sh --cncf-runtime-request <file> -- <argv>`.
+CNCF writes a private, invocation-scoped `cncf.sbt.runtime-launch.v1` request
+with `delegation_id`, `sbt_executable` and the canonical `workspace`. The
+native entry prepares the attempt's normal permission metadata and delegates
+the exact argument vector to the shared `run-sbt-serial.sh` permission entry.
+That path validates and consumes the metadata, acquires its shared lock, and
+starts the specified SBT executable with the runtime-selected JVM maximum
+heap. Wrapper utilities and SBT use the declaration's fixed environment, so
+the selected host supplies the ordinary `PATH` and other required
+environment entries there.
+
+The runtime cleans up these control files with its WorkArea. They do not enter
+the caller artifact walk or its quota. For a normal wrapper exit, the local driver reads one bounded
+`cncf.sbt.runtime-launch-result.v1` file at `<file>.result.json`. The record
+contains `delegation_id`, `wrapper_exit`, `process` and nullable `sbt_exit`.
+A matching `terminated` record with both exit codes equal to the observed
+process exit preserves the SBT exit code. A matching `not-started` record
+with no SBT exit and a nonzero wrapper exit establishes `NotStarted`.
+Missing, malformed, contradictory or unknown terminal observations retain
+`TerminationUnconfirmed`. Driver cancellation, timeout and output-limit
+terminals keep their own semantics and bounded stdout/stderr captures.
+
+Direct SBT invocations use SBT's native boot, dependency-cache and workspace
+locks. The selected workstation wrapper owns any additional host serialization.
 Local-driver launch and execution limits remain runtime-owned. Normal callers
 wait for the actual response without a 60/240-second cutoff or a deadline derived
 from telemetry. Cancellation requests alone cannot establish actual process

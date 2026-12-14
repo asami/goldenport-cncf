@@ -11,7 +11,8 @@ import org.goldenport.cncf.workspace.*
  * @since   Oct.  7, 2026
  *  version Oct. 28, 2026
  *  version Nov. 20, 2026
- * @version Dec. 11, 2026
+ *  version Dec. 11, 2026
+ * @version Dec. 15, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cncf] final case class WorkspaceRuntimeDeclaration(identity: WorkspaceId, root: Path)
@@ -50,7 +51,8 @@ private[cncf] final case class SbtRuntimeDeclaration(
   testClasses: Vector[String] = Vector.empty,
   validationMode: Option[SbtValidationMode.Binding] = None,
   validationDiscovery: Option[SbtValidationDiscovery.Binding] = None, discoveredTests: Boolean = false,
-  lintInput: Boolean = false
+  lintInput: Boolean = false,
+  serialWrapper: Option[Path] = None
 )
 
 private[cncf] final case class GitRuntimeDeclaration(
@@ -256,7 +258,9 @@ private[cncf] object RuntimeProcessExecutionPlan {
         p.argumentPolicy.admission == ProcessArgumentAdmission.Template &&
         p.allowedInputFiles == p.allowedInputFilePaths.keySet && p.allowedResourceTrees.isEmpty)) Consequence.unit
       else Consequence.configurationInvalid("Runtime process V1 requires complete templates and path declarations without resource-tree or grant-limit extensions")
-    _ <- if (!Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9, RuntimeProcessExecutionPlanCodec.SCHEMA_V10).contains(schema) || programs.forall { p =>
+    _ <- if (schema == RuntimeProcessExecutionPlanCodec.SCHEMA_V11 || sbtdeclarations.forall(_.serialWrapper.isEmpty))
+      Consequence.unit else Consequence.configurationInvalid("SBT serial wrapper selection requires runtime process schema v11")
+    _ <- if (!Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9, RuntimeProcessExecutionPlanCodec.SCHEMA_V10, RuntimeProcessExecutionPlanCodec.SCHEMA_V11).contains(schema) || programs.forall { p =>
       val path = Paths.get(p._executable_location)
       path.isAbsolute && Files.isRegularFile(path) && Files.isExecutable(path)
     }) Consequence.unit else Consequence.configurationInvalid("Runtime executable is unavailable")
@@ -314,7 +318,7 @@ private[cncf] object RuntimeProcessExecutionPlan {
         val sourceRoot = roots(source).toRealPath()
         parent == roots(managed.parent) && !parent.startsWith(sourceRoot) && !sourceRoot.startsWith(parent)
       } catch { case NonFatal(_) => false }
-      val valid = physical && Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9, RuntimeProcessExecutionPlanCodec.SCHEMA_V10).contains(schema) && selections.size == 1 &&
+      val valid = physical && Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9, RuntimeProcessExecutionPlanCodec.SCHEMA_V10, RuntimeProcessExecutionPlanCodec.SCHEMA_V11).contains(schema) && selections.size == 1 &&
         matches.exists(g => g.operation == GitOperationKind.ReconnectManagedWorktree && allowed.contains(g.capability)) &&
         !validationchecks.exists(_.target == managed.alias) &&
         !declaration.workspaceInitializations.exists(x => x.alias == managed.alias || x.parent == managed.alias) &&
@@ -339,7 +343,8 @@ private[cncf] object RuntimeProcessExecutionPlan {
             case _ => Consequence.configurationInvalid("Dynamic TestOnly requires exactly one same-workspace opted-in TestCompile owner")
           }
       definition <- SbtProgramDefinition.prepareC(declaration.operation, declaration.capability,
-        declaration.identity, declaration.sbtExecutable, declaration.limits, declaration.environment, declaration.testClasses, declaration.validationMode, discovery, declaration.discoveredTests, declaration.lintInput)
+        declaration.identity, declaration.sbtExecutable, declaration.limits, declaration.environment, declaration.testClasses,
+        declaration.validationMode, discovery, declaration.discoveredTests, declaration.lintInput, declaration.serialWrapper)
     } yield values :+ (declaration.target -> definition) }
     gittagged <- allgit.foldLeft(Consequence.success(Vector.empty[(WorkspaceId, PreparedGitProgram)])) { (prior, declaration) => for {
       values <- prior
@@ -373,11 +378,11 @@ private[cncf] object RuntimeProcessExecutionPlan {
       definition <- ScalaToolProgramDefinition.prepareC(declaration)
     } yield values :+ (declaration.target -> definition) }
     tagged = sbttagged.map(_._2.definition) ++ gittagged.map(_._2.definition) ++ checktagged.map(_._2.definition) ++ fluttertagged.map(_._2.definition) ++ scalatooltagged.map(_._2.definition)
-    _ <- if (Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9, RuntimeProcessExecutionPlanCodec.SCHEMA_V10).contains(schema))
+    _ <- if (Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9, RuntimeProcessExecutionPlanCodec.SCHEMA_V10, RuntimeProcessExecutionPlanCodec.SCHEMA_V11).contains(schema))
       (programs ++ tagged).foldLeft(Consequence.unit)((prior, definition) =>
         prior.flatMap(_ => ProcessProgramDefinition.validatePreparedArgumentsC(definition)))
       else Consequence.unit
-    _ <- if (!Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V6, RuntimeProcessExecutionPlanCodec.SCHEMA_V7, RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9, RuntimeProcessExecutionPlanCodec.SCHEMA_V10).contains(schema) ||
+    _ <- if (!Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V6, RuntimeProcessExecutionPlanCodec.SCHEMA_V7, RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9, RuntimeProcessExecutionPlanCodec.SCHEMA_V10, RuntimeProcessExecutionPlanCodec.SCHEMA_V11).contains(schema) ||
         (programs ++ tagged).map(_.safeProgramIdentity).distinct.size == (programs ++ tagged).size)
       Consequence.unit else Consequence.configurationInvalid("Runtime process safe identities must be unique across all program families")
     policy <- ProcessExecutionPolicy.createC(programs ++ tagged)
@@ -424,7 +429,7 @@ private[cncf] object RuntimeProcessExecutionPlan {
         else Consequence.success(ProcessProgramDefinition.bindPrepared(program.definition,
           sbt = Some(SbtProgramMetadata(binding, program.operation, program.testclasses,
             validationMode = program.validationmode, discovery = program.discovery,
-            discoveredTests = program.discoveredtests, lintEnabled = program.lintenabled)))))
+            discoveredTests = program.discoveredtests, lintEnabled = program.lintenabled, serialWrapper = program.serialwrapper)))))
       git <- _bind_c_(prepared.git, workspace, (program: PreparedGitProgram, binding: WorkspaceBinding) =>
         if (!binding.isDormant && !binding.isUnavailable) program.bindC(binding)
         else Consequence.success(ProcessProgramDefinition.bindPrepared(program.definition, git = Some(program.parameters.bind(binding)))))

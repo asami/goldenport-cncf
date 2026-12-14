@@ -21,7 +21,8 @@ enum SbtTestScope {
  * @since   Oct. 15, 2026
  *  version Oct. 24, 2026
  *  version Nov. 30, 2026
- * @version Dec. 12, 2026
+ *  version Dec. 12, 2026
+ * @version Dec. 15, 2026
  * @author  ASAMI, Tomoharu
  */
 final case class SbtTarget(workspaceId: WorkspaceId, scenario: Option[SbtScenarioSelection] = None,
@@ -348,7 +349,8 @@ private[cncf] final case class SbtProgramMetadata(
   validationMode: Option[SbtValidationMode.Binding] = None,
   discovery: Option[SbtValidationDiscovery.Binding] = None, discoveredTests: Boolean = false,
   lintEnabled: Boolean = false, lintInput: Option[SbtLintInput] = None,
-  compilerCapture: Option[SbtCompilerCaptureContext] = None
+  compilerCapture: Option[SbtCompilerCaptureContext] = None,
+  serialWrapper: Option[Path] = None
 ) {
   def effect: ExternalEffect = ExternalEffect(ExternalEffectKind.Build, binding.workspaceId)
 }
@@ -360,13 +362,15 @@ private[cncf] final case class PreparedSbtProgram(
   validationmode: Option[SbtValidationMode.Binding],
   discovery: Option[SbtValidationDiscovery.Binding],
   discoveredtests: Boolean,
-  lintenabled: Boolean
+  lintenabled: Boolean,
+  serialwrapper: Option[Path]
 ) {
   def bindC(binding: WorkspaceBinding): Consequence[ProcessProgramDefinition] =
     if (binding == null) WorkspaceBinding.unavailableC
     else binding.workingDirectoryC.map(_ => ProcessProgramDefinition.bindPrepared(definition,
       sbt = Some(SbtProgramMetadata(binding, operation, testclasses,
-        validationMode = validationmode, discovery = discovery, discoveredTests = discoveredtests, lintEnabled = lintenabled))))
+        validationMode = validationmode, discovery = discovery, discoveredTests = discoveredtests,
+        lintEnabled = lintenabled, serialWrapper = serialwrapper))))
 }
 
 private[cncf] object SbtProgramDefinition {
@@ -395,7 +399,7 @@ private[cncf] object SbtProgramDefinition {
     testClasses: Vector[String],
     validationMode: Option[SbtValidationMode.Binding],
     discovery: Option[SbtValidationDiscovery.Binding],
-    discoveredTests: Boolean, lintEnabled: Boolean = false
+    discoveredTests: Boolean, lintEnabled: Boolean = false, serialWrapper: Option[Path] = None
   ): Consequence[PreparedSbtProgram] =
     for {
       _ <- if (operation != null) Consequence.unit else _invalid_operation_c
@@ -412,6 +416,7 @@ private[cncf] object SbtProgramDefinition {
         else Consequence.configurationInvalid("Mode binding requires exact TestOnly selection")
       _ <- if (!lintEnabled || operation == SbtOperation.FixCheck) Consequence.unit else Consequence.configurationInvalid("Lint input binding requires FixCheck")
       executable <- SbtExecutableLocation.resolveC(sbtExecutable, environment)
+      wrapper <- _serial_wrapper_c(serialWrapper, executable)
       basearguments = Vector(
         "--batch",
         "-Dsbt.server.autostart=false",
@@ -433,7 +438,22 @@ private[cncf] object SbtProgramDefinition {
         capability, safeProgramIdentity, executable.toString, arguments,
         ProcessArgumentPolicy(arguments), limits, Set.empty, environment = environment
       )
-    } yield PreparedSbtProgram(definition, operation, testClasses, validationMode, discovery, discoveredTests, lintEnabled)
+    } yield PreparedSbtProgram(definition, operation, testClasses, validationMode, discovery, discoveredTests, lintEnabled, wrapper)
+
+  private def _serial_wrapper_c(wrapper: Option[Path], sbt: Path): Consequence[Option[Path]] =
+    wrapper match {
+      case None => Consequence.success(None)
+      case Some(path) if path != null && path.isAbsolute && path == path.normalize() =>
+        try {
+          val executable = path.toRealPath()
+          if (executable != sbt && Files.isRegularFile(executable) && Files.isExecutable(executable))
+            Consequence.success(Some(executable))
+          else Consequence.configurationInvalid("SBT serial wrapper must be a distinct available executable")
+        } catch {
+          case NonFatal(_) => Consequence.configurationInvalid("SBT serial wrapper executable is unavailable")
+        }
+      case _ => Consequence.configurationInvalid("SBT serial wrapper requires an absolute normalized path")
+    }
 
   private def _invalid_operation_c: Consequence[Unit] =
     Consequence.argumentPolicyViolation("operation", "sbt.execution.operation", "Compile, TestCompile, Test, TestOnly, FixCheck or PublishLocal", "unknown")

@@ -12,7 +12,8 @@ import org.goldenport.Consequence
  * @since   Jul. 17, 2026
  *  version Jul. 18, 2026
  *  version Oct. 28, 2026
- * @version Dec. 12, 2026
+ *  version Dec. 12, 2026
+ * @version Dec. 15, 2026
  * @author  ASAMI, Tomoharu
  */
 /**
@@ -100,7 +101,8 @@ final class LocalProcessExecutionDriver(
       val startedat = System.nanoTime()
       try {
         val executable = Path.of(execution.definition._executable_location)
-        if (_closed.get || !Files.isRegularFile(executable) || !Files.isExecutable(executable))
+        val paths = Vector(executable) ++ execution.definition._sbt_metadata.flatMap(_.serialWrapper)
+        if (_closed.get || !paths.forall(path => Files.isRegularFile(path) && Files.isExecutable(path)))
           Consequence.success(Some(_completed_handle(execution, startedat, ProcessExecutionTermination.NotStarted)))
         else
           Consequence.success(None)
@@ -286,7 +288,20 @@ final class LocalProcessExecutionDriver(
       ProcessArgumentPolicy(Vector.empty, permittedArgumentVectors = Set(arguments))
         .validateC(arguments, execution.effectiveLimits).toOption.isEmpty)
       return Consequence.success(_completed_handle(execution, startedat, ProcessExecutionTermination.NotStarted))
-    val command = execution.definition._executable_location +: arguments
+    val executable = execution.definition._executable_location
+    val serial = execution.definition._sbt_metadata.flatMap(_.serialWrapper) match {
+      case None => None
+      case Some(wrapper) =>
+        val prepared = for {
+          directory <- workingdirectory
+          area <- workarea
+          launch <- SbtSerialLaunch.prepareC(wrapper, executable, directory, area).toOption
+        } yield launch
+        if (prepared.isEmpty)
+          return Consequence.success(_completed_handle(execution, startedat, ProcessExecutionTermination.NotStarted))
+        prepared
+    }
+    val command = serial.fold(executable +: arguments)(_.command(arguments))
     ProcessExecutionProgress.observe(progress, execution, ProcessExecutionProgressState.Launching)
     _launches_in_flight.incrementAndGet()
     val task = try LocalProcessExecutionDriver._launch_executor.submit(new Callable[Process] {
@@ -321,6 +336,7 @@ final class LocalProcessExecutionDriver(
         workarea,
         progress,
         dialogue,
+        serial,
         () => _termination_unconfirmed.set(true),
         () => {
           _active_processes.remove(process)
@@ -497,6 +513,7 @@ private final class LocalProcessExecutionHandle(
   workarea: Option[ProcessExecutionWorkArea],
   progress: ProcessExecutionProgress,
   dialogue: Boolean,
+  serial: Option[SbtSerialLaunch],
   onunconfirmed: () => Unit,
   onterminal: () => Unit
 ) extends ProcessExecutionDialogueHandle {
@@ -631,7 +648,10 @@ private final class LocalProcessExecutionHandle(
       val stderr = _await_capture(_stderr_future)
       _stdin_future.foreach(_await_input)
       val completed = _termination_lock.synchronized {
-        _result_c(_confirmed_termination(termination), stdout, stderr).map { result =>
+        val confirmed = _confirmed_termination(termination)
+        val observed = serial.fold(confirmed)(_.observedTermination(confirmed))
+        if (serial.nonEmpty && observed == ProcessExecutionTermination.TerminationUnconfirmed) onunconfirmed()
+        _result_c(observed, stdout, stderr).map { result =>
           _complete(result)
           result
         }
