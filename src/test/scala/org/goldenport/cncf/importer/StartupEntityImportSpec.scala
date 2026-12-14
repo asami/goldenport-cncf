@@ -9,10 +9,12 @@ import org.goldenport.Consequence
 import org.goldenport.cncf.bootstrap.{BootstrapConfig, CncfBootstrap}
 import org.goldenport.cncf.cli.CncfRuntime
 import org.goldenport.cncf.component.{Component, ComponentId, ComponentInstanceId, ComponentInit, ComponentOrigin}
-import org.goldenport.cncf.context.{DataStoreContext, EntityStoreContext, ExecutionContext, ObservabilityContext, RuntimeContext, ScopeContext, ScopeKind, TraceId}
-import org.goldenport.cncf.entity.{EntityPersistent, EntityQuery, EntityStoreSpace}
+import org.goldenport.cncf.context.{DataStoreContext, EntitySpaceContext, EntityStoreContext, ExecutionContext, ObservabilityContext, RuntimeContext, ScopeContext, ScopeKind, TraceId}
+import org.goldenport.cncf.datastore.DataStore
+import org.goldenport.cncf.directive.Query
+import org.goldenport.cncf.entity.{EntityPersistent, EntityQuery, EntityRevisionBinding, EntityRevisionRepresentation, EntitySearchScope, EntityStoreSpace}
 import org.goldenport.cncf.entity.EntityStoreImportSeedSpec.{MappedSeedEntity, _mapped_seed_persistent}
-import org.goldenport.cncf.entity.runtime.{EntityCollection, EntityDescriptor, EntityLoader, EntityMemoryPolicy, EntityRealm, EntityRealmState, EntityStorage, EntityRuntimePlan, PartitionStrategy}
+import org.goldenport.cncf.entity.runtime.{EntityCollection, EntityDescriptor, EntityLoader, EntityMemoryPolicy, EntityRealm, EntityRealmState, EntitySpace, EntityStorage, EntityRuntimePlan, PartitionedMemoryRealm, PartitionStrategy}
 import org.goldenport.cncf.unitofwork.UnitOfWorkOp
 import org.goldenport.cncf.http.FakeHttpDriver
 import org.goldenport.protocol.Protocol
@@ -20,7 +22,7 @@ import org.goldenport.record.Record
 import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
-import org.simplemodeling.model.datatype.{EntityCollectionId, EntityId}
+import org.simplemodeling.model.datatype.{EntityCollectionId, EntityId, EntityRevision}
 
 /*
  * @since   Mar. 27, 2026
@@ -43,8 +45,8 @@ final class StartupEntityImportSpec
   private val _p2_id = _parse_entity_id(_p2_id_text)
 
   "Startup import for cncf.import.entity.file" should {
-    "persist a mapped startup seed in SQLite and read it after restarting without the seed" in {
-      Given("a startup seed with an ordered list of content references and a fresh SQLite database")
+    "agree on the embedded seed revision in the working set and SQLite across restarts" in {
+      Given("an embedded entity collection, a seed with ordered content references and a fresh SQLite database")
       val cwd = Files.createTempDirectory("cncf-startup-mapped-seed")
       val file = cwd.resolve("seed.yaml")
       Files.writeString(file, s"""entitystore:
@@ -56,36 +58,70 @@ final class StartupEntityImportSpec
         |          - beta
         |""".stripMargin)
       val expected = MappedSeedEntity(_p1_id, Vector("alpha", "beta"))
+      val advanced = EntityRevision.createC(7L).get.get
+      val binding = EntityRevisionBinding(EntityRevisionRepresentation.Embedded)
 
-      def _read_after_startup_(args: Array[String]): Consequence[Option[MappedSeedEntity]] = {
+      def _with_startup_[A](args: Array[String])(
+        use: (EntityCollection[MappedSeedEntity], ExecutionContext) => A
+      ): A = {
         val handle = CncfBootstrap.initialize(BootstrapConfig(
           cwd = cwd,
           args = args,
-          extraComponents = _entity_components(_, _mapped_seed_persistent)
+          extraComponents = _entity_components(_, _mapped_seed_persistent, Some(binding))
         )) match {
           case Consequence.Success(value) => value
           case Consequence.Failure(conclusion) => fail(conclusion.show)
         }
         try {
-          val config = handle.subsystem.globalRuntimeContext.config
-          given ExecutionContext = _execution_context(config.dataStoreSpace, config.entityStoreSpace)
-          config.entityStoreSpace.load(UnitOfWorkOp.EntityStoreLoad(_p1_id, _mapped_seed_persistent))
+          val subsystem = handle.subsystem
+          val config = subsystem.globalRuntimeContext.config
+          val component = subsystem.components.find(_.entitySpace.entityOption(_collection_id).isDefined)
+            .getOrElse(fail("startup seed collection is not registered"))
+          val context = _execution_context(config.dataStoreSpace, config.entityStoreSpace, Some(component.entitySpace))
+          use(component.entitySpace.entity[MappedSeedEntity]("person"), context)
         } finally {
           handle.close()
         }
       }
 
-      When("starting the runtime with the import file")
-      val imported = _read_after_startup_(_args(cwd, file.toString))
+      def _listed_(using context: ExecutionContext): Consequence[Vector[MappedSeedEntity]] = {
+        val query = EntityQuery[MappedSeedEntity](_collection_id, Query.plan(Record.empty), EntitySearchScope.Store)
+        context.entityStoreSpace.search(UnitOfWorkOp.EntityStoreSearch(query, _mapped_seed_persistent)).map(_.data)
+      }
 
-      Then("the normal EntityStore read returns the mapped logical entity")
-      imported shouldBe Consequence.success(Some(expected))
+      When("starting the runtime with the import file")
+      _with_startup_(_args(cwd, file.toString)) { (collection, context) =>
+        given ExecutionContext = context
+
+        Then("the normal EntityStore list and working set return the initial embedded revision")
+        _listed_ shouldBe Consequence.success(Vector(expected))
+        collection.storage.memoryRealm.flatMap(_.get(_p1_id)) shouldBe Some(expected)
+
+        When("advancing the stored revision before reseeding")
+        val collectionid = DataStore.CollectionId.EntityStore(_collection_id)
+        val entryid = DataStore.EntryId(_p1_id)
+        val store = context.dataStoreSpace.dataStore(collectionid).get.get
+        val row = store.load(collectionid, entryid).get.flatten.get
+        store.save(collectionid, entryid, row.upsertSingle(binding.storageFieldName, advanced.value)).get shouldBe defined
+      }
+
+      val reseeded = _with_startup_(_args(cwd, file.toString)) { (collection, context) =>
+        given ExecutionContext = context
+        _listed_ -> collection.resolveScoped(_p1_id)
+      }
+
+      Then("reseeding refreshes the working set with the same advanced revision seen by the normal list")
+      val preserved = expected.copy(revision = advanced)
+      reseeded shouldBe (Consequence.success(Vector(preserved)) -> Consequence.success(preserved))
 
       When("starting a new runtime against the same SQLite file without an import")
-      val reopened = _read_after_startup_(_args(cwd))
+      val reopened = _with_startup_(_args(cwd)) { (_, context) =>
+        given ExecutionContext = context
+        _listed_
+      }
 
-      Then("the content references remain readable from the persisted row")
-      reopened shouldBe Consequence.success(Some(expected))
+      Then("the normal list still returns the content references and advanced revision from the persisted row")
+      reopened shouldBe Consequence.success(Vector(preserved))
     }
 
     "import entities from a URL via startup reading helper" in {
@@ -568,7 +604,8 @@ final class StartupEntityImportSpec
 
   private def _entity_components[E](
     subsystem: org.goldenport.cncf.subsystem.Subsystem,
-    persistent: EntityPersistent[E]
+    persistent: EntityPersistent[E],
+    binding: Option[EntityRevisionBinding] = None
   ): Seq[Component] = {
     val component = new Component() {}
     val name = "startup_entity_registry"
@@ -586,11 +623,14 @@ final class StartupEntityImportSpec
         origin = ComponentOrigin.Embed
       )
     )
-    component.entitySpace.registerEntity("person", _collection(persistent))
+    component.entitySpace.registerEntity("person", _collection(persistent, binding))
     Seq(component)
   }
 
-  private def _collection[E](persistent: EntityPersistent[E]): EntityCollection[E] = {
+  private def _collection[E](
+    persistent: EntityPersistent[E],
+    binding: Option[EntityRevisionBinding]
+  ): EntityCollection[E] = {
     given EntityPersistent[E] = persistent
     val storerealm = new EntityRealm[E](
       entityName = "person",
@@ -601,17 +641,20 @@ final class StartupEntityImportSpec
       collectionId = _collection_id,
       plan = EntityRuntimePlan(
         entityName = "person",
-        memoryPolicy = EntityMemoryPolicy.StoreOnly,
+        memoryPolicy = if (binding.isDefined) EntityMemoryPolicy.LoadToMemory else EntityMemoryPolicy.StoreOnly,
         workingSet = None,
         partitionStrategy = PartitionStrategy.byOrganizationMonthUTC,
         maxPartitions = 4,
         maxEntitiesPerPartition = 16
       ),
-      persistent = persistent
+      persistent = persistent,
+      revisionBinding = binding
     )
     new EntityCollection[E](
       descriptor = descriptor,
-      storage = EntityStorage(storerealm, None)
+      storage = EntityStorage(storerealm, binding.map(_ =>
+        new PartitionedMemoryRealm[E](strategy = PartitionStrategy.byOrganizationMonthUTC, idOf = persistent.id)
+      ))
     )
   }
 
@@ -663,7 +706,8 @@ final class StartupEntityImportSpec
 
   private def _execution_context(
     datastorespace: org.goldenport.cncf.datastore.DataStoreSpace,
-    entitystorespace: org.goldenport.cncf.entity.EntityStoreSpace
+    entitystorespace: org.goldenport.cncf.entity.EntityStoreSpace,
+    entityspace: Option[EntitySpace] = None
   ): ExecutionContext = {
     val observability = ObservabilityContext(
       traceId = TraceId("test", "startup_entity_import"),
@@ -679,7 +723,8 @@ final class StartupEntityImportSpec
         observabilityContext = observability,
         httpDriverOption = Some(FakeHttpDriver.okText("nop")),
         datastore = Some(DataStoreContext(datastorespace)),
-        entitystore = Some(EntityStoreContext(entitystorespace))
+        entitystore = Some(EntityStoreContext(entitystorespace)),
+        entityspace = entityspace.map(EntitySpaceContext(_))
       ),
       unitofworksupplier = () => new org.goldenport.cncf.unitofwork.UnitOfWork(context),
       unitofworkinterpreterfn = new (org.goldenport.cncf.unitofwork.UnitOfWorkOp ~> Consequence) {

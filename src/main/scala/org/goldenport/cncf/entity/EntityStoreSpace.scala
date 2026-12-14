@@ -12,6 +12,7 @@ import org.simplemodeling.model.datatype.{
 }
 import org.goldenport.cncf.datastore.DataStore
 import org.goldenport.cncf.directive.*
+import org.goldenport.cncf.entity.runtime.EntityDescriptor
 import org.goldenport.cncf.observability.CallTreeValueSummary
 import org.goldenport.record.Record
 import org.simplemodeling.model.directive.Update
@@ -246,6 +247,35 @@ class EntityStoreSpace {
   private[cncf] def importSeed[T](
     seed: EntityStoreSeed[T]
   )(using ctx: ExecutionContext, tc: EntityPersistent[T]): Consequence[Unit] =
+    _import_seed(seed, None)((entity, _) => Consequence.success(entity))(_ => ())
+
+  private[cncf] def importSeed[T](
+    seed: EntityStoreSeed[T],
+    descriptor: EntityDescriptor[T]
+  )(onstored: T => Unit)(using ctx: ExecutionContext): Consequence[Unit] = {
+    val persistent = descriptor.persistent
+    val cid = descriptor.collectionId
+    given EntityPersistent[T] = persistent
+    _import_seed(seed, Some(descriptor)) { (entity, candidate) =>
+      descriptor.revisionBinding match {
+        case Some(binding) =>
+          EntityPersistent._admit_store_record(persistent, cid, candidate).flatMap { admitted =>
+            binding.decodeEntity(admitted)(EntityPersistent._decode_admitted_store_record(persistent, cid, _))
+          }
+        case None =>
+          Consequence.success(entity)
+      }
+    }(onstored)
+  }
+
+  private def _import_seed[T](
+    seed: EntityStoreSeed[T],
+    descriptor: Option[EntityDescriptor[T]]
+  )(
+    prepare: (T, Record) => Consequence[T]
+  )(
+    onstored: T => Unit
+  )(using ctx: ExecutionContext, tc: EntityPersistent[T]): Consequence[Unit] =
     _with_calltree(
       "space:entitystore:import-seed",
       Map(
@@ -260,48 +290,76 @@ class EntityStoreSpace {
           val cid = id.collection
           for {
             _ <- _by_collection(cid)
+            binding <- descriptor match {
+              case Some(value) if value.collectionId != cid =>
+                Consequence.argumentInvalid(
+                  s"seed entity collection ${cid.print} does not match ${value.collectionId.print}"
+                )
+              case Some(value) =>
+                Consequence.success(value.revisionBinding)
+              case None =>
+                Consequence.success(ctx.entitySpace.entityOption(cid).flatMap(_.descriptor.revisionBinding))
+            }
             dscid <- dataStoreCollection(cid)
             dsid <- dataStoreEntryId(id)
             ds <- ctx.dataStoreSpace.dataStore(dscid)
             source <- EntityPersistent._to_provider_record(tc, cid, entry.entity)
-            record = EntityConcurrencyMetadata.initializeForCreate(source)
-            _ <- _with_calltree(
-              "space:datastore:create",
-              Map(
-                "space"      -> "datastore",
-                "operation"  -> "create",
-                "collection" -> dscid.print,
-                "entry_id"   -> dsid.print
-              )
-            ) {
-              ds.create(dscid, dsid, record)
+            record <- binding match {
+              case Some(value) =>
+                val sanitized = EntityConcurrencyMetadata.withoutManagedField(source)
+                value.initializeForCreate(value.withoutManagedRevision(sanitized))
+              case None =>
+                Consequence.success(EntityConcurrencyMetadata.initializeForCreate(source))
+            }
+            prepared = prepare(entry.entity, record)
+            stored <- prepared.flatMap { created =>
+              _with_calltree(
+                "space:datastore:create",
+                Map(
+                  "space"      -> "datastore",
+                  "operation"  -> "create",
+                  "collection" -> dscid.print,
+                  "entry_id"   -> dsid.print
+                )
+              ) {
+                ds.create(dscid, dsid, record).map(_ => created)
+              }
             }.recoverWith { case _ =>
               ds.load(dscid, dsid).flatMap { existing =>
-                val preserved = existing match {
-                  case Some(value) =>
+                val preserved = (existing, binding, prepared) match {
+                  case (Some(value), Some(managed), _) =>
+                    managed.revision(value).map { revision =>
+                      managed.withoutManagedRevision(record) ++
+                        Record.dataAuto(managed.storageFieldName -> revision.value)
+                    }
+                  case (Some(value), None, _) =>
                     EntityConcurrencyMetadata.preserveForMutation(
                       record,
                       value
                     )
-                  case None =>
+                  case (None, _, Consequence.Failure(conclusion)) =>
+                    Consequence.Failure(conclusion)
+                  case (None, _, _) =>
                     Consequence.success(record)
                 }
                 preserved.flatMap { value =>
-                  _with_calltree(
-                    "space:datastore:save",
-                    Map(
-                      "space"      -> "datastore",
-                      "operation"  -> "save",
-                      "collection" -> dscid.print,
-                      "entry_id"   -> dsid.print
-                    )
-                  ) {
-                    ds.save(dscid, dsid, value)
+                  prepare(entry.entity, value).flatMap { decoded =>
+                    _with_calltree(
+                      "space:datastore:save",
+                      Map(
+                        "space"      -> "datastore",
+                        "operation"  -> "save",
+                        "collection" -> dscid.print,
+                        "entry_id"   -> dsid.print
+                      )
+                    ) {
+                      ds.save(dscid, dsid, value).map(_ => decoded)
+                    }
                   }
                 }
               }
             }
-          } yield ()
+          } yield onstored(stored)
         }
       }
     }

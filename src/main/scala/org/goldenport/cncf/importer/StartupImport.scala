@@ -9,7 +9,7 @@ import org.goldenport.Consequence
 import org.goldenport.cncf.config.RuntimeConfig
 import org.goldenport.cncf.context.{DataStoreContext, EntityStoreContext, ExecutionContext, RuntimeContext, ScopeContext, ScopeKind}
 import org.goldenport.cncf.datastore.{DataStore, DataStoreSeed, DataStoreSeedEntry}
-import org.goldenport.cncf.entity.{EntityPersistent, EntityStoreSeed, EntityStoreSeedEntry, EntityStoreSpace}
+import org.goldenport.cncf.entity.{EntityStoreSeed, EntityStoreSeedEntry, EntityStoreSpace}
 import org.goldenport.cncf.entity.runtime.EntityCollection
 import org.goldenport.cncf.unitofwork.{UnitOfWork, UnitOfWorkOp}
 import org.goldenport.record.Record
@@ -22,7 +22,8 @@ import org.simplemodeling.model.datatype.EntityCollectionId
  *  version Apr. 14, 2026
  *  version Aug.  4, 2026
  *  version Oct. 17, 2026
- * @version Nov. 17, 2026
+ *  version Nov. 17, 2026
+ * @version Dec. 15, 2026
  * @author  ASAMI, Tomoharu
  */
 object StartupImport {
@@ -581,12 +582,11 @@ object StartupImport {
     record: Record
   )(using ctx: ExecutionContext): Consequence[Unit] = {
     val persistent = collection.descriptor.persistent
-    given EntityPersistent[E] = persistent
     persistent.fromRecord(record).flatMap { entity =>
       val seed = EntityStoreSeed(Vector(EntityStoreSeedEntry(entity)))
-      entitystorespace.importSeed(seed).map { _ =>
-        collection.storage.storeRealm.put(entity)
-        collection.storage.memoryRealm.foreach(_.put(entity))
+      entitystorespace.importSeed(seed, collection.descriptor) { stored =>
+        collection.storage.storeRealm.put(stored)
+        collection.storage.memoryRealm.foreach(_.put(stored))
       }
     }
   }
