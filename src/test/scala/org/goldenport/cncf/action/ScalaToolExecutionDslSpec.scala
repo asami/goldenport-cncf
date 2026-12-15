@@ -1,6 +1,6 @@
 /**
  * @since   Dec. 11, 2026
- * @version Dec. 14, 2026
+ * @version Dec. 15, 2026
  */
 package org.goldenport.cncf.action
 
@@ -11,6 +11,7 @@ import scala.util.Using
 import scala.util.control.NonFatal
 import io.circe.Json
 import org.goldenport.Consequence
+import org.goldenport.observation.Descriptor
 import org.goldenport.cncf.processexecution.*
 import org.goldenport.cncf.unitofwork.*
 import org.goldenport.cncf.workspace.*
@@ -34,6 +35,55 @@ final class ScalaToolExecutionDslSpec extends AnyWordSpec with Matchers with Giv
   private def _observed(value: ScalaToolExecutionAttempt): ScalaToolExecutionResult = value match {
     case ScalaToolExecutionAttempt.Observed(result) => result
     case other => fail(s"Expected actual typed fixture observation, got $other")
+  }
+  private def _workspace_comparison_detail(result: ScalaToolExecutionResult): String =
+    result.workspaceComparisonFailure.flatMap(_.cause.descriptor.facets.collectFirst {
+      case Descriptor.Facet.Actual(text: String) => text
+    }).getOrElse(fail("Expected structured workspace comparison evidence"))
+
+  private def _fixture_resource_audit(): ProcessExecutionResult = {
+    val empty = ProcessExecutionCapture(Vector.empty, 0L, false)
+    ProcessExecutionResult(ProcessExecutionTermination.Exited(0), empty, empty, Vector.empty, 1L, "fixture-resource-audit")
+  }
+
+  private def _compiler_evidence(fixture: ScalaToolSpecFixture,
+    receiptWorkspace: WorkspaceId): (SbtCompilerEvidence, ProcessExecutionResult) = {
+    val root = fixture.root.toRealPath()
+    val module = root.resolve("modules/consumer-input")
+    val binding = WorkspaceBinding.createC(receiptWorkspace, root).toOption.get
+    val original = ScalaToolWorkspaceSnapshot.scopedObservationC(binding).toOption.get
+    val scope = SbtCompilerOutputScope(original.digest, Vector("modules/consumer-input/target"), Vector.empty,
+      ScalaToolWorkspaceSnapshot.encodeOutputBaselineC(original).toOption.get)
+    val projection = ScalaToolWorkspaceSnapshot.projectOutputScopeC(original, scope).toOption.get
+    val invocation = "scope-v7:fixture-compiler-invocation"
+    val operation = SbtOperation.Compile
+    val configuration = SbtCompilerConfiguration("fixture-compiler-main", root.toUri.toString, "root",
+      root.toString, "main", "3.3.8", Vector.empty, Vector.empty,
+      Vector(SbtCompilerCapture.fileIdentity(root.resolve("src/main/scala/Main.scala"))),
+      root.resolve("target/classes").toString)
+    val diagnostic = SbtCompilerDiagnostic(configuration.identity, configuration.sources.head, Some(1), "fixture diagnostic")
+    val anchor = SbtCompilerCapture.bindingToken(receiptWorkspace.print, root.toString, original.digest, invocation, operation)
+    def _module_(identity: String, path: Path, source: Path): Json =
+      Json.obj("build" -> Json.fromString(root.toUri.toString), "project" -> Json.fromString(identity),
+        "base" -> Json.fromString(path.toString), "target" -> Json.fromString(path.resolve("target").toString),
+        "protectedDirectories" -> Json.arr(Json.fromString(source.toString)))
+    def _marker_(kind: String, value: Json): String = {
+      val bytes = Json.obj("kind" -> Json.fromString(kind), "value" -> value, "binding" -> Json.fromString(anchor))
+        .noSpaces.getBytes(UTF_8)
+      s"CNCF-COMPILER-V1 $invocation " + java.util.Base64.getUrlEncoder.withoutPadding().encodeToString(bytes)
+    }
+    val sourceDirectory = root.resolve("src/main/scala")
+    val bytes = Vector(
+      _marker_("layout", Json.arr(_module_("root", root, sourceDirectory), _module_("consumerInput", module, sourceDirectory))),
+      _marker_("inputs", SbtCompilerEvidence.configurationJson(configuration)),
+      _marker_("error", SbtCompilerEvidence.diagnosticJson(diagnostic))).mkString("\n").getBytes(UTF_8).toVector
+    val process = ProcessExecutionResult(ProcessExecutionTermination.Exited(1),
+      ProcessExecutionCapture(bytes, bytes.size.toLong, false), ProcessExecutionCapture(Vector.empty, 0L, false),
+      Vector.empty, 1L, "fixture-compile")
+    val evidence = SbtCompilerEvidence(SbtCompilerEvidenceDisposition.Authoritative, "same-invocation-zinc-inputs-and-reporter",
+      receiptWorkspace.print, root.toString, projection.digest, invocation, operation, Vector(configuration), Vector(diagnostic),
+      SbtCompilerCapture.processDigest(process), Some(scope))
+    evidence -> process
   }
 
   "Resolved Scalafmt execution" should {
@@ -308,11 +358,9 @@ final class ScalaToolExecutionDslSpec extends AnyWordSpec with Matchers with Giv
       }
     }
 
-    "refuse crossed and duplicated BSP identities and mark build-input mutation stale" in {
-      Vector(("fixture-crossed-sources", ScalaToolBspDiscoveryDisposition.Failed),
-        ("fixture-duplicate-target", ScalaToolBspDiscoveryDisposition.Failed),
-        ("fixture-mutate-build", ScalaToolBspDiscoveryDisposition.Stale)).foreach { case (scenario, expected) =>
-        Given("a fixed BSP executable whose invalid response or mutation remains observable")
+    "refuse crossed and duplicated BSP identities" in {
+      Vector("fixture-crossed-sources", "fixture-duplicate-target").foreach { scenario =>
+        Given("a fixed BSP executable whose response contains a crossed or duplicate identity")
         val fixture = new ScalaToolSpecFixture(compilerOptions = Vector(scenario), application = true)
         try {
           val reference = fixture.evaluate(UnitOfWorkOp.ScalaToolBind(ScalaToolWorkspaceTarget(fixture.workspaceId, "candidate")))
@@ -320,12 +368,261 @@ final class ScalaToolExecutionDslSpec extends AnyWordSpec with Matchers with Giv
           val target = ScalaToolBspDiscoveryTarget(reference, "local", _path("src/main/scala/Main.scala"))
           val result = _observed(fixture.evaluate(UnitOfWorkOp.ScalaToolExecAttempt(target, ScalaToolOperation.BspTargetDiscovery)))
           Then("no invalid observation can construct a usable selection")
-          result.targetDiscovery.get.disposition shouldBe expected
+          result.targetDiscovery.get.disposition shouldBe ScalaToolBspDiscoveryDisposition.Failed
           result.targetDiscovery.get.selection shouldBe None
           result.protocolFailure should not be empty
+          result.workspaceComparisonFailure shouldBe None
           result.processReceipts should not be empty
         } finally fixture.close()
       }
+    }
+
+    "name a changed build input after a successful BSP exchange" in {
+      Given("a fixed BSP executable and an admitted build input it will change")
+      val fixture = new ScalaToolSpecFixture(compilerOptions = Vector("fixture-mutate-build"), application = true)
+      try {
+        Files.writeString(fixture.root.resolve("build.sbt"), "// original build input\n")
+        val reference = fixture.evaluate(UnitOfWorkOp.ScalaToolBind(ScalaToolWorkspaceTarget(fixture.workspaceId, "candidate")))
+        val target = ScalaToolBspDiscoveryTarget(reference, "local", _path("src/main/scala/Main.scala"))
+        When("the admitted discovery receives valid target metadata and the build input changes")
+        val result = _observed(fixture.evaluate(UnitOfWorkOp.ScalaToolExecAttempt(target, ScalaToolOperation.BspTargetDiscovery)))
+        Then("the process exit is retained but confirmed drift identifies the relative build input and suppresses selection")
+        result.processResult.termination shouldBe ProcessExecutionTermination.Exited(0)
+        result.targetDiscovery.get.disposition shouldBe ScalaToolBspDiscoveryDisposition.Stale
+        result.targetDiscovery.get.reason shouldBe "stale-workspace-after-bsp-discovery"
+        result.targetDiscovery.get.selection shouldBe None
+        result.protocolFailure shouldBe None
+        val detail = io.circe.parser.parse(_workspace_comparison_detail(result)).toOption.get
+        detail.hcursor.get[Vector[Json]]("changes").toOption.get shouldBe Vector(
+          Json.obj("path" -> Json.fromString("build.sbt"), "kind" -> Json.fromString("input-changed")))
+      } finally fixture.close()
+    }
+
+    "omit a supplementary Unicode format control in a changed path while reporting safe paths" in {
+      Given("an admitted workspace with a build input and a filename containing U+E0001")
+      val fixture = new ScalaToolSpecFixture(
+        compilerOptions = Vector("fixture-mutate-build", "fixture-mutate-format-control-file"), application = true)
+      try {
+        val filename = ScalaToolSpecCommand.FORMAT_CONTROL_FILE
+        val supported = try {
+          Files.writeString(fixture.root.resolve(filename), "original control file")
+          Using.resource(Files.list(fixture.root))(_.anyMatch(path => path.getFileName.toString == filename))
+        } catch {
+          case _: java.nio.file.InvalidPathException => false
+          case e: java.nio.file.FileSystemException if e.getReason == "Invalid argument" => false
+        }
+        assume(supported, "The fixture filesystem must preserve supplementary Unicode format controls in names")
+        Files.writeString(fixture.root.resolve("build.sbt"), "// original build input\n")
+        val reference = fixture.evaluate(UnitOfWorkOp.ScalaToolBind(ScalaToolWorkspaceTarget(fixture.workspaceId, "candidate")))
+        val target = ScalaToolBspDiscoveryTarget(reference, "local", _path("src/main/scala/Main.scala"))
+        When("the BSP process changes both files during discovery")
+        val result = _observed(fixture.evaluate(UnitOfWorkOp.ScalaToolExecAttempt(target, ScalaToolOperation.BspTargetDiscovery)))
+        Then("confirmed drift identifies only the safe path and counts the omitted change")
+        result.processResult.termination shouldBe ProcessExecutionTermination.Exited(0)
+        result.targetDiscovery.get.disposition shouldBe ScalaToolBspDiscoveryDisposition.Stale
+        result.targetDiscovery.get.selection shouldBe None
+        val actual = _workspace_comparison_detail(result)
+        actual should not include (filename)
+        val detail = io.circe.parser.parse(actual).toOption.get
+        detail.hcursor.get[Vector[Json]]("changes").toOption.get shouldBe Vector(
+          Json.obj("path" -> Json.fromString("build.sbt"), "kind" -> Json.fromString("input-changed")))
+        detail.hcursor.get[Int]("omitted").toOption shouldBe Some(1)
+      } finally fixture.close()
+    }
+
+    "identify an observed module cache change when the module has only external sources" in {
+      Given("a root build declaring a nested module without local sources or its own build definition")
+      val fixture = new ScalaToolSpecFixture(compilerOptions = Vector("fixture-mutate-module-cache"), application = true)
+      try {
+        Files.writeString(fixture.root.resolve("build.sbt"),
+          """lazy val consumerInput = project.in(file("modules/consumer-input"))
+            |  .settings(Compile / unmanagedSourceDirectories +=
+            |    baseDirectory.value / ".." / ".." / "src" / "main" / "scala")
+            |""".stripMargin)
+        val relative = "modules/consumer-input/target/scala-3.3.8/update/update_cache_3/inputs"
+        val cache = fixture.root.resolve(relative)
+        Files.createDirectories(cache.getParent)
+        Files.writeString(cache, "original cache")
+        val reference = fixture.evaluate(UnitOfWorkOp.ScalaToolBind(ScalaToolWorkspaceTarget(fixture.workspaceId, "candidate")))
+        val target = ScalaToolBspDiscoveryTarget(reference, "local", _path("src/main/scala/Main.scala"))
+        When("the fixed BSP executable updates that module's cache during discovery")
+        val result = _observed(fixture.evaluate(UnitOfWorkOp.ScalaToolExecAttempt(target, ScalaToolOperation.BspTargetDiscovery)))
+        Then("the existing candidate scope reports the changed cache path and suppresses selection")
+        result.processResult.termination shouldBe ProcessExecutionTermination.Exited(0)
+        result.targetDiscovery.get.disposition shouldBe ScalaToolBspDiscoveryDisposition.Stale
+        result.targetDiscovery.get.selection shouldBe None
+        result.protocolFailure shouldBe None
+        val detail = io.circe.parser.parse(_workspace_comparison_detail(result)).toOption.get
+        detail.hcursor.get[Vector[Json]]("changes").toOption.get shouldBe Vector(
+          Json.obj("path" -> Json.fromString(relative), "kind" -> Json.fromString("input-changed")))
+      } finally fixture.close()
+    }
+
+    "bind the retained compiler output scope for a validation alias of the same admitted workspace" in {
+      Given("a typed Scala tool host, a fixture compiler receipt and a module with only external sources")
+      val fixture = new ScalaToolSpecFixture(compilerOptions = Vector("fixture-mutate-module-cache", "fixture-confirm-module-scope"),
+        application = true, compilerEvidenceAliases = true)
+      try {
+        Files.writeString(fixture.root.resolve("build.sbt"),
+          """lazy val consumerInput = project.in(file("modules/consumer-input"))
+            |  .settings(Compile / unmanagedSourceDirectories +=
+            |    baseDirectory.value / ".." / ".." / "src" / "main" / "scala")
+            |""".stripMargin)
+        val cache = fixture.root.resolve("modules/consumer-input/target/scala-3.3.8/update/update_cache_3/inputs")
+        Files.createDirectories(cache.getParent)
+        Files.writeString(cache, "original cache")
+        val (evidence, process) = _compiler_evidence(fixture, fixture.validationWorkspaceId)
+        val target = ScalaToolWorkspaceTarget(fixture.workspaceId, "candidate")
+        When("the exact failed Compile receipt identifies a candidate but the fixture has no admitted Compile program")
+        val pending = ScalaToolWorkspaceSnapshot.bindCompilerEvidenceC(fixture.context, target, evidence, process).toOption.get
+        val source = _path("src/main/scala/Main.scala")
+        val unchecked = ScalaToolBspDiscoveryTarget(pending, "local", source)
+        Then("neither the public binding nor BSP can use the candidate without native audit authority")
+        pending.compilerResourceAudit shouldBe None
+        fixture.evaluateC(UnitOfWorkOp.ScalaToolBindCompilerEvidence(target, evidence, process)).isSuccess shouldBe false
+        fixture.evaluate(UnitOfWorkOp.ScalaToolExecAttempt(unchecked, ScalaToolOperation.BspTargetDiscovery)) shouldBe
+          a[ScalaToolExecutionAttempt.AdmissionRejected]
+        When("a fixture-only resource audit confirms the scope and the runtime BSP child updates only its proved cache")
+        val audit = _fixture_resource_audit()
+        val reference = ScalaToolWorkspaceSnapshot.confirmCompilerResourcesC(pending, Vector.empty, audit).toOption.get
+        val discovery = ScalaToolBspDiscoveryTarget(reference, "local", _path("src/main/scala/Main.scala"))
+        val result = _observed(fixture.evaluate(UnitOfWorkOp.ScalaToolExecAttempt(discovery, ScalaToolOperation.BspTargetDiscovery)))
+        Then("the matching physical candidate keeps its digest and yields a real typed selection")
+        evidence.workspaceId shouldBe fixture.validationWorkspaceId.print
+        target.workspaceId should not be fixture.validationWorkspaceId
+        reference.compilerResourceAudit shouldBe Some(audit)
+        reference.digest shouldBe evidence.candidateDigest
+        Files.readString(cache) shouldBe "updated BSP cache input"
+        result.processResult.termination shouldBe ProcessExecutionTermination.Exited(0)
+        result.targetDiscovery.get.disposition shouldBe ScalaToolBspDiscoveryDisposition.Unique
+        result.targetDiscovery.get.selection should not be empty
+        result.workspaceComparisonFailure shouldBe None
+        When("the receipt is crossed to another root, an ungranted logical alias or a different native result")
+        val (ungranted, ungrantedProcess) = _compiler_evidence(fixture, fixture.readOnlyWorkspaceId)
+        val wrongRoot = target.copy(workspaceId = fixture.unrelatedWorkspaceId)
+        val wrongGrant = target.copy(workspaceId = fixture.readOnlyWorkspaceId)
+        Then("both logical admissions and the exact native receipt remain required")
+        ScalaToolWorkspaceSnapshot.bindCompilerEvidenceC(fixture.context, wrongRoot, evidence, process).isSuccess shouldBe false
+        ScalaToolWorkspaceSnapshot.bindCompilerEvidenceC(fixture.context, wrongGrant, evidence, process).isSuccess shouldBe false
+        ScalaToolWorkspaceSnapshot.bindCompilerEvidenceC(fixture.context, target, ungranted, ungrantedProcess).isSuccess shouldBe false
+        ScalaToolWorkspaceSnapshot.bindCompilerEvidenceC(fixture.context, target, evidence, process.copy(elapsedMillis = 2L)).isSuccess shouldBe false
+        When("the selected fixture source changes")
+        Files.writeString(fixture.root.resolve("src/main/scala/Main.scala"), "object Drift")
+        Then("the original receipt cannot be used to bind that candidate")
+        ScalaToolWorkspaceSnapshot.bindCompilerEvidenceC(fixture.context, target, evidence, process).isSuccess shouldBe false
+      } finally fixture.close()
+    }
+
+    "withhold a selection when live BSP cannot confirm the saved output" in {
+      val cases = Vector(
+        "fixture-mismatch-module-base" -> "compiler-output-bsp-module-mismatch",
+        "fixture-mismatch-module-output" -> "compiler-output-bsp-output-mismatch")
+      cases.foreach { case (variant, reason) =>
+        Given("a consistent saved compiler receipt and a provisioned BSP with an independent scope observation")
+        val fixture = new ScalaToolSpecFixture(compilerOptions = Vector("fixture-confirm-module-scope", variant),
+          application = true, compilerEvidenceAliases = true)
+        try {
+          val output = Files.createDirectories(fixture.root.resolve("modules/consumer-input/target"))
+          Files.writeString(output.resolve("custom.asset"), "untracked output")
+          val (evidence, process) = _compiler_evidence(fixture, fixture.validationWorkspaceId)
+          val target = ScalaToolWorkspaceTarget(fixture.workspaceId, "candidate")
+          val pending = ScalaToolWorkspaceSnapshot.bindCompilerEvidenceC(fixture.context, target, evidence, process).toOption.get
+          val reference = ScalaToolWorkspaceSnapshot.confirmCompilerResourcesC(pending, Vector.empty,
+            _fixture_resource_audit()).toOption.get
+          val discovery = ScalaToolBspDiscoveryTarget(reference, "local", _path("src/main/scala/Main.scala"))
+          When("a live BSP operation checks the saved scope before passing on the source selection")
+          val result = _observed(fixture.evaluate(UnitOfWorkOp.ScalaToolExecAttempt(discovery, ScalaToolOperation.BspTargetDiscovery)))
+          Then("a successful protocol exchange that did not substantiate the scope supplies no selected target")
+          result.processResult.termination shouldBe ProcessExecutionTermination.Exited(0)
+          result.targetDiscovery.get.disposition shouldBe ScalaToolBspDiscoveryDisposition.Unverified
+          result.targetDiscovery.get.reason shouldBe reason
+          result.targetDiscovery.get.selection shouldBe None
+          result.protocolFailure shouldBe None
+          result.workspaceComparisonFailure shouldBe None
+          When("a formatter requests execution using the same compiler scope")
+          val format = ScalafmtPreviewTarget(reference, "local", Vector(discovery.source), _path(".scalafmt.conf"))
+          val application = ScalaToolApplyTarget(format, Vector(discovery.source))
+          val rejected = fixture.evaluate(UnitOfWorkOp.ScalaToolExecAttempt(application, ScalaToolOperation.ScalafmtApply))
+          Then("the formatter cannot use an output scope it does not check through BSP")
+          rejected shouldBe a[ScalaToolExecutionAttempt.AdmissionRejected]
+        } finally fixture.close()
+      }
+    }
+
+    "reject a declared resource omitted from the admitted compiler output scope" in {
+      Given("an exact compiler receipt whose covered output includes a resource path not otherwise protected")
+      val fixture = new ScalaToolSpecFixture(application = true, compilerEvidenceAliases = true)
+      try {
+        val output = Files.createDirectories(fixture.root.resolve("modules/consumer-input/target"))
+        val resource = Files.writeString(output.resolve("custom.asset"), "selected unmanaged resource")
+        val retained = Files.writeString(output.resolve("kept.properties"), "value=true")
+        val (evidence, process) = _compiler_evidence(fixture, fixture.validationWorkspaceId)
+        val target = ScalaToolWorkspaceTarget(fixture.workspaceId, "candidate")
+        val pending = ScalaToolWorkspaceSnapshot.bindCompilerEvidenceC(fixture.context, target, evidence, process).toOption.get
+        val audit = _fixture_resource_audit()
+        When("a settings audit reports the declared resource below the proposed output")
+        val checked = ScalaToolWorkspaceSnapshot.confirmCompilerResourcesC(pending, Vector(resource.toString), audit)
+        Then("the scope is refused for its unguarded resource and the candidate stays unconfirmed")
+        val reason = checked match {
+          case Consequence.Failure(conclusion) => conclusion.cause.descriptor.facets.collectFirst {
+            case Descriptor.Facet.Actual(value: String) => value
+          }
+          case _ => fail("Expected an unguarded resource to refuse the compiler scope")
+        }
+        reason shouldBe Some("compiler-output-resource-unprotected")
+        pending.compilerResourceAudit shouldBe None
+        When("the reported resource is already protected by the same candidate proof")
+        val protectedreference = ScalaToolWorkspaceSnapshot.confirmCompilerResourcesC(pending, Vector(retained.toString), audit)
+        Then("the same output scope can retain that audit receipt")
+        protectedreference.toOption.flatMap(_.compilerResourceAudit) shouldBe Some(audit)
+      } finally fixture.close()
+    }
+
+    "retain a failed workspace observation separately from any RPC refusal" in {
+      Vector(false, true).foreach { refusal =>
+        Given("an admitted BSP executable that introduces a nested Git boundary with indeterminate index membership")
+        val options = Vector("fixture-indeterminate-nested-git") ++ Option.when(refusal)("fixture-refuse-sources")
+        val fixture = new ScalaToolSpecFixture(compilerOptions = options, application = true)
+        try {
+          val reference = fixture.evaluate(UnitOfWorkOp.ScalaToolBind(ScalaToolWorkspaceTarget(fixture.workspaceId, "candidate")))
+          val target = ScalaToolBspDiscoveryTarget(reference, "local", _path("src/main/scala/Main.scala"))
+          When("BSP discovery completes with the new boundary and optionally refuses the source query")
+          val result = _observed(fixture.evaluate(UnitOfWorkOp.ScalaToolExecAttempt(target, ScalaToolOperation.BspTargetDiscovery)))
+          Then("the unavailable comparison and any RPC refusal are each visible and no selection is issued")
+          result.processResult.termination shouldBe ProcessExecutionTermination.Exited(0)
+          result.targetDiscovery.get.disposition shouldBe ScalaToolBspDiscoveryDisposition.Unverified
+          result.targetDiscovery.get.reason shouldBe "workspace-observation-unavailable-after-bsp-discovery"
+          result.targetDiscovery.get.selection shouldBe None
+          _workspace_comparison_detail(result) shouldBe "unknown-index-at-nested-git-boundary"
+          if (refusal)
+            result.protocolFailure.flatMap(_.getException).map(_.getMessage) shouldBe Some("rpc-operation-unavailable")
+          else result.protocolFailure shouldBe None
+        } finally fixture.close()
+      }
+    }
+
+    "report unavailable comparison when Git index coverage changes without workspace file changes" in {
+      Given("a workspace with a readable empty Git index and a BSP process that removes it")
+      val fixture = new ScalaToolSpecFixture(compilerOptions = Vector("fixture-remove-index"), application = true)
+      try {
+        val index = Files.createDirectory(fixture.root.resolve(".git")).resolve("index")
+        val header = java.nio.ByteBuffer.allocate(12).putInt(0x44495243).putInt(2).putInt(0).array()
+        val checksum = java.security.MessageDigest.getInstance("SHA-1").digest(header)
+        Files.write(index, header ++ checksum)
+        val reference = fixture.evaluate(UnitOfWorkOp.ScalaToolBind(ScalaToolWorkspaceTarget(fixture.workspaceId, "candidate")))
+        val target = ScalaToolBspDiscoveryTarget(reference, "local", _path("src/main/scala/Main.scala"))
+        When("target discovery completes with the fixture index unavailable")
+        val result = _observed(fixture.evaluate(UnitOfWorkOp.ScalaToolExecAttempt(target, ScalaToolOperation.BspTargetDiscovery)))
+        val indexmissing = Files.notExists(index)
+        Then("the successful process receipt is retained and discovery reports an unverified comparison without a selection")
+        indexmissing shouldBe true
+        result.processResult.termination shouldBe ProcessExecutionTermination.Exited(0)
+        result.targetDiscovery.get.disposition shouldBe ScalaToolBspDiscoveryDisposition.Unverified
+        result.targetDiscovery.get.reason shouldBe "workspace-observation-unavailable-after-bsp-discovery"
+        result.targetDiscovery.get.selection shouldBe None
+        result.protocolFailure shouldBe None
+        _workspace_comparison_detail(result) shouldBe "index-membership-coverage-changed"
+      } finally fixture.close()
     }
 
     "require fresh source and physical binding for discovered Metals and keep missing BSP distinct from a process result" in {
@@ -1169,8 +1466,11 @@ private final class ScalaToolSpecFixture(scalaVersion: String = "3.3.8",
   compilerOptions: Vector[String] = Vector("-Wunused:all"), application: Boolean = false,
   metalsTargetResponses: Vector[Json] = Vector(Json.arr(Json.fromString("main"), Json.fromString("test"))),
   processTimeoutMillis: Long = 20000L, processDriver: Option[ProcessExecutionDriver] = None,
-  effectivePreviewEnabled: Boolean = true) extends AutoCloseable {
+  effectivePreviewEnabled: Boolean = true, compilerEvidenceAliases: Boolean = false) extends AutoCloseable {
   val workspaceId: WorkspaceId = WorkspaceId.parseC("project").toOption.get
+  val validationWorkspaceId: WorkspaceId = WorkspaceId.parseC("project-validation").toOption.get
+  val unrelatedWorkspaceId: WorkspaceId = WorkspaceId.parseC("unrelated-project").toOption.get
+  val readOnlyWorkspaceId: WorkspaceId = WorkspaceId.parseC("project-read-only").toOption.get
   val owner: ComponentId = ComponentId("org.goldenport.spec.ScalaToolOwner")
   val area: Path = Files.createTempDirectory(Files.createDirectories(Paths.get("target", "scala-tool-dsl-spec").toAbsolutePath), "fixture-")
   val root: Path = Files.createDirectory(area.resolve("project"))
@@ -1224,9 +1524,18 @@ private final class ScalaToolSpecFixture(scalaVersion: String = "3.3.8",
   private val _generic = ProcessProgramDefinition.fromRuntimeC(dialogueCapability, "fixture-dialogue", "/usr/bin/awk",
     _genericargs, ProcessArgumentPolicy(_genericargs, admission = ProcessArgumentAdmission.Template,
       permittedArgumentTemplates = Set(ProcessArgumentTemplate(Vector.empty))), _limits, Set.empty).toOption.get
+  private val _workspace_aliases = if (compilerEvidenceAliases) Vector(
+    WorkspaceRuntimeDeclaration(validationWorkspaceId, root),
+    WorkspaceRuntimeDeclaration(unrelatedWorkspaceId, Files.createDirectory(area.resolve("unrelated-project"))),
+    WorkspaceRuntimeDeclaration(readOnlyWorkspaceId, root)) else Vector.empty
+  private val _workspace_grants = Vector(WorkspaceGrant(owner, workspaceId, WorkspacePermission.Manage)) ++
+    (if (compilerEvidenceAliases) Vector(
+      WorkspaceGrant(owner, validationWorkspaceId, WorkspacePermission.Manage),
+      WorkspaceGrant(owner, unrelatedWorkspaceId, WorkspacePermission.Manage),
+      WorkspaceGrant(owner, readOnlyWorkspaceId, WorkspacePermission.ReadOnly)) else Vector.empty)
   private val _declaration = RuntimeProcessExecutionPlanDeclaration(Vector(_generic),
     Map(owner -> (_declarations.map(d => ProcessExecutionGrant(d.capability)) :+ ProcessExecutionGrant(dialogueCapability))), RuntimeProcessExecutionPlanCodec.SCHEMA_V10,
-    Vector(WorkspaceRuntimeDeclaration(workspaceId, root)), Vector(WorkspaceGrant(owner, workspaceId, WorkspacePermission.Manage)),
+    Vector(WorkspaceRuntimeDeclaration(workspaceId, root)) ++ _workspace_aliases, _workspace_grants,
     scalaToolDeclarations = _declarations)
   // Exercise the ordinary JSON declaration/grant path rather than injecting prepared process admission.
   val plan: RuntimeProcessExecutionPlan = RuntimeProcessExecutionPlanDeclarationCodec.encode(_declaration)
@@ -2197,6 +2506,7 @@ private final class ScalaToolApplicationFixture(name: String, fixturePath: Optio
 
 /** Harmless independently provisioned test executable; never selected by production runtime. */
 object ScalaToolSpecCommand {
+  val FORMAT_CONTROL_FILE = "fixture-" + new String(Character.toChars(0xe0001)) + ".txt"
   val javaExecutable: Path = Paths.get(System.getProperty("java.home"), "bin", "java").toRealPath()
   lazy val prefix: Vector[String] = {
     val urls = scala.collection.mutable.ArrayBuffer.empty[java.net.URL]
@@ -2280,18 +2590,41 @@ object ScalaToolSpecCommand {
           val result = method match {
             case "initialize" => Json.obj("capabilities" -> Json.obj("codeActionProvider" -> Json.True), "serverInfo" -> Json.obj("version" -> _str_("fixture-metals-1")))
             case "build/initialize" => Json.obj("displayName" -> _str_("fixture-bsp"), "version" -> _str_("1"), "bspVersion" -> _str_("2.1.0"), "capabilities" -> Json.obj())
-            case "workspace/buildTargets" => Json.obj("targets" -> Json.fromValues(targets.map(name => Json.obj(
-              "id" -> Json.obj("uri" -> _str_(root.toUri.toString + "#" + name)), "displayName" -> _str_(if (options.contains("fixture-same-display")) "same" else name),
-              "tags" -> Json.arr(_str_(if (name == "test") "test" else "library")), "data" -> Json.obj("scalaVersion" -> _str_(version))))))
-            case "buildTarget/sources" => Json.obj("items" -> Json.fromValues(params.hcursor.get[Vector[Json]]("targets").toOption.get.map { target =>
-              if (options.contains("fixture-mutate-build")) Files.writeString(root.resolve("build.sbt"), "// unexpected BSP mutation\n")
-              val test = target.hcursor.get[String]("uri").toOption.get.endsWith("#test")
-              val uri = root.resolve(if (test) "src/test/scala" else "src/main/scala").toUri.toString.replace("file:///", "file:/")
-              val absent = root.resolve(if (test) "src/test/scala-3" else "src/main/scala-3").toUri.toString
-              Json.obj("target" -> (if (options.contains("fixture-crossed-sources")) Json.obj("uri" -> _str_("file:///crossed")) else target), "sources" -> Json.arr(
-                Json.obj("uri" -> _str_(uri), "kind" -> Json.fromInt(2)),
-                Json.obj("uri" -> _str_(absent), "kind" -> Json.fromInt(2))))
+            case "workspace/buildTargets" => Json.obj("targets" -> Json.fromValues(targets.map { name =>
+              val base = if (options.contains("fixture-confirm-module-scope") && !options.contains("fixture-mismatch-module-base"))
+                root.resolve("modules/consumer-input") else root
+              Json.obj("id" -> Json.obj("uri" -> _str_(root.toUri.toString + "#" + name)),
+                "displayName" -> _str_(if (options.contains("fixture-same-display")) "same" else name),
+                "baseDirectory" -> _str_(base.toUri.toString),
+                "tags" -> Json.arr(_str_(if (name == "test") "test" else "library")), "data" -> Json.obj("scalaVersion" -> _str_(version)))
             }))
+            case "buildTarget/outputPaths" =>
+              val output = if (options.contains("fixture-mismatch-module-output")) root.resolve("other/target")
+                else root.resolve("modules/consumer-input/target")
+              Json.obj("items" -> Json.fromValues(params.hcursor.get[Vector[Json]]("targets").toOption.get.map { target =>
+                Json.obj("target" -> target, "outputPaths" -> Json.arr(Json.obj("uri" -> _str_(output.toUri.toString),
+                  "kind" -> Json.fromInt(2))))
+              }))
+            case "buildTarget/resources" => throw new IllegalStateException("BSP discovery must not query resource tasks")
+            case "buildTarget/sources" =>
+              if (options.contains("fixture-mutate-build")) Files.writeString(root.resolve("build.sbt"), "// unexpected BSP mutation\n")
+              if (options.contains("fixture-mutate-format-control-file"))
+                Files.writeString(root.resolve(FORMAT_CONTROL_FILE), "updated supplementary control file")
+              if (options.contains("fixture-mutate-module-cache")) Files.writeString(
+                root.resolve("modules/consumer-input/target/scala-3.3.8/update/update_cache_3/inputs"), "updated BSP cache input")
+              if (options.contains("fixture-indeterminate-nested-git")) {
+                Files.createDirectories(root.resolve(".git"))
+                Files.createDirectories(root.resolve("src/main/.git"))
+              }
+              if (options.contains("fixture-remove-index")) Files.deleteIfExists(root.resolve(".git/index"))
+              Json.obj("items" -> Json.fromValues(params.hcursor.get[Vector[Json]]("targets").toOption.get.map { target =>
+                val test = target.hcursor.get[String]("uri").toOption.get.endsWith("#test")
+                val uri = root.resolve(if (test) "src/test/scala" else "src/main/scala").toUri.toString.replace("file:///", "file:/")
+                val absent = root.resolve(if (test) "src/test/scala-3" else "src/main/scala-3").toUri.toString
+                Json.obj("target" -> (if (options.contains("fixture-crossed-sources")) Json.obj("uri" -> _str_("file:///crossed")) else target), "sources" -> Json.arr(
+                  Json.obj("uri" -> _str_(uri), "kind" -> Json.fromInt(2)),
+                  Json.obj("uri" -> _str_(absent), "kind" -> Json.fromInt(2))))
+              }))
             case "buildTarget/scalacOptions" => Json.obj("items" -> Json.fromValues(params.hcursor.get[Vector[Json]]("targets").toOption.get.map(target =>
               Json.obj("target" -> target, "options" -> Json.fromValues(options.map(_str_)), "classpath" -> Json.arr()))))
             case "workspace/executeCommand" => if (params.hcursor.get[String]("command").toOption.contains("list-build-targets")) {
@@ -2310,7 +2643,9 @@ object ScalaToolSpecCommand {
             case "shutdown" | "build/shutdown" => System.err.println("shutdown-tail:" + mode); Json.Null
             case _ => Json.Null
           }
-          _send_(Json.obj("id" -> id, "result" -> result))
+          if (method == "buildTarget/sources" && options.contains("fixture-refuse-sources"))
+            _send_(Json.obj("id" -> id, "error" -> Json.obj("code" -> Json.fromInt(-32603), "message" -> _str_("Fixture refusal"))))
+          else _send_(Json.obj("id" -> id, "result" -> result))
         }
       }
     }

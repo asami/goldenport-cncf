@@ -1343,7 +1343,7 @@ wait
 
 /** Same-invocation capture semantics; synthetic reporter records never claim a real sbt execution.
  * @since   Dec. 12, 2026
- * @version Dec. 12, 2026
+ * @version Dec. 15, 2026
  */
 final class SbtCompilerEvidenceSpec extends AnyWordSpec with Matchers with GivenWhenThen {
   import SbtCompilerEvidenceSpec.*
@@ -1419,6 +1419,171 @@ final class SbtCompilerEvidenceSpec extends AnyWordSpec with Matchers with Given
       Then("none of the altered assertions can be decoded as authoritative against that capture")
       mutations.foreach(value => SbtCompilerEvidence.decodeRetainedC(SbtCompilerEvidence.encode(value), native).isSuccess shouldBe false)
       SbtCompilerEvidence.decodeRetainedC(SbtCompilerEvidence.encode(evidence), native.copy(elapsedMillis = 2L)).isSuccess shouldBe false
+    }
+
+    "exclude a resolved module cache while guarding external sources, build inputs and declared resources" in _with_fixture { fixture =>
+      Given("a captured failing module whose sources are outside its base and whose target also contains configured resources")
+      val output = _external_layout(fixture)
+      val prepared = _prepare(fixture, SbtOperation.TestCompile)
+      val native = _process(prepared, Vector(output.configuration), Vector(_diagnostic(output.configuration)),
+        layouts = Vector(output.event))
+      When("the cache changes between preparation and assessment and the original invocation is retained")
+      Files.writeString(output.cache, "new generated cache bytes")
+      Files.writeString(output.cache.resolveSibling("new-entry"), "generated")
+      val evidence = _assess(fixture, prepared, native)
+      Then("the measured layout and unchanged inputs support a v8 receipt, including as-of readback")
+      evidence.disposition shouldBe SbtCompilerEvidenceDisposition.Authoritative
+      val scope = evidence.outputScope.get
+      scope.outputDirectories shouldBe Vector("scala-lint-rules/consumer-input/target")
+      scope.protectedDirectories shouldBe Vector("scala-lint-rules/consumer-input/target/custom-resources")
+      val retained = SbtCompilerEvidence.encode(evidence)
+      retained should include ("cncf.sbt-compiler-evidence.v8")
+      SbtCompilerEvidence.decodeRetainedC(retained, native).toOption shouldBe Some(evidence)
+      When("an actual external source changes after the capture")
+      Files.writeString(output.source, "object Broken { val value: Int = 3 }")
+      Then("the producer rejects the changed workspace and the historical read still describes the original event")
+      _assess(fixture, prepared, native).disposition shouldBe SbtCompilerEvidenceDisposition.Stale
+      SbtCompilerEvidence.decodeRetainedC(retained, native).toOption shouldBe Some(evidence)
+      Vector(output.resource, fixture.root.resolve("build.sbt"), output.generationState).foreach { file =>
+        Given("the workspace is freshly observed before an input outside the generated cache changes")
+        val recaptured = _prepare(fixture, SbtOperation.TestCompile)
+        val configuration = output.configuration.copy(sources = Vector(SbtCompilerCapture.fileIdentity(output.source)))
+        val process = _process(recaptured, Vector(configuration), Vector(_diagnostic(configuration)),
+          layouts = Vector(output.event))
+        When("the input changes without another compiler observation")
+        Files.writeString(file, "changed build input")
+        Then("the new invocation is classified as stale")
+        _assess(fixture, recaptured, process).disposition shouldBe SbtCompilerEvidenceDisposition.Stale
+      }
+    }
+
+    "reject duplicate or crossed layout markers and modifications to the retained projection" in _with_fixture { fixture =>
+      Given("one exact native layout record and one matching reporter error")
+      val output = _external_layout(fixture)
+      val prepared = _prepare(fixture, SbtOperation.Compile)
+      val config = output.configuration
+      def _native_(layouts: Vector[io.circe.Json]): ProcessExecutionResult =
+        _process(prepared, Vector(config), Vector(_diagnostic(config)), layouts = layouts)
+      val native = _native_(Vector(output.event))
+      val evidence = _assess(fixture, prepared, native)
+      val scope = evidence.outputScope.get
+      When("the layout is duplicated, crossed with another target, or asserted differently in retained data")
+      val crossed = io.circe.Json.arr(output.event.asArray.get.head.mapObject(
+        _.add("project", io.circe.Json.fromString("unrelated-project"))))
+      val duplicate = _native_(Vector(output.event, output.event))
+      val crossedProcess = _native_(Vector(crossed))
+      val mutations = Vector(evidence.copy(candidateDigest = "0" * 64),
+        evidence.copy(outputScope = Some(scope.copy(preparationDigest = "0" * 64))),
+        evidence.copy(outputScope = Some(scope.copy(outputDirectories = Vector("unproved/target")))),
+        evidence.copy(outputScope = Some(scope.copy(preparationObservation = scope.preparationObservation + " "))))
+      Then("none of those substitutions can confer authority")
+      _assess(fixture, prepared, duplicate).disposition shouldBe SbtCompilerEvidenceDisposition.Invalid
+      _assess(fixture, prepared, crossedProcess).disposition shouldBe SbtCompilerEvidenceDisposition.Invalid
+      mutations.foreach(value =>
+        SbtCompilerEvidence.decodeRetainedC(SbtCompilerEvidence.encode(value), native).isSuccess shouldBe false)
+      SbtCompilerEvidence.decodeRetainedC(SbtCompilerEvidence.encode(evidence), native).toOption shouldBe Some(evidence)
+    }
+
+    "verify declared resource directories and exact targets without scheduling a build task" in _with_fixture { fixture =>
+      Given("a scoped compiler receipt with a guarded resource directory under the module's target")
+      val output = _external_layout(fixture)
+      val prepared = _prepare(fixture, SbtOperation.Compile)
+      val configuration = output.configuration
+      val native = _process(prepared, Vector(configuration), Vector(_diagnostic(configuration)), layouts = Vector(output.event))
+      val evidence = _assess(fixture, prepared, native)
+      val directory = output.resource.getParent.toString
+      val target = output.resource.getParent.getParent.toString
+      When("the runtime prepares its independent query using the original admitted program")
+      val audit = SbtCompilerResourceAudit.prepareExecutionC(evidence, fixture.execution).toOption.get
+      Then("the query replaces the compiler task and keeps the original execution capability and limits")
+      audit.request shouldBe fixture.execution.request
+      audit.effectiveLimits shouldBe fixture.execution.effectiveLimits
+      audit.definition.safeProgramIdentity shouldBe fixture.execution.definition.safeProgramIdentity
+      audit.effectiveArguments.dropRight(2) shouldBe fixture.execution.effectiveArguments.dropRight(1)
+      audit.effectiveArguments.last shouldBe "cncfAuditCompilerResources"
+      val registration = audit.effectiveArguments(audit.effectiveArguments.size - 2)
+      registration should include ("extracted.getOpt(ref / configuration / unmanagedResourceDirectories)")
+      registration should include ("extracted.getOpt(ref / configuration / resourceDirectories)")
+      registration should not include ("resourceGenerators")
+      registration should include ("extracted.get(ref / target)")
+      registration should not include ("runTask")
+      registration should not include ("runAggregated")
+      When("the driver returns a synthetic complete audit capture with the exact loaded target and guarded directory")
+      val token = audit.definition._sbt_metadata.get.compilerResourceAudit.get
+      def _marker_(status: String, targets: Vector[String], directories: Vector[String]): String = {
+        val payload = io.circe.Json.obj("status" -> io.circe.Json.fromString(status),
+          "targets" -> io.circe.Json.arr(targets.map(io.circe.Json.fromString)*),
+          "resourceDirectories" -> io.circe.Json.arr(directories.map(io.circe.Json.fromString)*))
+          .noSpaces.getBytes(StandardCharsets.UTF_8)
+        "CNCF-COMPILER-RESOURCES-V1 " + token.nonce + " " + token.binding + " " +
+          java.util.Base64.getUrlEncoder.withoutPadding.encodeToString(payload)
+      }
+      val marker = _marker_("accepted", Vector(target), Vector(directory))
+      val observed = native.copy(termination = ProcessExecutionTermination.Exited(0), stdout = _capture(marker))
+      Then("only a verified settings result with the exact target can authorize guarded directories")
+      SbtCompilerResourceAudit.readC(evidence, audit, observed).toOption shouldBe Some(Vector(directory))
+      val other = SbtCompilerResourceAudit.prepareExecutionC(evidence, fixture.execution).toOption.get
+      SbtCompilerResourceAudit.readC(evidence, other, observed).isSuccess shouldBe false
+      SbtCompilerResourceAudit.readC(evidence.copy(candidateDigest = "0" * 64), audit, observed).isSuccess shouldBe false
+      val invalid = Vector(native, observed.copy(stdout = _capture(marker + "\n" + marker)),
+        observed.copy(stdout = _capture(_marker_("accepted", Vector("relative-target"), Vector(directory)))),
+        observed.copy(stdout = _capture(_marker_("accepted", Vector(target + "/nested"), Vector(directory)))),
+        observed.copy(stdout = _capture(_marker_("unprotected", Vector.empty, Vector.empty))),
+        observed.copy(stdout = observed.stdout.copy(truncated = true)),
+        observed.copy(stderr = _capture(marker)), observed.copy(safeProgramIdentity = "another-program"))
+      invalid.foreach(result => SbtCompilerResourceAudit.readC(evidence, audit, result).isSuccess shouldBe false)
+    }
+
+    "retain an authoritative v7 compiler failure when only the optional output layout is unavailable" in _with_fixture { fixture =>
+      Given("an unchanged workspace with complete compiler inputs and an unavailable output layout")
+      val prepared = _prepare(fixture, SbtOperation.TestCompile)
+      val configuration = _configuration(fixture)
+      val diagnostic = _diagnostic(configuration)
+      val layoutunavailable = _unavailable_value("output-layout")
+      val native = _process(prepared, Vector(configuration), Vector(diagnostic),
+        layoutunavailable = Vector(layoutunavailable))
+      When("the same native capture is assessed and read again from the saved compiler receipt")
+      val evidence = _assess(fixture, prepared, native)
+      val retained = SbtCompilerEvidence.encode(evidence)
+      Then("the v7 receipt retains the exact failed compiler observation without an output scope")
+      evidence.disposition shouldBe SbtCompilerEvidenceDisposition.Authoritative
+      evidence.outputScope shouldBe None
+      evidence.configurations shouldBe Vector(configuration)
+      evidence.diagnostics shouldBe Vector(diagnostic)
+      retained should include ("cncf.sbt-compiler-evidence.v7")
+      SbtCompilerEvidence.decodeRetainedC(retained, native).toOption shouldBe Some(evidence)
+      When("a diagnostic-source failure is also present in the observed compiler output")
+      val incomplete = _process(prepared, Vector(configuration), Vector(diagnostic), unavailable = true,
+        unavailablevalue = _unavailable_value("diagnostic-source"), layoutunavailable = Vector(layoutunavailable))
+      val failed = _assess(fixture, prepared, incomplete)
+      Then("incomplete compiler input evidence still prevents agreement")
+      failed.disposition shouldBe SbtCompilerEvidenceDisposition.Missing
+      failed.reason shouldBe "compiler-input-capture-unavailable-diagnostic-source"
+      val forged = failed.copy(disposition = SbtCompilerEvidenceDisposition.Authoritative, reason = evidence.reason)
+      SbtCompilerEvidence.decodeRetainedC(SbtCompilerEvidence.encode(forged), incomplete).isSuccess shouldBe false
+    }
+
+    "reject malformed and conflicting observations of optional output-layout unavailability" in _with_fixture { fixture =>
+      Given("a complete reporter observation and the one valid optional unavailable marker")
+      val output = _external_layout(fixture)
+      val prepared = _prepare(fixture, SbtOperation.Compile)
+      val configs = Vector(output.configuration)
+      val errors = configs.map(_diagnostic)
+      val marker = _unavailable_value("output-layout")
+      val reference = _assess(fixture, prepared, _process(prepared, configs, errors, layoutunavailable = Vector(marker)))
+      When("the marker is malformed, duplicated, placed after the compiler events, or accompanied by a layout")
+      val malformed = marker.mapObject(_.add("unexpected", io.circe.Json.True))
+      val captures = Vector(
+        _process(prepared, configs, errors, layoutunavailable = Vector(malformed)),
+        _process(prepared, configs, errors, layoutunavailable = Vector(marker, marker)),
+        _process(prepared, configs, errors, unavailable = true, unavailablevalue = marker),
+        _process(prepared, configs, errors, layouts = Vector(output.event), layoutunavailable = Vector(marker)))
+      Then("neither initial assessment nor retained readback accepts those observations as authoritative")
+      captures.foreach { capture =>
+        _assess(fixture, prepared, capture).disposition shouldBe SbtCompilerEvidenceDisposition.Invalid
+        val forged = reference.copy(processDigest = SbtCompilerCapture.processDigest(capture))
+        SbtCompilerEvidence.decodeRetainedC(SbtCompilerEvidence.encode(forged), capture).isSuccess shouldBe false
+      }
     }
 
     "reject a completed failing target followed by an orphan compiler input" in _with_fixture { fixture =>
@@ -1661,12 +1826,48 @@ final class SbtCompilerEvidenceSpec extends AnyWordSpec with Matchers with Given
     fixture.root.resolve("target/classes").toString)
   private def _diagnostic(configuration: SbtCompilerConfiguration): SbtCompilerDiagnostic =
     SbtCompilerDiagnostic(configuration.identity, configuration.sources.head, Some(1), "type mismatch")
+
+  private final case class ExternalLayout(configuration: SbtCompilerConfiguration, event: io.circe.Json,
+    source: Path, resource: Path, cache: Path, generationState: Path)
+
+  private def _external_layout(fixture: Fixture): ExternalLayout = {
+    val index = Files.createDirectory(fixture.root.resolve(".git")).resolve("index")
+    val header = java.nio.ByteBuffer.allocate(12).putInt(0x44495243).putInt(2).putInt(0).array()
+    Files.write(index, header ++ java.security.MessageDigest.getInstance("SHA-1").digest(header))
+    Files.writeString(fixture.root.resolve("build.sbt"),
+      """lazy val consumerInput = project.in(file("scala-lint-rules/consumer-input"))
+        |  .settings(Compile / unmanagedSourceDirectories := Seq((ThisBuild / baseDirectory).value / "fixtures"))
+        |""".stripMargin)
+    val module = Files.createDirectories(fixture.root.resolve("scala-lint-rules/consumer-input"))
+    val target = Files.createDirectories(module.resolve("target"))
+    val sourcedirectory = Files.createDirectories(fixture.root.resolve("fixtures"))
+    val source = Files.writeString(sourcedirectory.resolve("Broken.scala"), "object Broken { val value: Int = \"wrong\" }")
+    val resources = Files.createDirectories(target.resolve("custom-resources"))
+    val resource = Files.writeString(resources.resolve("file.json"), "before")
+    val cache = Files.writeString(Files.createDirectories(target.resolve("scala-3.3.8/update/update_cache_3"))
+      .resolve("inputs"), "original cache")
+    val generationState = Files.writeString(Files.createDirectories(fixture.root.resolve("target/sbt-cozy"))
+      .resolve("generation-state.properties"), "original state")
+    val configuration = _configuration(fixture).copy(projectId = "consumerInput", moduleRoot = module.toString,
+      sources = Vector(SbtCompilerCapture.fileIdentity(source)), classesDirectory = target.resolve("scala-3.3.8/classes").toString)
+    def _string_(s: String): io.circe.Json = io.circe.Json.fromString(s)
+    val event = io.circe.Json.arr(io.circe.Json.obj("build" -> _string_(configuration.buildUri),
+      "project" -> _string_(configuration.projectId), "base" -> _string_(configuration.moduleRoot),
+      "target" -> _string_(target.toString),
+      "protectedDirectories" -> io.circe.Json.arr(_string_(sourcedirectory.toString), _string_(resources.toString))))
+    ExternalLayout(configuration, event, source, resource, cache, generationState)
+  }
+
   private def _capture(value: String): ProcessExecutionCapture = {
     val bytes = value.getBytes(StandardCharsets.UTF_8).toVector
     ProcessExecutionCapture(bytes, bytes.size.toLong, false)
   }
+  private def _unavailable_value(stage: String): io.circe.Json = io.circe.Json.obj(
+    "stage" -> io.circe.Json.fromString(stage), "reason" -> io.circe.Json.fromString("capture-unavailable"))
+
   private def _process(prepared: ResolvedProcessExecution, inputs: Vector[SbtCompilerConfiguration], errors: Vector[SbtCompilerDiagnostic],
-    unavailable: Boolean = false, unavailablevalue: io.circe.Json = io.circe.Json.Null): ProcessExecutionResult = {
+    unavailable: Boolean = false, unavailablevalue: io.circe.Json = io.circe.Json.Null,
+    layouts: Vector[io.circe.Json] = Vector.empty, layoutunavailable: Vector[io.circe.Json] = Vector.empty): ProcessExecutionResult = {
     val metadata = prepared.definition._sbt_metadata.get
     val capture = metadata.compilerCapture.get
     def _marker_(kind: String, value: io.circe.Json): String = {
@@ -1676,7 +1877,8 @@ final class SbtCompilerEvidenceSpec extends AnyWordSpec with Matchers with Given
       "CNCF-COMPILER-V1 " + capture.invocation + " " + java.util.Base64.getUrlEncoder.withoutPadding
         .encodeToString(json.noSpaces.getBytes(StandardCharsets.UTF_8))
     }
-    val stdout = (inputs.map(c => _marker_("inputs", SbtCompilerEvidence.configurationJson(c))) ++
+    val stdout = (layoutunavailable.map(_marker_("unavailable", _)) ++ layouts.map(_marker_("layout", _)) ++
+      inputs.map(c => _marker_("inputs", SbtCompilerEvidence.configurationJson(c))) ++
       errors.map(d => _marker_("error", SbtCompilerEvidence.diagnosticJson(d))) ++
       (if (unavailable) Vector(_marker_("unavailable", unavailablevalue)) else Vector.empty) :+ "[error] Compilation failed").mkString("\n")
     ProcessExecutionResult(ProcessExecutionTermination.Exited(1), _capture(stdout), _capture(""), Vector.empty, 1L, "compiler-project-compile")

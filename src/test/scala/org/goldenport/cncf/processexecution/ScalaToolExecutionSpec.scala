@@ -1,6 +1,6 @@
 /**
  * @since   Dec. 11, 2026
- * @version Dec. 14, 2026
+ * @version Dec. 15, 2026
  */
 package org.goldenport.cncf.processexecution
 
@@ -196,6 +196,136 @@ final class ScalaToolExecutionSpec extends AnyWordSpec with Matchers with GivenW
       val linkRef = _scopedReference(root)
       Files.createSymbolicLink(output.resolve("linked"), app)
       ScalaToolWorkspaceSnapshot.verifyC(linkRef).isSuccess shouldBe false
+    }
+
+    "project only the proved outputs of a module whose sources live outside its base" in {
+      Given("an indexed project, a nested module with external sources, and its resolved sbt output scope")
+      val root = _root()
+      val module = "modules/consumer-input"
+      val output = s"$module/target"
+      val resources = s"$output/resources"
+      val source = "fixtures/input/Sample.scala"
+      val build = Files.writeString(root.resolve("build.sbt"), "lazy val nested = project.in(file(\"modules/consumer-input\"))")
+      Files.createDirectories(root.resolve(source).getParent)
+      Files.writeString(root.resolve(source), "object Sample")
+      Files.createDirectories(root.resolve(module))
+      Files.createDirectories(root.resolve(resources))
+      val tracked = Files.writeString(root.resolve(s"$output/tracked.bin"), "tracked input")
+      val generatedSource = Files.writeString(root.resolve(s"$output/Generated.scala"), "object Generated")
+      val generatedConfig = Files.writeString(Files.createDirectories(root.resolve("target/sbt-cozy"))
+        .resolve("generation-state.properties"), "state=first")
+      val resource = Files.writeString(root.resolve(s"$resources/input.data"), "resolved resource")
+      _index(root, Vector("build.sbt", source, s"$output/tracked.bin"))
+      val binding = WorkspaceBinding.createC(_workspace, root).toOption.get
+      val before = ScalaToolWorkspaceSnapshot.scopedObservationC(binding).toOption.get
+      val encoded = ScalaToolWorkspaceSnapshot.encodeOutputBaselineC(before).toOption.get
+      val scope = SbtCompilerOutputScope(before.digest, Vector(output), Vector(resources), encoded)
+      val projection = ScalaToolWorkspaceSnapshot.projectOutputScopeC(before, scope).toOption.get
+      When("the same sbt output acquires, replaces and removes a cache with no corresponding source change")
+      val cache = Files.createDirectories(root.resolve(s"$output/scala-3.3.8/update/update_cache_3")).resolve("inputs")
+      def currentDigest(): String =
+        ScalaToolWorkspaceSnapshot.outputObservationC(binding, scope).toOption.get.digest
+      Files.writeString(cache, "cache")
+      val created = currentDigest()
+      Files.writeString(cache, "new cache content")
+      val replaced = currentDigest()
+      Files.delete(cache)
+      val removed = currentDigest()
+      Then("the proved candidate stays stable and unproved or protected inputs remain guarded")
+      ScalaToolWorkspaceSnapshot.decodeOutputBaselineC(encoded).toOption shouldBe Some(before)
+      ScalaToolWorkspaceSnapshot.decodeOutputBaselineC(" " + encoded).isSuccess shouldBe false
+      ScalaToolWorkspaceSnapshot.newCompilerOutputDirectories(before, Vector(output, "project/target", "target")) shouldBe Vector(output)
+      Vector(created, replaced, removed).distinct shouldBe Vector(projection.digest)
+      ScalaToolWorkspaceSnapshot.scopedObservationC(binding).toOption.get.digest should not be before.digest
+      Vector(tracked, generatedSource, generatedConfig, resource, root.resolve(source), build).foreach { input =>
+        val prior = currentDigest()
+        Files.writeString(input, "different input bytes")
+        currentDigest() should not be prior
+      }
+      val priorToLink = currentDigest()
+      val linked = Files.createSymbolicLink(root.resolve(s"$output/linked"), root.resolve(source))
+      currentDigest() should not be priorToLink
+      Files.delete(linked)
+      val boundary = Files.createDirectories(root.resolve(s"$output/foreign/.git"))
+      val fresh = ScalaToolWorkspaceSnapshot.outputObservationC(binding, scope).toOption.get
+      fresh.entries.find(_.path == s"$output/foreign").map(_.kind) shouldBe Some("git-boundary")
+      Files.delete(boundary)
+    }
+
+    "refuse linked output roots and unavailable Git membership before projection" in {
+      Given("an admitted module with an initially absent output directory and a readable Git index")
+      val root = _root()
+      val module = Files.createDirectories(root.resolve("modules/consumer-input"))
+      val outside = _root()
+      _index(root, Vector.empty)
+      val binding = WorkspaceBinding.createC(_workspace, root).toOption.get
+      val before = ScalaToolWorkspaceSnapshot.scopedObservationC(binding).toOption.get
+      val scope = SbtCompilerOutputScope(before.digest, Vector("modules/consumer-input/target"), Vector.empty,
+        ScalaToolWorkspaceSnapshot.encodeOutputBaselineC(before).toOption.get)
+      When("a new symbolic link occupies the resolved output path")
+      Files.createSymbolicLink(module.resolve("target"), outside)
+      Then("the effect can no longer use that scope")
+      ScalaToolWorkspaceSnapshot.outputObservationC(binding, scope).isSuccess shouldBe false
+      Files.delete(module.resolve("target"))
+      When("the Git index becomes unreadable")
+      Files.delete(root.resolve(".git/index"))
+      Then("untracked status cannot authorize any exclusion")
+      ScalaToolWorkspaceSnapshot.outputObservationC(binding, scope).isSuccess shouldBe false
+    }
+
+    "refuse a new scope that would enclose an older excluded output with mixed-case module names" in {
+      Given("an indexed nested sbt module with a v7 output inside a newly proposed mixed-case outer output")
+      val root = _root()
+      val outer = "Modules/Consumer-Input/target"
+      val nested = s"$outer/Embedded"
+      val source = s"$nested/src/main/scala/Sample.scala"
+      Files.createDirectories(root.resolve(source).getParent)
+      Files.writeString(root.resolve(source), "object Sample")
+      val omitted = Files.createDirectories(root.resolve(s"$nested/target")).resolve("cache")
+      Files.writeString(omitted, "old unobserved output")
+      _index(root, Vector(source))
+      val binding = WorkspaceBinding.createC(_workspace, root).toOption.get
+      val before = ScalaToolWorkspaceSnapshot.scopedObservationC(binding).toOption.get
+      val scope = SbtCompilerOutputScope(before.digest, Vector(outer), Vector(s"$nested/target"),
+        ScalaToolWorkspaceSnapshot.encodeOutputBaselineC(before).toOption.get)
+      When("the saved v7 observation is projected under the enclosing claim")
+      val candidates = ScalaToolWorkspaceSnapshot.newCompilerOutputDirectories(before, Vector(outer))
+      val projected = ScalaToolWorkspaceSnapshot.projectOutputScopeC(before, scope)
+      Then("the new claim cannot treat data omitted by the saved observation as guarded")
+      before.entries.exists(_.path == s"$nested/target/cache") shouldBe false
+      candidates shouldBe empty
+      projected.isSuccess shouldBe false
+    }
+
+    "keep the candidate stable when a cold sbt invocation creates only cache paths beside absent managed inputs" in {
+      Given("an admitted module with no output yet and configured managed source and resource directories")
+      val root = _root()
+      val module = "modules/consumer-input"
+      Files.createDirectories(root.resolve(module))
+      _index(root, Vector.empty)
+      val output = s"$module/target"
+      val scopedversion = s"$output/scala-3.3.8"
+      val sources = s"$scopedversion/src_managed/main"
+      val resources = s"$scopedversion/resource_managed/main"
+      val binding = WorkspaceBinding.createC(_workspace, root).toOption.get
+      val before = ScalaToolWorkspaceSnapshot.scopedObservationC(binding).toOption.get
+      val scope = SbtCompilerOutputScope(before.digest, Vector(output), Vector(resources, sources),
+        ScalaToolWorkspaceSnapshot.encodeOutputBaselineC(before).toOption.get)
+      val projected = ScalaToolWorkspaceSnapshot.projectOutputScopeC(before, scope).toOption.get
+      When("the sbt cache creates the ancestors shared by the still absent managed directories")
+      val cache = Files.createDirectories(root.resolve(s"$scopedversion/update/update_cache_3"))
+      Files.writeString(cache.resolve("inputs"), "first cache")
+      val after = ScalaToolWorkspaceSnapshot.outputObservationC(binding, scope).toOption.get
+      Then("the cache and newly created output ancestors leave the projected candidate unchanged")
+      after.digest shouldBe projected.digest
+      after.entries.exists(_.path == output) shouldBe false
+      When("a file appears in a protected managed resource directory")
+      val resource = Files.createDirectories(root.resolve(resources)).resolve("generated.asset")
+      Files.writeString(resource, "effective resource")
+      val guarded = ScalaToolWorkspaceSnapshot.outputObservationC(binding, scope).toOption.get
+      Then("the projection retains the file and its output ancestors")
+      guarded.digest should not be projected.digest
+      guarded.entries.map(_.path) should contain allOf (s"$resources/generated.asset", output, scopedversion)
     }
 
     "guard tracked generated-root inputs and stop at nested Git boundaries" in {

@@ -20,7 +20,7 @@ import org.goldenport.cncf.blob.{
   InlineImageOccurrence
 }
 import org.goldenport.cncf.embedded.{EmbeddedDataStore, EmbeddedStatement, EmbeddedUpdateResult}
-import org.goldenport.cncf.processexecution.{GitExecutionResult, GitOperation, GitTarget, ProcessExecutionResult, ResolvedProcessExecution, SbtExecutionAttempt, SbtExecutionResult, SbtOperation, SbtTarget}
+import org.goldenport.cncf.processexecution.{GitExecutionResult, GitOperation, GitTarget, ProcessExecutionResult, ResolvedProcessExecution, SbtCompilerEvidence, SbtExecutionAttempt, SbtExecutionResult, SbtOperation, SbtTarget}
 import org.goldenport.cncf.processexecution.{ValidationCheckExecutionAttempt, ValidationCheckExecutionResult, ValidationCheckOperation, ValidationCheckTarget}
 import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceTarget, ScalaToolWorkspaceReference, ScalaToolTarget, ScalaToolOperation, ScalaToolExecutionResult, ScalaToolExecutionAttempt, ScalaToolEffectReceipt, ScalaToolRestorationResult}
 import org.goldenport.cncf.processexecution.{FlutterTarget, FlutterOperation, FlutterExecutionResult, FlutterExecutionAttempt}
@@ -51,7 +51,7 @@ import org.goldenport.cncf.resource.{ResourceTreeSelection, ResourceTreeQueryLim
  *  version Oct. 27, 2026
  *  version Oct. 29, 2026
  *  version Nov. 21, 2026
- * @version Dec. 12, 2026
+ * @version Dec. 15, 2026
  * @author  ASAMI, Tomoharu
  */
 sealed trait UnitOfWorkOp[A]
@@ -193,6 +193,8 @@ object UnitOfWorkOp {
 
   final case class ScalaToolRestore(receipt: ScalaToolEffectReceipt) extends UnitOfWorkOp[ScalaToolRestorationResult]
   final case class ScalaToolBind(target: ScalaToolWorkspaceTarget) extends UnitOfWorkOp[ScalaToolWorkspaceReference]
+  final case class ScalaToolBindCompilerEvidence(target: ScalaToolWorkspaceTarget, evidence: SbtCompilerEvidence,
+    process: ProcessExecutionResult) extends UnitOfWorkOp[ScalaToolWorkspaceReference]
   final case class ScalaToolExec(target: ScalaToolTarget, operation: ScalaToolOperation) extends UnitOfWorkOp[ScalaToolExecutionResult]
   final case class ScalaToolExecAttempt(target: ScalaToolTarget, operation: ScalaToolOperation) extends UnitOfWorkOp[ScalaToolExecutionAttempt]
 
