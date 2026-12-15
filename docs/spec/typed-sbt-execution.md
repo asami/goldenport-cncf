@@ -845,6 +845,18 @@ comparison may account for exactly one entry whose physical path is the observed
 `classesDirectory`; retain both original lists and the explicit adjustment.
 Other entries and their order must match without filtering or sorting.
 
+Scoped compiler evidence treats a module's resolved, workspace-contained
+`target` directory as generated output. It continues to compare tracked
+paths, source and build inputs, and declared input directories under that
+root. An sbt project can protect an exceptional resource directory through
+`Compile / unmanagedResourceDirectories` or
+`Test / unmanagedResourceDirectories` in its owning project. Candidate
+capture and the binding audit read those settings. A custom generator
+declaration does not change the classification. Files returned only by a
+generator task have no separate input declaration. The binding audit reads
+loaded settings, and BSP discovery checks the physical output and sources
+without requesting the BSP resources task.
+
 `SbtCompilerEvidenceSpec`, `SbtExecutionBinaryCompatibilitySpec` and
 `SbtExecutionDslSpec` specify the bounded contracts. The explicit-only
 `SbtCompilerEvidenceLiveSpec` accepts

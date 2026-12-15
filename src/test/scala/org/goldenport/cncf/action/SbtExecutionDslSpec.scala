@@ -1652,7 +1652,7 @@ private final class SbtDslBehavior(val behaviorCore: Behavior.Core) extends Beha
 
 /** Explicit bounded live qualification; never part of ordinary test discovery.
  * @since   Dec. 12, 2026
- * @version Dec. 12, 2026
+ * @version Dec. 15, 2026
  */
 @org.scalatest.tags.Slow
 final class SbtCompilerEvidenceLiveSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -1663,6 +1663,7 @@ final class SbtCompilerEvidenceLiveSpec extends AnyWordSpec with Matchers with G
         fail("CNCF_SBT_COMPILER_EVIDENCE_FIXTURE must name the explicit qualification manifest")))
       manifestpath.isAbsolute shouldBe true
       val manifest = io.circe.parser.parse(Files.readString(manifestpath)).toOption.get.hcursor
+      val resolvedoutput = manifest.get[Option[Boolean]]("resolvedOutputQualification").toOption.get.contains(true)
       val plan = RuntimeProcessExecutionPlanCodec.decode(ConfigurationValue.StringValue(
         Files.readString(Paths.get(manifest.get[String]("plan").toOption.get)))).toOption.get
       val ids = manifest.get[Vector[String]]("workspaceIds").toOption.get.map(WorkspaceId.parseC(_).toOption.get)
@@ -1687,21 +1688,68 @@ final class SbtCompilerEvidenceLiveSpec extends AnyWordSpec with Matchers with G
         "classSha256" -> io.circe.Json.fromString(java.security.MessageDigest.getInstance("SHA-256")
           .digest(classbytes).iterator.map(b => f"${b & 255}%02x").mkString))
       val driver = new LocalProcessExecutionDriver()
+      val auditreceipts = scala.collection.mutable.ArrayBuffer.empty[ProcessExecutionResult]
+      val receipts = scala.collection.mutable.ArrayBuffer.empty[io.circe.Json]
+      val recordingdriver = new ProcessExecutionDialogueDriver {
+        def safeIdentity: String = driver.safeIdentity
+        def startC(execution: ResolvedProcessExecution): Consequence[ProcessExecutionHandle] =
+          _record_start_c(execution, driver.startC(execution))
+        override def startC(execution: ResolvedProcessExecution, workArea: ProcessExecutionWorkArea): Consequence[ProcessExecutionHandle] =
+          _record_start_c(execution, driver.startC(execution, workArea))
+        def startDialogueC(execution: ResolvedProcessExecution, workArea: ProcessExecutionWorkArea): Consequence[ProcessExecutionDialogueHandle] =
+          driver.startDialogueC(execution, workArea)
+
+        private def _record_start_c(execution: ResolvedProcessExecution,
+          started: Consequence[ProcessExecutionHandle]): Consequence[ProcessExecutionHandle] =
+          if (!execution.effectiveArguments.contains("cncfAuditCompilerResources")) started
+          else started.map { handle =>
+            new ProcessExecutionHandle {
+              private var _recorded = false
+              def cancelC: Consequence[Unit] = handle.cancelC
+              def awaitC: Consequence[ProcessExecutionResult] = handle.awaitC.map { result =>
+                if (!_recorded) {
+                  auditreceipts += result
+                  _recorded = true
+                }
+                result
+              }
+            }
+          }
+      }
       val space = new WorkAreaSpace(WorkAreaGroup(new FileWorkArea(WorkAreaId("sbt_compiler_live"),
         WorkArea.Limit(None, None, None), Files.createDirectory(base.resolve("areas")))))
       GlobalContext.set(GlobalContext(space))
       val execution = ExecutionContext.create()
       val runtime = ScopeContext(ScopeKind.Runtime, "sbt-compiler-live", None, execution.observability,
-        processexecutiondriveroption = Some(driver), processexecutionadmissionoption = Some(plan.admission),
+        processexecutiondriveroption = Some(recordingdriver), processexecutionadmissionoption = Some(plan.admission),
         workspaceExecutionAdmissionOption = plan.workspaceAdmissionOption)
       val owner = ComponentId(manifest.get[String]("component").toOption.get)
       val component = Component.create(owner.name, owner, ComponentInstanceId.default(owner), Protocol.empty)
       val context = execution.withScope(Component.Context(owner.name, runtime, component, ComponentOrigin.Unknown)
         .createChildScope(ScopeKind.Service, "qualification").createChildScope(ScopeKind.Action, "compiler-evidence"))
-      def _run_[A](operation: UnitOfWorkOp[A]): A = {
+      def _run_c_[A](operation: UnitOfWorkOp[A]): Consequence[A] = {
+        val auditstart = auditreceipts.size
         val uow = new UnitOfWork(context)
-        try new UnitOfWorkInterpreter(uow).interpret(operation).toOption.getOrElse(fail("Typed operation did not return: " + operation))
-        finally uow.dispose()
+        try new UnitOfWorkInterpreter(uow).interpret(operation)
+        finally {
+          try uow.dispose()
+          finally if (auditreceipts.size > auditstart && receipts.nonEmpty) {
+            val captured = auditreceipts.iterator.drop(auditstart).map(_capture_).toVector
+            receipts(receipts.size - 1) = receipts.last.deepMerge(io.circe.Json.obj("resolvedOutput" -> io.circe.Json.obj(
+              "resourceAuditAttempts" -> io.circe.Json.arr(captured*))))
+          }
+        }
+      }
+      def _run_[A](operation: UnitOfWorkOp[A]): A = _run_c_(operation) match {
+        case Consequence.Success(value) => value
+        case Consequence.Failure(conclusion) =>
+          val facets = conclusion.cause.descriptor.facets
+          val policy = facets.collectFirst { case Descriptor.Facet.Policy(value) => value }
+          val actual = facets.collectFirst { case Descriptor.Facet.Actual(value: String) => value }
+          val detail = Vector(policy, actual, conclusion.cause.getMessage).flatten
+            .filter(text => text.length <= 128 && text.matches("[A-Za-z0-9._ -]+"))
+          val reason = (Vector("status=" + conclusion.status.webCode.code) ++ detail).mkString(" ")
+          fail(s"Typed ${operation.getClass.getSimpleName} did not return ($reason)")
       }
       def _capture_(native: ProcessExecutionResult): io.circe.Json = io.circe.Json.obj(
         "termination" -> io.circe.Json.fromString(native.termination.toString), "program" -> io.circe.Json.fromString(native.safeProgramIdentity),
@@ -1710,10 +1758,28 @@ final class SbtCompilerEvidenceLiveSpec extends AnyWordSpec with Matchers with G
         "stdoutByteCount" -> io.circe.Json.fromLong(native.stdout.byteCount), "stderrByteCount" -> io.circe.Json.fromLong(native.stderr.byteCount),
         "stdoutTruncated" -> io.circe.Json.fromBoolean(native.stdout.truncated), "stderrTruncated" -> io.circe.Json.fromBoolean(native.stderr.truncated),
         "elapsedMillis" -> io.circe.Json.fromLong(native.elapsedMillis))
-      val receipts = scala.collection.mutable.ArrayBuffer.empty[io.circe.Json]
+      def _observe_cache_(root: Path, relative: WorkspaceRelativePath): io.circe.Json = {
+        val nofollow = java.nio.file.LinkOption.NOFOLLOW_LINKS
+        val path = Paths.get(relative.value).iterator.asScala.foldLeft(root) { (parent, name) =>
+          val child = parent.resolve(name)
+          Files.isSymbolicLink(child) shouldBe false
+          child
+        }
+        if (Files.notExists(path, nofollow)) io.circe.Json.Null
+        else {
+          val observed = Files.readAttributes(path, classOf[java.nio.file.attribute.BasicFileAttributes], nofollow)
+          observed.isRegularFile shouldBe true
+          observed.size should be <= (16L * 1024 * 1024)
+          io.circe.Json.obj(
+            "sha256" -> io.circe.Json.fromString(SbtCompilerCapture.fileIdentity(path).sha256),
+            "bytes" -> io.circe.Json.fromLong(observed.size),
+            "modified" -> io.circe.Json.fromString(observed.lastModifiedTime.toString),
+            "fileKey" -> Option(observed.fileKey).fold(io.circe.Json.Null)(key => io.circe.Json.fromString(key.toString)))
+        }
+      }
       try {
         val cases = manifest.get[Vector[io.circe.Json]]("cases").toOption.get
-        cases.size should be >= 6
+        cases.size should be >= (if (resolvedoutput) 1 else 6)
         cases.zipWithIndex.foreach { case (entry, index) =>
           val selected = entry.hcursor
           val workspaceindex = selected.get[Int]("workspaceIndex").toOption.getOrElse(0)
@@ -1723,6 +1789,25 @@ final class SbtCompilerEvidenceLiveSpec extends AnyWordSpec with Matchers with G
           val path = if (buildfailure) root.resolve("build.sbt") else root.resolve(selected.get[String]("source").toOption.get)
           path.normalize.startsWith(root) shouldBe true
           val operation = SbtOperation.valueOf(selected.get[String]("operation").toOption.get)
+          val outputscope = Option.when(resolvedoutput) {
+            buildfailure shouldBe false
+            selected.get[String]("disposition").toOption.get shouldBe "Authoritative"
+            val output = WorkspaceRelativePath.parseC(selected.get[String]("expectedOutputDirectory").toOption.get).toOption.get
+            val cache = WorkspaceRelativePath.parseC(selected.get[String]("expectedCachePath").toOption.get).toOption.get
+            cache.value.startsWith(output.value + "/") shouldBe true
+            (output, cache)
+          }
+          val protectedresource = selected.get[Option[String]]("protectedResourcePath").toOption.get.map { value =>
+            val resource = WorkspaceRelativePath.parseC(value).toOption.get
+            operation shouldBe SbtOperation.Compile
+            val output = outputscope.getOrElse(fail("The declared-resource case requires resolved output qualification"))._1
+            resource.value.startsWith(output.value + "/") shouldBe true
+            Files.isRegularFile(root.resolve(resource.value), java.nio.file.LinkOption.NOFOLLOW_LINKS) shouldBe true
+            resource
+          }
+          val generatorsentinels = selected.get[Option[Vector[String]]]("generatorSentinels").toOption.flatten
+            .getOrElse(Vector.empty).map(value => root.resolve(WorkspaceRelativePath.parseC(value).toOption.get.value))
+          generatorsentinels.foreach(path => Files.exists(path) shouldBe false)
           val coldoutput = selected.get[String]("coldClassesDirectory").toOption.map { relative =>
             val value = Paths.get(relative)
             value.isAbsolute shouldBe false
@@ -1757,6 +1842,7 @@ final class SbtCompilerEvidenceLiveSpec extends AnyWordSpec with Matchers with G
             }
             Files.write(path, original ++ addition.getBytes(UTF_8))
             val target = SbtTarget(id, compilerEvidenceRequested = true)
+            val cachebefore = outputscope.map { case (_, cache) => _observe_cache_(root, cache) }
             When("the ordinary typed operation actually fails once on the selected candidate bytes")
             val result = _run_(UnitOfWorkOp.SbtExecAttempt(target, operation)) match {
               case SbtExecutionAttempt.Observed(value) => value
@@ -1764,11 +1850,18 @@ final class SbtCompilerEvidenceLiveSpec extends AnyWordSpec with Matchers with G
             }
             val evidence = result.compilerEvidence.get
             val sidecar = result.compilerEvidenceJson.get
-            val row = io.circe.Json.obj("case" -> entry, "root" -> io.circe.Json.fromString(root.toString),
+            val cacheafter = outputscope.map { case (_, cache) => _observe_cache_(root, cache) }
+            val native = io.circe.Json.obj("case" -> entry, "root" -> io.circe.Json.fromString(root.toString),
               "native" -> _capture_(result.processResult), "compilerEvidence" -> io.circe.parser.parse(sidecar).toOption.get,
               "coldOutput" -> coldoutput.map(output => io.circe.Json.obj(
                 "path" -> io.circe.Json.fromString(output.toString), "absentBeforeInvocation" -> io.circe.Json.fromBoolean(coldstarted),
                 "existingOutputParked" -> io.circe.Json.fromBoolean(outputparked))).getOrElse(io.circe.Json.Null))
+            val row = outputscope.fold(native) { case (output, cache) =>
+              native.deepMerge(io.circe.Json.obj("resolvedOutput" -> io.circe.Json.obj(
+                "directory" -> io.circe.Json.fromString(output.value), "cachePath" -> io.circe.Json.fromString(cache.value),
+                "provedDirectories" -> io.circe.Json.arr(evidence.outputScope.toVector.flatMap(_.outputDirectories).map(io.circe.Json.fromString)*),
+                "beforeCompile" -> cachebefore.get, "afterCompile" -> cacheafter.get)))
+            }
             receipts += row
             Then("the failed process and diagnostic capture remain visible and sidecar retention preserves exact evidence")
             result.outcome shouldBe a[SbtExecutionOutcome.Failed]
@@ -1776,6 +1869,11 @@ final class SbtCompilerEvidenceLiveSpec extends AnyWordSpec with Matchers with G
             result.processResult.stderr.truncated shouldBe false
             SbtCompilerEvidence.decodeRetainedC(sidecar, result.processResult).toOption shouldBe Some(evidence)
             evidence.disposition.toString shouldBe selected.get[String]("disposition").toOption.get
+            outputscope.foreach { case (output, _) =>
+              evidence.outputScope.get.outputDirectories should contain (output.value)
+              cacheafter.get should not be (io.circe.Json.Null)
+              cacheafter should not be (cachebefore)
+            }
             if (evidence.disposition == SbtCompilerEvidenceDisposition.Authoritative) {
               val compiler = evidence.configurations.head
               compiler.projectId shouldBe selected.get[String]("projectId").toOption.get
@@ -1785,8 +1883,20 @@ final class SbtCompilerEvidenceLiveSpec extends AnyWordSpec with Matchers with G
               SbtCompilerEvidence.verifyWorkspaceC(context, id, evidence).isSuccess shouldBe true
               SbtCompilerEvidence.verifyWorkspaceC(context, ids(1 - workspaceindex), evidence).isSuccess shouldBe false
               When("a separate live BSP operation discovers the still-failing source without replacing the compiler receipt")
-              val reference = _run_(UnitOfWorkOp.ScalaToolBind(ScalaToolWorkspaceTarget(id, "failed-compile-candidate-" + index)))
+              val workspace = ScalaToolWorkspaceTarget(id, "failed-compile-candidate-" + index)
+              val reference = if (evidence.outputScope.nonEmpty)
+                _run_(UnitOfWorkOp.ScalaToolBindCompilerEvidence(workspace, evidence, result.processResult))
+              else _run_(UnitOfWorkOp.ScalaToolBind(workspace))
               reference.digest shouldBe evidence.candidateDigest
+              outputscope.foreach { _ =>
+                val audit = reference.compilerResourceAudit.getOrElse(fail("Resolved output binding did not retain the resource audit receipt"))
+                Then("the resolved output binding retains the successful native resource audit")
+                audit.termination shouldBe ProcessExecutionTermination.Exited(0)
+                receipts(receipts.size - 1) = receipts.last.deepMerge(io.circe.Json.obj("resolvedOutput" -> io.circe.Json.obj(
+                  "resourceAudit" -> _capture_(audit))))
+              }
+              if (evidence.outputScope.isEmpty) reference.compilerResourceAudit shouldBe None
+              When("a live BSP operation discovers the admitted source")
               val source = WorkspaceRelativePath.parseC(root.relativize(path).toString).toOption.get
               val bsp = _run_(UnitOfWorkOp.ScalaToolExecAttempt(ScalaToolBspDiscoveryTarget(reference,
                 manifest.get[String]("profile").toOption.get, source), ScalaToolOperation.BspTargetDiscovery)) match {
@@ -1794,7 +1904,15 @@ final class SbtCompilerEvidenceLiveSpec extends AnyWordSpec with Matchers with G
                 case other => fail("Live BSP did not return an actual terminal result: " + other)
               }
               val discovered = bsp.targetDiscovery.get
+              def _failure_(failure: Option[Conclusion]): io.circe.Json = failure.fold(io.circe.Json.Null) { value =>
+                val detail = value.cause.descriptor.facets.collectFirst { case Descriptor.Facet.Actual(text: String) => text }
+                io.circe.Json.obj("summary" -> io.circe.Json.fromString(value.show),
+                  "detail" -> detail.fold(io.circe.Json.Null)(io.circe.Json.fromString))
+              }
               val bspjson = io.circe.Json.obj("disposition" -> io.circe.Json.fromString(discovered.disposition.toString),
+                "reason" -> io.circe.Json.fromString(bsp.observation.reason),
+                "workspaceComparisonFailure" -> _failure_(bsp.workspaceComparisonFailure),
+                "protocolFailure" -> _failure_(bsp.protocolFailure),
                 "sourceUri" -> io.circe.Json.fromString(discovered.sourceUri),
                 "processReceipts" -> io.circe.Json.arr(bsp.processReceipts.map(_capture_)*),
                 "candidates" -> io.circe.Json.arr(discovered.candidates.map(c => io.circe.Json.obj(
@@ -1802,7 +1920,13 @@ final class SbtCompilerEvidenceLiveSpec extends AnyWordSpec with Matchers with G
                   "sourceSet" -> io.circe.Json.fromString(c.sourceSet.toString), "scalaVersion" -> io.circe.Json.fromString(c.scalaVersion),
                   "options" -> io.circe.Json.arr(c.compilerOptions.map(io.circe.Json.fromString)*),
                   "classpath" -> io.circe.Json.arr(c.classpath.map(io.circe.Json.fromString)*)))*))
-              receipts(receipts.size - 1) = row.deepMerge(io.circe.Json.obj("bsp" -> bspjson))
+              receipts(receipts.size - 1) = receipts.last.deepMerge(io.circe.Json.obj("bsp" -> bspjson))
+              outputscope.foreach { case (_, cache) =>
+                receipts(receipts.size - 1) = receipts.last.deepMerge(io.circe.Json.obj("resolvedOutput" -> io.circe.Json.obj(
+                  "afterBsp" -> _observe_cache_(root, cache), "bspTermination" -> io.circe.Json.fromString(bsp.processResult.termination.toString))))
+                bsp.processResult.termination shouldBe ProcessExecutionTermination.Exited(0)
+                discovered.selection should not be empty
+              }
               Then("BSP and the original failure agree on compiler inputs with any verified cold own-output adjustment retained explicitly")
               discovered.disposition shouldBe ScalaToolBspDiscoveryDisposition.Unique
               val bspcompiler = discovered.candidates.head
@@ -1825,6 +1949,23 @@ final class SbtCompilerEvidenceLiveSpec extends AnyWordSpec with Matchers with G
               val workspaceverified = SbtCompilerEvidence.verifyWorkspaceC(context, id, evidence).isSuccess
               workspaceverified shouldBe true
               val coldoutputverified = absentoutput && workspaceverified
+              protectedresource.foreach { resource =>
+                val resourcepath = root.resolve(resource.value)
+                val bytes = Files.readAllBytes(resourcepath)
+                When("a resource declared inside the resolved output changes")
+                try {
+                  Files.write(resourcepath, bytes ++ "\nchanged input\n".getBytes(UTF_8))
+                  Then("the generated output scope still refuses changes to that declared input")
+                  SbtCompilerEvidence.verifyWorkspaceC(context, id, evidence).isSuccess shouldBe false
+                } finally Files.write(resourcepath, bytes)
+                receipts(receipts.size - 1) = receipts.last.deepMerge(io.circe.Json.obj("resolvedOutput" -> io.circe.Json.obj(
+                  "protectedResourcePath" -> io.circe.Json.fromString(resource.value),
+                  "changedResourceRejected" -> io.circe.Json.True)))
+              }
+              generatorsentinels.foreach(path => Files.exists(path) shouldBe false)
+              if (generatorsentinels.nonEmpty)
+                receipts(receipts.size - 1) = receipts.last.deepMerge(io.circe.Json.obj("resolvedOutput" -> io.circe.Json.obj(
+                  "generatorsUnstarted" -> io.circe.Json.True)))
               val comparison = SbtExecutionDslSpec._compiler_bsp_classpath_comparison(
                 compilerclasspath, bspclasspath, compileroutput, bspoutput, coldoutputverified).getOrElse(
                 fail("Ordered compiler and BSP classpaths differ beyond one verified cold physical own-output entry"))
@@ -1844,14 +1985,22 @@ final class SbtCompilerEvidenceLiveSpec extends AnyWordSpec with Matchers with G
               bspcompiler.displayName shouldBe selected.get[String]("displayName").toOption.get
               val build = root.resolve("build.sbt")
               val oldbuild = Files.readAllBytes(build)
-              try {
+              val changedbuildrejected = try {
                 Files.write(build, oldbuild ++ "\n// bounded stale-build control\n".getBytes(UTF_8))
-                SbtCompilerEvidence.verifyWorkspaceC(context, id, evidence).isSuccess shouldBe false
+                !SbtCompilerEvidence.verifyWorkspaceC(context, id, evidence).isSuccess
               } finally Files.write(build, oldbuild)
+              changedbuildrejected shouldBe true
               Files.write(path, original)
-              SbtCompilerEvidence.verifyWorkspaceC(context, id, evidence).isSuccess shouldBe false
+              val changedsourceRejected = !SbtCompilerEvidence.verifyWorkspaceC(context, id, evidence).isSuccess
+              changedsourceRejected shouldBe true
               // As-of retention still represents the original failure even after the candidate changes.
-              SbtCompilerEvidence.decodeRetainedC(sidecar, result.processResult).toOption shouldBe Some(evidence)
+              val retained = SbtCompilerEvidence.decodeRetainedC(sidecar, result.processResult).toOption
+              retained shouldBe Some(evidence)
+              if (outputscope.nonEmpty)
+                receipts(receipts.size - 1) = receipts.last.deepMerge(io.circe.Json.obj("resolvedOutput" -> io.circe.Json.obj(
+                  "changedBuildRejected" -> io.circe.Json.fromBoolean(changedbuildrejected),
+                  "changedSourceRejected" -> io.circe.Json.fromBoolean(changedsourceRejected),
+                  "readbackAfterChange" -> io.circe.Json.fromBoolean(retained.contains(evidence)))))
             }
           } finally {
             try Files.write(path, original)

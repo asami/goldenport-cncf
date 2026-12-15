@@ -40,6 +40,7 @@ import org.goldenport.cncf.processexecution.{
   ProcessExecutionWorkArea,
   ProcessExternalEffectPolicy,
   ResolvedProcessExecution,
+  SbtCompilerResourceAudit,
   SbtExecutionAdmission,
   SbtExecutionAttempt,
   SbtExecutionResult,
@@ -70,7 +71,7 @@ import org.simplemodeling.model.directive.Update
  *  version Oct. 27, 2026
  *  version Oct. 29, 2026
  *  version Nov. 21, 2026
- * @version Dec. 12, 2026
+ * @version Dec. 15, 2026
  * @author  ASAMI, Tomoharu
  */
 final class UnitOfWorkInterpreter(uow: UnitOfWork) {
@@ -1517,6 +1518,19 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
 
     case UnitOfWorkOp.ScalaToolBind(target) =>
       _with_calltree("uow:scala-tool:bind") { ScalaToolWorkspaceSnapshot.bindC(uow.executionContext, target) }
+
+    case UnitOfWorkOp.ScalaToolBindCompilerEvidence(target, evidence, process) =>
+      _with_calltree("uow:scala-tool:bind-compiler-evidence") {
+        ScalaToolWorkspaceSnapshot.bindCompilerEvidenceC(uow.executionContext, target, evidence, process).flatMap { reference =>
+          if (evidence.outputScope.isEmpty) Consequence.success(reference)
+          else for {
+            execution <- SbtCompilerResourceAudit.prepareC(uow.executionContext, evidence)
+            native <- _with_process_execution_calltree(execution) { _execute_process_c(execution) }
+            paths <- SbtCompilerResourceAudit.readC(evidence, execution, native)
+            confirmed <- ScalaToolWorkspaceSnapshot.confirmCompilerResourcesC(reference, paths, native)
+          } yield confirmed
+        }
+      }
 
     case UnitOfWorkOp.ScalaToolExec(target, operation) =>
       _with_calltree("uow:scala-tool:execute") {

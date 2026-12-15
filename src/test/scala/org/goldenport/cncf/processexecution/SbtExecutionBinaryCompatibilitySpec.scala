@@ -11,7 +11,7 @@ import org.scalatest.wordspec.AnyWordSpec
 /** Preliminary legacy JVM guards using synthetic receipts; no command or old CAR is executed.
  * @since   Nov.  7, 2026
  *  version Nov. 12, 2026
- * @version Dec. 12, 2026
+ * @version Dec. 14, 2026
  */
 final class SbtExecutionBinaryCompatibilitySpec extends AnyWordSpec with Matchers with GivenWhenThen {
   private val _workspace = WorkspaceId.parseC("abi-project").toOption.get
@@ -54,6 +54,52 @@ final class SbtExecutionBinaryCompatibilitySpec extends AnyWordSpec with Matcher
   )
 
   "Opted-in compiler evidence compatibility" should {
+    "retain the observation version without changing the evidence constructor" in {
+      val process = _process(ProcessExecutionTermination.Exited(1))
+      val legacy = SbtCompilerEvidence(SbtCompilerEvidenceDisposition.Missing, "historical", _workspace.print,
+        "", "", "", SbtOperation.Compile, Vector.empty, Vector.empty, SbtCompilerCapture.processDigest(process))
+      val scoped = legacy.copy(candidateDigest = "a" * 64, invocationId = "scope-v2:nonce")
+      val oldwire = SbtCompilerEvidence.encode(legacy)
+      val newwire = SbtCompilerEvidence.encode(scoped)
+      oldwire should include("cncf.sbt-compiler-evidence.v1")
+      newwire should include("cncf.sbt-compiler-evidence.v2")
+      SbtCompilerEvidence.decodeRetainedC(oldwire, process).toOption shouldBe Some(legacy)
+      SbtCompilerEvidence.decodeRetainedC(newwire, process).toOption shouldBe Some(scoped)
+      SbtCompilerEvidence.decodeRetainedC(newwire.replace("evidence.v2", "evidence.v1"), process).isSuccess shouldBe false
+      SbtCompilerEvidence.decodeRetainedC(newwire.replace("scope-v2:", ""), process).isSuccess shouldBe false
+      SbtCompilerEvidence.decodeRetainedC(newwire.replace("scope-v2:nonce", "scope-v2:"), process).isSuccess shouldBe false
+      val v3 = legacy.copy(candidateDigest = "b" * 64, invocationId = "scope-v3:nonce")
+      val v3wire = SbtCompilerEvidence.encode(v3)
+      v3wire should include ("cncf.sbt-compiler-evidence.v3")
+      SbtCompilerEvidence.decodeRetainedC(v3wire, process).toOption shouldBe Some(v3)
+      SbtCompilerEvidence.decodeRetainedC(v3wire.replace("scope-v3:nonce", "scope-v3:"), process).isSuccess shouldBe false
+      SbtCompilerEvidence.decodeRetainedC(v3wire.replace("scope-v3:", "scope-v2:"), process).isSuccess shouldBe false
+      val v4 = legacy.copy(candidateDigest = "c" * 64, invocationId = "scope-v4:nonce")
+      val v4wire = SbtCompilerEvidence.encode(v4)
+      v4wire should include ("cncf.sbt-compiler-evidence.v4")
+      SbtCompilerEvidence.decodeRetainedC(v4wire, process).toOption shouldBe Some(v4)
+      SbtCompilerEvidence.decodeRetainedC(v4wire.replace("scope-v4:nonce", "scope-v4:"), process).isSuccess shouldBe false
+      SbtCompilerEvidence.decodeRetainedC(v4wire.replace("scope-v4:", "scope-v3:"), process).isSuccess shouldBe false
+      val v6 = legacy.copy(candidateDigest = "e" * 64, invocationId = "scope-v6:nonce")
+      val v6wire = SbtCompilerEvidence.encode(v6)
+      v6wire should include ("cncf.sbt-compiler-evidence.v6")
+      SbtCompilerEvidence.decodeRetainedC(v6wire, process).toOption shouldBe Some(v6)
+      SbtCompilerEvidence.decodeRetainedC(v6wire.replace("scope-v6:nonce", "scope-v6:"), process).isSuccess shouldBe false
+      SbtCompilerEvidence.decodeRetainedC(v6wire.replace("scope-v6:", "scope-v5:"), process).isSuccess shouldBe false
+      val v7 = legacy.copy(candidateDigest = "f" * 64, invocationId = "scope-v7:nonce")
+      val v7wire = SbtCompilerEvidence.encode(v7)
+      v7wire should include ("cncf.sbt-compiler-evidence.v7")
+      SbtCompilerEvidence.decodeRetainedC(v7wire, process).toOption shouldBe Some(v7)
+      SbtCompilerEvidence.decodeRetainedC(v7wire.replace("scope-v7:nonce", "scope-v7:"), process).isSuccess shouldBe false
+      SbtCompilerEvidence.decodeRetainedC(v7wire.replace("scope-v7:", "scope-v6:"), process).isSuccess shouldBe false
+      val v5 = legacy.copy(candidateDigest = "d" * 64, invocationId = "scope-v5:nonce")
+      val v5wire = SbtCompilerEvidence.encode(v5)
+      v5wire should include ("cncf.sbt-compiler-evidence.v5")
+      SbtCompilerEvidence.decodeRetainedC(v5wire, process).toOption shouldBe Some(v5)
+      SbtCompilerEvidence.decodeRetainedC(v5wire.replace("scope-v5:nonce", "scope-v5:"), process).isSuccess shouldBe false
+      SbtCompilerEvidence.decodeRetainedC(v5wire.replace("scope-v5:", "scope-v4:"), process).isSuccess shouldBe false
+    }
+
     "preserve the former complete target and result JVM entries and copy new evidence through them" in {
       Given("a new opted-in target and a result with explicitly missing compiler evidence")
       val target = _plain_target.copy(compilerEvidenceRequested = true)

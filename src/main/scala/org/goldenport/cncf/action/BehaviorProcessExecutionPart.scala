@@ -8,7 +8,7 @@ import cats.syntax.flatMap.*
 import cats.syntax.functor.*
 import io.circe.Json
 import org.goldenport.Consequence
-import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceTarget, ScalaToolWorkspaceReference, ScalaToolTarget, ScalaToolOperation, ScalaToolExecutionResult, ScalaToolExecutionAttempt, ScalaToolBspDiscoveryTarget, MetalsCodeActionsTarget, ScalafixPreviewTarget, ScalafmtPreviewTarget, ScalafmtEffectivePreviewTarget, ScalaToolApplyTarget, ScalaToolEffectReceipt, ScalaToolRestorationResult}
+import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceTarget, ScalaToolWorkspaceReference, ScalaToolTarget, ScalaToolOperation, ScalaToolExecutionResult, ScalaToolExecutionAttempt, ScalaToolBspDiscoveryTarget, MetalsCodeActionsTarget, ScalafixPreviewTarget, ScalafmtPreviewTarget, ScalafmtEffectivePreviewTarget, ScalaToolApplyTarget, ScalaToolEffectReceipt, ScalaToolRestorationResult, SbtCompilerEvidence}
 import org.goldenport.ConsequenceT
 import org.goldenport.observation.Cause
 import org.goldenport.observation.Descriptor
@@ -155,7 +155,7 @@ import org.goldenport.cncf.processexecution.{FlutterAnalyzeTarget, FlutterTestTa
  * @since   Sep. 28, 2026
  *  version Oct. 28, 2026
  *  version Nov. 20, 2026
- * @version Dec. 12, 2026
+ * @version Dec. 15, 2026
  * @author  ASAMI, Tomoharu
  */
 trait BehaviorProcessExecutionPart extends BehaviorFeaturePart { self: Behavior.Core.Holder =>
@@ -344,6 +344,10 @@ trait BehaviorProcessExecutionPart extends BehaviorFeaturePart { self: Behavior.
 
   protected final def scala_tool_bind(target: ScalaToolWorkspaceTarget): ExecUowM[ScalaToolWorkspaceReference] =
     ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ScalaToolBind(target)))
+
+  protected final def scala_tool_bind(target: ScalaToolWorkspaceTarget, evidence: SbtCompilerEvidence,
+    process: ProcessExecutionResult): ExecUowM[ScalaToolWorkspaceReference] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ScalaToolBindCompilerEvidence(target, evidence, process)))
 
   protected final def scala_bsp_target_discovery(target: ScalaToolBspDiscoveryTarget): ExecUowM[ScalaToolExecutionResult] =
     _scala_tool_exec(target, ScalaToolOperation.BspTargetDiscovery)

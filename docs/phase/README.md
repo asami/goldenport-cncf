@@ -1,5 +1,7 @@
 # docs/phase — Engineering Work Management
 
+Multi-language CAR components planned 2026-12-14: [Phase 125](phase-125.md) / [checklist](phase-125-checklist.md). TypeScript is the second strategic target after Scala; common metadata, documentation, distribution and assembly take priority over non-Scala development optimization. Deferred; no Session or implementation starts.
+
 Test classification metadata planned 2026-11-25:
 [CNCF test classification and legacy tag migration](test-classification-metadata-plan.md)
 records exclusion reasons through the existing validation declarations and
