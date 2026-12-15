@@ -5,8 +5,8 @@ import java.util.Base64
 import org.goldenport.cncf.phase51.build.{CncfCoreDevelopmentBuild, CncfGenerationBuildContract, CncfGenerationInputs}
 
 val scala3Version = "3.3.8"
-val cozyGeneratorVersion = "0.3.3-SNAPSHOT"
-val goldenportCoreVersion = "0.4.3-SNAPSHOT"
+val cozyGeneratorVersion = "0.3.3"
+val goldenportCoreVersion = "0.4.3"
 
 lazy val admissionTestSelection = taskKey[Seq[String]]("Inspect canonical ADMISSION selection without running test bodies")
 lazy val testAdmission = taskKey[Unit]("Run canonical ADMISSION operations; one-minute body time is a guideline, not a timeout")
@@ -456,7 +456,7 @@ lazy val root = project
   .settings(
     organization := "org.goldenport",
     name := "goldenport-cncf",
-    version := "0.5.6-SNAPSHOT",
+    version := "0.5.6",
 
     scalaVersion := scala3Version,
     Compile / exportJars := true,
@@ -513,7 +513,7 @@ lazy val root = project
       "org.apache.logging.log4j" % "log4j-to-slf4j" % "2.21.1",
 
     ) ++ (if (cncfCoreSourceProject.isDefined) Seq.empty else Seq(cncfCoreModule)) ++ Seq(
-      "org.simplemodeling" %% "simplemodeling-model" % "0.2.2-SNAPSHOT",
+      "org.simplemodeling" %% "simplemodeling-model" % "0.2.2",
       "org.goldenport" % "cncf-collaborator-api" % "0.2.0",
 
       // Testing

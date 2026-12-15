@@ -1,7 +1,7 @@
 schemaVersion: 1
-generatedAt: 2026-08-19T22:57:06.037032Z
-recommended: 0.5.2
-latestStable: 0.5.2
+generatedAt: 2026-12-15T07:11:45.378592Z
+recommended: 0.5.6
+latestStable: 0.5.6
 latestSnapshot: 0.4.10-SNAPSHOT
 mavenRepositories:
   - https://www.simplemodeling.org/repository/maven
@@ -22,6 +22,7 @@ baseProvided:
   - org.http4s:http4s-dsl_3
   - com.zaxxer:HikariCP
   - org.xerial:sqlite-jdbc
+  - org.postgresql:postgresql
   - org.apache.pekko:pekko-actor_3
   - org.apache.pekko:pekko-stream_3
   - io.circe:circe-core_3
@@ -36,6 +37,7 @@ baseProvided:
   - org.goldenport:goldenport-core_3
   - org.simplemodeling:simplemodeling-model_3
   - org.goldenport:cncf-collaborator-api
+  - org.scalatest:scalatest-core_3
 versions:
   - version: 0.4.7
     channel: stable
@@ -119,4 +121,11 @@ versions:
     scalaBinaryVersion: "3"
     module: org.goldenport:goldenport-cncf_3:0.5.2
     publishedAt: 2026-08-19T22:57:06.037032Z
+    metadataUrl: https://www.simplemodeling.org/repository/maven/org/goldenport/goldenport-cncf_3/maven-metadata.xml
+  - version: 0.5.6
+    channel: stable
+    status: active
+    scalaBinaryVersion: "3"
+    module: org.goldenport:goldenport-cncf_3:0.5.6
+    publishedAt: 2026-12-15T07:11:45.378592Z
     metadataUrl: https://www.simplemodeling.org/repository/maven/org/goldenport/goldenport-cncf_3/maven-metadata.xml
