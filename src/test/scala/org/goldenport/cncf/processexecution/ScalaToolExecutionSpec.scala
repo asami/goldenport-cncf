@@ -68,7 +68,30 @@ final class ScalaToolExecutionSpec extends AnyWordSpec with Matchers with GivenW
       "proposedText" -> text.fold(Json.Null)(Json.fromString))))
 
   "Scoped project observation" should {
-    "accept identical atomic control rewrites while detecting changed inputs and outside effects" in {
+    "keep tracked and explicitly declared inputs inside BSP output" in {
+      val root = _root()
+      val bsp = Files.createDirectories(root.resolve(".bsp"))
+      val declared = Files.createDirectory(bsp.resolve("declared"))
+      val input = Files.writeString(declared.resolve("input.asset"), "original")
+      val tracked = Files.writeString(bsp.resolve("checked-in.json"), "{}")
+      val generated = Files.writeString(bsp.resolve("sbt.json"), "{}")
+      _index(root, Vector(".bsp/checked-in.json"))
+      val binding = WorkspaceBinding.createC(_workspace, root).toOption.get
+      val original = ScalaToolWorkspaceSnapshot.compilerPreparationObservationC(binding).toOption.get
+      val scope = SbtCompilerOutputScope(original.digest, Vector.empty, Vector(".bsp/declared"),
+        ScalaToolWorkspaceSnapshot.encodeOutputBaselineC(original).toOption.get)
+      val before = ScalaToolWorkspaceSnapshot.projectOutputScopeC(original, scope).toOption.get
+      def current = ScalaToolWorkspaceSnapshot.outputObservationC(binding, scope).toOption.get
+      Files.writeString(generated, "{ \"generated\": true }")
+      current.digest shouldBe before.digest
+      Files.writeString(input, "changed resource")
+      current.digest should not be before.digest
+      val beforeTracked = current.digest
+      Files.writeString(tracked, "{ \"tracked\": true }")
+      current.digest should not be beforeTracked
+    }
+
+    "ignore generated BSP directory churn while detecting changed inputs and outside effects" in {
       val root = _root()
       val source = root.resolve("Main.scala")
       val bsp = Files.createDirectories(root.resolve(".bsp")).resolve("sbt.json")
@@ -76,6 +99,8 @@ final class ScalaToolExecutionSpec extends AnyWordSpec with Matchers with GivenW
       Files.writeString(bsp, "{\"name\":\"sbt\"}\n")
       Files.writeString(root.resolve("other.txt"), "before\n")
       val reference = _scopedReference(root)
+      val binding = WorkspaceBinding.createC(_workspace, root).toOption.get
+      val legacy = ScalaToolWorkspaceSnapshot.scopedObservationV7C(binding).toOption.get.digest
       val path = _path("Main.scala")
       val original = ScalaToolWorkspaceSnapshot.inputBytesC(reference, path).toOption.get
       val before = ScalaToolSnapshotFile(path.value, original, ScalaToolWorkspaceSnapshot.sha256(original))
@@ -85,10 +110,16 @@ final class ScalaToolExecutionSpec extends AnyWordSpec with Matchers with GivenW
       Files.move(replacement, bsp, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
       ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe true
       ScalaToolEffects.observeScoped(intent, ScalaToolOperation.ScalafmtApply, Vector(before)).complete shouldBe true
-      Files.writeString(bsp, "{\"name\":\"different\"}\n")
+      Files.writeString(bsp, "{ \"name\": \"sbt\" }\n")
+      ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe true
+      ScalaToolWorkspaceSnapshot.scopedObservationV7C(binding).toOption.get.digest should not be legacy
+      ScalaToolEffects.observeScoped(intent, ScalaToolOperation.ScalafmtApply, Vector(before)).complete shouldBe true
+      Files.delete(bsp)
+      Files.delete(bsp.getParent)
+      ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe true
+      Files.createSymbolicLink(bsp.getParent, root.resolve("other.txt"))
       ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe false
-      ScalaToolEffects.observeScoped(intent, ScalaToolOperation.ScalafmtApply, Vector(before)).complete shouldBe false
-      Files.writeString(bsp, "{\"name\":\"sbt\"}\n")
+      Files.delete(bsp.getParent)
       Files.writeString(root.resolve("other.txt"), "outside\n")
       ScalaToolEffects.observeScoped(intent, ScalaToolOperation.ScalafmtApply, Vector(before)).complete shouldBe false
       Files.delete(source)
@@ -171,10 +202,12 @@ final class ScalaToolExecutionSpec extends AnyWordSpec with Matchers with GivenW
       val historical = ScalaToolWorkspaceSnapshot.scopedObservationV6C(binding).toOption.get.digest
       historical should not be old
       val current = ScalaToolWorkspaceSnapshot.scopedObservationC(binding).toOption.get.digest
-      SbtCompilerCapture.observationDigestC(binding, "scope-v7:invocation").toOption.get shouldBe current
+      SbtCompilerCapture.observationDigestC(binding, "scope-v8:invocation").toOption.get shouldBe current
+      SbtCompilerCapture.observationDigestC(binding, "scope-v7:invocation").toOption.get shouldBe
+        ScalaToolWorkspaceSnapshot.scopedObservationV7C(binding).toOption.get.digest
       SbtCompilerCapture.observationDigestC(binding, "scope-v6:invocation").toOption.get shouldBe historical
       current should not be historical
-      Vector("scope-v2:", "scope-v3:", "scope-v4:", "scope-v5:", "scope-v6:", "scope-v7:").foreach { prefix =>
+      Vector("scope-v2:", "scope-v3:", "scope-v4:", "scope-v5:", "scope-v6:", "scope-v7:", "scope-v8:").foreach { prefix =>
         SbtCompilerCapture.observationDigestC(binding, prefix).isSuccess shouldBe false
       }
       SbtCompilerCapture.observationDigestC(binding, "legacy-invocation").toOption.get shouldBe
@@ -393,6 +426,7 @@ final class ScalaToolExecutionSpec extends AnyWordSpec with Matchers with GivenW
       val bsp = Files.createDirectories(root.resolve(".bsp"))
       Files.writeString(bsp.resolve("one.json"), "1234")
       Files.writeString(bsp.resolve("two.json"), "5678")
+      _index(root, Vector(".bsp/one.json", ".bsp/two.json"))
       val unrelated = new java.io.RandomAccessFile(root.resolve("large.data").toFile, "rw")
       try unrelated.setLength(65L * 1024L * 1024L) finally unrelated.close()
       val binding = WorkspaceBinding.createC(_workspace, root).toOption.get

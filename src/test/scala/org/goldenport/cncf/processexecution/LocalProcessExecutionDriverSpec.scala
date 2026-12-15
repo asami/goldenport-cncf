@@ -1424,20 +1424,23 @@ final class SbtCompilerEvidenceSpec extends AnyWordSpec with Matchers with Given
     "exclude a resolved module cache while guarding external sources, build inputs and declared resources" in _with_fixture { fixture =>
       Given("a captured failing module whose sources are outside its base and whose target also contains configured resources")
       val output = _external_layout(fixture)
+      val descriptor = Files.writeString(Files.createDirectory(fixture.root.resolve(".bsp")).resolve("sbt.json"),
+        "{ \"name\": \"sbt\" }")
       val prepared = _prepare(fixture, SbtOperation.TestCompile)
       val native = _process(prepared, Vector(output.configuration), Vector(_diagnostic(output.configuration)),
         layouts = Vector(output.event))
       When("the cache changes between preparation and assessment and the original invocation is retained")
       Files.writeString(output.cache, "new generated cache bytes")
       Files.writeString(output.cache.resolveSibling("new-entry"), "generated")
+      Files.writeString(descriptor, "{\"name\":\"sbt\"}")
       val evidence = _assess(fixture, prepared, native)
-      Then("the measured layout and unchanged inputs support a v8 receipt, including as-of readback")
+      Then("the measured layout and unchanged inputs support a v10 receipt, including as-of readback")
       evidence.disposition shouldBe SbtCompilerEvidenceDisposition.Authoritative
       val scope = evidence.outputScope.get
       scope.outputDirectories shouldBe Vector("scala-lint-rules/consumer-input/target")
       scope.protectedDirectories shouldBe Vector("scala-lint-rules/consumer-input/target/custom-resources")
       val retained = SbtCompilerEvidence.encode(evidence)
-      retained should include ("cncf.sbt-compiler-evidence.v8")
+      retained should include ("cncf.sbt-compiler-evidence.v10")
       SbtCompilerEvidence.decodeRetainedC(retained, native).toOption shouldBe Some(evidence)
       When("an actual external source changes after the capture")
       Files.writeString(output.source, "object Broken { val value: Int = 3 }")
@@ -1534,7 +1537,36 @@ final class SbtCompilerEvidenceSpec extends AnyWordSpec with Matchers with Given
       invalid.foreach(result => SbtCompilerResourceAudit.readC(evidence, audit, result).isSuccess shouldBe false)
     }
 
-    "retain an authoritative v7 compiler failure when only the optional output layout is unavailable" in _with_fixture { fixture =>
+    "retain a reformatted BSP descriptor in an unscoped compiler receipt and reject a dropped declared scope" in _with_fixture { fixture =>
+      val output = _external_layout(fixture)
+      val bsp = Files.createDirectory(fixture.root.resolve(".bsp"))
+      val descriptor = Files.writeString(bsp.resolve("sbt.json"), "{ \"name\": \"sbt\" }")
+      val layout = io.circe.Json.fromValues(output.event.asArray.get.map(_.mapObject(_.add(
+        "target", io.circe.Json.fromString(fixture.root.resolve("custom-output").toString)))))
+      val prepared = _prepare(fixture, SbtOperation.Compile)
+      val diagnostic = _diagnostic(output.configuration)
+      val native = _process(prepared, Vector(output.configuration), Vector(diagnostic), layouts = Vector(layout))
+      Files.writeString(descriptor, "{\"name\":\"sbt\"}")
+      val evidence = _assess(fixture, prepared, native)
+      evidence.disposition shouldBe SbtCompilerEvidenceDisposition.Authoritative
+      evidence.outputScope shouldBe None
+      SbtCompilerEvidence.decodeRetainedC(SbtCompilerEvidence.encode(evidence), native).toOption shouldBe Some(evidence)
+
+      val resource = Files.createDirectory(bsp.resolve("resources"))
+      val withResource = io.circe.Json.fromValues(layout.asArray.get.map(_.mapObject(_.add(
+        "protectedDirectories", io.circe.Json.arr(io.circe.Json.fromString(resource.toString))))))
+      val protectedCapture = _prepare(fixture, SbtOperation.Compile)
+      val protectedProcess = _process(protectedCapture, Vector(output.configuration), Vector(diagnostic),
+        layouts = Vector(withResource))
+      val scoped = _assess(fixture, protectedCapture, protectedProcess)
+      scoped.outputScope.get.protectedDirectories shouldBe Vector(".bsp/resources")
+      val observation = protectedCapture.definition._sbt_metadata.get.compilerCapture.get.observation.get
+      val forged = scoped.copy(outputScope = None,
+        candidateDigest = ScalaToolWorkspaceSnapshot.compilerUnscopedObservation(observation).digest)
+      SbtCompilerEvidence.decodeRetainedC(SbtCompilerEvidence.encode(forged), protectedProcess).isSuccess shouldBe false
+    }
+
+    "retain an authoritative v9 compiler failure when only the optional output layout is unavailable" in _with_fixture { fixture =>
       Given("an unchanged workspace with complete compiler inputs and an unavailable output layout")
       val prepared = _prepare(fixture, SbtOperation.TestCompile)
       val configuration = _configuration(fixture)
@@ -1545,12 +1577,12 @@ final class SbtCompilerEvidenceSpec extends AnyWordSpec with Matchers with Given
       When("the same native capture is assessed and read again from the saved compiler receipt")
       val evidence = _assess(fixture, prepared, native)
       val retained = SbtCompilerEvidence.encode(evidence)
-      Then("the v7 receipt retains the exact failed compiler observation without an output scope")
+      Then("the v9 receipt retains the exact failed compiler observation without an output scope")
       evidence.disposition shouldBe SbtCompilerEvidenceDisposition.Authoritative
       evidence.outputScope shouldBe None
       evidence.configurations shouldBe Vector(configuration)
       evidence.diagnostics shouldBe Vector(diagnostic)
-      retained should include ("cncf.sbt-compiler-evidence.v7")
+      retained should include ("cncf.sbt-compiler-evidence.v9")
       SbtCompilerEvidence.decodeRetainedC(retained, native).toOption shouldBe Some(evidence)
       When("a diagnostic-source failure is also present in the observed compiler output")
       val incomplete = _process(prepared, Vector(configuration), Vector(diagnostic), unavailable = true,
@@ -1872,8 +1904,8 @@ final class SbtCompilerEvidenceSpec extends AnyWordSpec with Matchers with Given
     val capture = metadata.compilerCapture.get
     def _marker_(kind: String, value: io.circe.Json): String = {
       val json = io.circe.Json.obj("kind" -> io.circe.Json.fromString(kind), "value" -> value,
-        "binding" -> io.circe.Json.fromString(SbtCompilerCapture.bindingToken(metadata.binding.workspaceId.print,
-          capture.root.toString, capture.snapshot.getOrElse(""), capture.invocation, metadata.operation)))
+        "binding" -> io.circe.Json.fromString(SbtCompilerCapture.captureBindingToken(metadata.binding.workspaceId.print,
+          capture, metadata.operation)))
       "CNCF-COMPILER-V1 " + capture.invocation + " " + java.util.Base64.getUrlEncoder.withoutPadding
         .encodeToString(json.noSpaces.getBytes(StandardCharsets.UTF_8))
     }
