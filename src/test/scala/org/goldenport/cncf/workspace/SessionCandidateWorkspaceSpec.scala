@@ -89,8 +89,15 @@ final class SessionCandidateWorkspaceSpec extends AnyWordSpec with Matchers with
             ProcessCapabilityId.parseC(identity).toOption.get, identity, compiler,
             support.limits, Map.empty).toOption.get
         }
+        val check = ValidationCheckId.parseC("validation-cwd").toOption.get
+        val checks = Vector(support.workspaceId -> "source-validation-cwd", alias -> "alias-validation-cwd").map {
+          case (workspaceid, identity) =>
+            ValidationCheckProgramDefinition.createC(workspace.bindingC(workspaceid).toOption.get, check,
+              ValidationCheckPurpose.Behavior, "fixed-process", ProcessCapabilityId.parseC(identity).toOption.get,
+              identity, Paths.get("/bin/pwd"), Vector.empty, support.limits, Map.empty).toOption.get
+        }
         val definitions = _programs_(support.workspaceId, sourcekinds, "source-") ++
-          _programs_(alias, aliaskinds, "alias-") ++ validation
+          _programs_(alias, aliaskinds, "alias-") ++ validation ++ checks
         def _context_(programs: Vector[ProcessProgramDefinition]) = {
           val policy = ProcessExecutionPolicy.createC(programs).toOption.get
           val admission = ProcessExecutionAdmission.forComponentsC(policy,
@@ -128,6 +135,20 @@ final class SessionCandidateWorkspaceSpec extends AnyWordSpec with Matchers with
         SbtExecutionAdmission.resolveC(selected.context, SbtTarget(alias), SbtOperation.Compile).toOption.get
           .request.capability.value shouldBe "candidate-sbt-compile"
         SbtExecutionAdmission.resolveC(selected.context, SbtTarget(alias), SbtOperation.PublishLocal).isFaillure shouldBe true
+
+        When("the registered fixed validation runs against the recovered candidate")
+        val target = ValidationCheckTarget(alias, check)
+        val observed = selected.context.runtime.unitOfWorkInterpreter(
+          UnitOfWorkOp.ValidationCheckExec(target, ValidationCheckOperation.Run)).toOption.get
+        Then("it runs from the candidate directory and only the alias validation is admitted")
+        observed.outcome shouldBe ValidationCheckExecutionOutcome.Succeeded
+        observed.processResult.safeProgramIdentity shouldBe "alias-validation-cwd"
+        Paths.get(new String(observed.processResult.stdout.content.toArray, java.nio.charset.StandardCharsets.UTF_8).trim)
+          .toRealPath() shouldBe path.toRealPath()
+        ValidationCheckExecutionAdmission.resolveC(selected.context, ValidationCheckTarget(support.workspaceId, check),
+          ValidationCheckOperation.Run).isFaillure shouldBe true
+        val observation = SessionCandidateWorkspace.observationContextC(context, reference, record).toOption.get
+        ValidationCheckExecutionAdmission.resolveC(observation, target, ValidationCheckOperation.Run).isFaillure shouldBe true
         (Files.readAllBytes(index).toVector -> Files.getLastModifiedTime(index)) shouldBe before
         support.execute(fixture, GitOperation.Worktrees).toOption.get.value.get shouldBe worktrees
 

@@ -89,9 +89,11 @@ empty directories, so the status command can avoid entering submodules.
 The observation scope has no SBT or mutating Git operations.
 
 `reacquireObservedC` takes the same inputs and runs the observations again.
-It returns the candidate alias context with existing SBT validation grants and
-read-only Git capabilities for the selected bindings. It does not admit Git
-mutation or publication. A saved observation cannot waive a fresh check. The
+It returns the candidate alias context with the alias's registered fixed checks,
+SBT validation grants and read-only Git capabilities for the selected bindings.
+Fixed checks run in the materialized candidate directory under their existing
+capabilities, arguments and limits. The observation scope does not admit them.
+The validation scope does not admit Git mutation or publication. A saved observation cannot waive a fresh check. The
 runtime retains the original materialization outcome and its observed recovery
 separately. The legacy receipt-based path continues to require its original
 success result.

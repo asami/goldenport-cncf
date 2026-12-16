@@ -601,13 +601,14 @@ object ProcessProgramDefinition {
   ): ProcessProgramDefinition = {
     val sbt = definition._sbt_metadata.map(x => if (x.binding eq original) x.copy(binding = replacement) else x)
     val git = definition._git_metadata.map(x => if (x.binding eq original) x.copy(binding = replacement) else x)
+    val check = definition._validation_check_metadata.map(x => if (x.binding eq original) x.copy(binding = replacement) else x)
     val flutter = definition._flutter_metadata.map(x => if (x.binding eq original) x.copy(binding = replacement) else x)
     val scalatool = definition._scala_tool_metadata.map(x => if (x.binding eq original) x.copy(binding = replacement, target = None, input = Vector.empty) else x)
     new ProcessProgramDefinition(definition.capability, definition.safeProgramIdentity,
       definition._executable_location, definition.fixedArguments, definition.argumentPolicy,
       definition.maximumLimits, definition.allowedArtifacts, definition.allowsWorkingDirectory,
       definition.allowedInputFiles, definition.allowedInputFilePaths, definition.allowedResourceTrees,
-      definition._environment, sbt, git, definition._git_purpose_input, definition._validation_check_metadata,
+      definition._environment, sbt, git, definition._git_purpose_input, check,
       definition._packaged_scala_tool, flutter, scalatool)
   }
 
@@ -1296,7 +1297,8 @@ final class ProcessExecutionPolicy private (
             (validation && git.kind.permission == WorkspacePermission.ReadOnly)))
       } || (validation && definition._sbt_metadata.exists { sbt =>
         (sbt.binding eq original) && sbt.operation != SbtOperation.PublishLocal && sbt.operation != SbtOperation.ScopedPublish
-      }) || (validation && definition._scala_tool_metadata.exists(x => x.binding eq original))
+      }) || (validation && definition._validation_check_metadata.exists(x => x.binding eq original)) ||
+        (validation && definition._scala_tool_metadata.exists(x => x.binding eq original))
     }.toVector
     ProcessExecutionPolicy.createC(definitions.map { definition =>
       val rebound = ProcessProgramDefinition.rebindWorkspace(definition, original, replacement)
