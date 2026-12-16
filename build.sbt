@@ -5,7 +5,7 @@ import java.util.Base64
 import org.goldenport.cncf.phase51.build.{CncfCoreDevelopmentBuild, CncfGenerationBuildContract, CncfGenerationInputs}
 
 val scala3Version = "3.3.8"
-val cozyGeneratorVersion = "0.3.3"
+val cozyGeneratorVersion = "0.3.5"
 val goldenportCoreVersion = "0.4.3"
 
 lazy val admissionTestSelection = taskKey[Seq[String]]("Inspect canonical ADMISSION selection without running test bodies")
@@ -456,7 +456,7 @@ lazy val root = project
   .settings(
     organization := "org.goldenport",
     name := "goldenport-cncf",
-    version := "0.5.7-SNAPSHOT",
+    version := "0.5.7",
 
     scalaVersion := scala3Version,
     Compile / exportJars := true,
