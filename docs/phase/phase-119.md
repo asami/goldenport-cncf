@@ -9,9 +9,7 @@ checklist=[Phase 119 checklist](phase-119-checklist.md)
 
 OLAP／BI・業務帳票・印刷を専門家へ任せるため、データ供給、帳票生成接続、印刷依頼・結果の3契約と最小接続経路を整備する。
 
-[仮仕様journal](../journal/2026/11/2026-11-02-data-report-print-provisional-contracts.md)を設計入力とする。
-
-2026-12-19：データ供給（旧P119-02）は[Phase 126](phase-126.md)（Componentデータ連携基盤）へ移した。業務帳票と印刷はOLTP側のデータ管理との連携であり、帳票の入力はPhase 126のDocument（版を固定し、発行時に確定する投影）とする。OLAP／BI向けの供給はPhase 126のData Productが担う。本Phaseは帳票生成と印刷の接続に絞る。経緯は[journal](../journal/2026/12/2026-12-19-component-data-integration-foundation.md)を参照する。備忘録用の開発候補を正式なPhase計画へ登録したものであり、実装・Sessionを開始しない。既存Phaseの優先順位と進捗は維持する。
+[仮仕様journal](../journal/2026/11/2026-11-02-data-report-print-provisional-contracts.md)を設計入力とする。備忘録用の開発候補を正式なPhase計画へ登録したものであり、実装・Sessionを開始しない。既存Phaseの優先順位と進捗は維持する。
 
 ## Scope and ownership
 
@@ -29,12 +27,12 @@ CNCFは公開契約、実行コンテキスト、権限、共通実行・記録�
 | Subphase | Step | Observable outcome |
 | --- | --- | --- |
 | 119.1 Contract alignment | P119-01 | 既存対応範囲、実装所有者、初期プロバイダーと3契約の設計・仕様を確定する |
-| 119.2 Data supply | P119-02 | Phase 126へ移管。本Phaseでは、Phase 126の発行済みDocumentを帳票生成の入力として受け取れることを確認する |
+| 119.2 Data supply | P119-02 | 権限と宣言済み整合性を保つ構造化データ供給経路を実装・検証する |
 | 119.3 Report and print integration | P119-03 | データ時点・テンプレート版・ロケールを伴う帳票生成と保護された生成物取得を実装・検証する |
 | 119.3 Report and print integration | P119-04 | 印刷受付・確認可能な完了・不明・取消し・再印刷を扱う接続を実装・検証する |
 | 119.4 Qualification and handoff | P119-05 | 統合受入れ、必要な検証と独立レビュー、専門家向け利用文書と接続例を揃える |
 
-P119-03はPhase 126の発行済みDocumentを入力とし、発行版をデータ時点として記録する。P119-04は保存済み文書も入力とし、特定の帳票エンジンを必須にしない。利用可能な契約単位で引き渡せるが、部分的な引渡しをPhase全体の完了と扱わない。
+P119-02はP119-01に従う。P119-03はデータ供給契約を利用する。P119-04は保存済み文書も入力とし、特定の帳票エンジンを必須にしない。利用可能な契約単位で引き渡せるが、部分的な引渡しをPhase全体の完了と扱わない。
 
 ## Boundary
 
@@ -44,6 +42,6 @@ P119-03はPhase 126の発行済みDocumentを入力とし、発行版をデー�
 
 ## Completion and resume
 
-進捗と完了はchecklistを正本とする。全項目はOPEN、再開点はP119-01。既存開発候補DVL-DATA-REPORT-PRINT-01はPhase 126へ、02／03はそれぞれP119-03／04へ対応付ける。共通設計と受入れをP119-01／05が担う。
+進捗と完了はchecklistを正本とする。全項目はOPEN、再開点はP119-01。既存開発候補DVL-DATA-REPORT-PRINT-01／02／03は、それぞれP119-02／03／04へ対応付ける。共通設計と受入れをP119-01／05が担う。
 
 専門家へ、利用可能な契約、生成物・接続方法、権限と対応範囲、実際に確認したプロバイダーの制限を引き渡す。旧[notesの候補計画](../notes/data-report-print-foundation-development-plan.md)は計画経緯として残す。
