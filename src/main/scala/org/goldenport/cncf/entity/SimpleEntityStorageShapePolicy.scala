@@ -70,7 +70,8 @@ object SimpleEntityStorageShapePolicy {
       "securityattributes",
       "security_attributes",
       "rights",
-      "permission"
+      "permission",
+      EntityOwnerReference.field
     ).map(_normalize)
 
   def targetName(

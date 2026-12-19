@@ -33,6 +33,89 @@ final class UnitOfWorkSearchAuthorizationSpec
 
   private val _cid = EntityCollectionId("test", "auth", "person")
 
+  "Exact owner entity store" should {
+    "create, update, reopen and filter the exact provider subject" in {
+      import org.goldenport.cncf.datastore.sql.SqlDataStore
+      import org.goldenport.cncf.entity.{EntityPersistentCreate, EntitySearchScope, EntityVisibilityScope}
+      import org.goldenport.cncf.security.AuthenticationProviderIdentity
+      val cid = EntityCollectionId("test", "owner", "owner_store_fixture")
+      val entityId = org.goldenport.cncf.EntityIdFixtureBridge.fromParts("test", "owner", cid, entropy = "owner")
+      val db = java.nio.file.Files.createTempFile("cncf-owner-store", ".db")
+      val config = SqlDataStore.Config(exactOwnerCollections = Set(cid.print))
+      val provider = AuthenticationProviderIdentity("binding", "provider", "component")
+      val store = EntityStore.standard()
+      val space = new EntityStoreSpace().addEntityStore(store)
+      val sql = SqlDataStore.sqlite(db.toString, config = config)
+      val data = new DataStoreSpace().addDataStore(sql)
+      def context(subject: String, binding: AuthenticationProviderIdentity = provider): ExecutionContext = {
+        val base = _execution_context(data, space, subject, principalattributes = Map("authenticated" -> "true"))
+        val security = base.security.copy(subjectKind = org.goldenport.cncf.context.SubjectKind.User)
+        org.goldenport.cncf.security.SecurityAuthenticationProvenance.providerAuthenticated(security)
+        org.goldenport.cncf.security.SecurityAuthenticationProvenance.withProviderIdentity(security, binding)
+        ExecutionContext.withSecurityContext(base, security)
+      }
+      val owner = context("123")
+      val literal = context("id_123")
+      val otherProvider = context("123", provider.copy(bindingName = "other"))
+      val persistent = new EntityPersistent[OwnerRow] {
+        def id(e: OwnerRow): EntityId = entityId
+        def toRecord(e: OwnerRow): Record = e.record
+        def fromRecord(record: Record): Consequence[OwnerRow] = Consequence.success(OwnerRow(record))
+      }
+      val create = new EntityPersistentCreate[OwnerRow] {
+        def id(e: OwnerRow): Option[EntityId] = Some(entityId)
+        def collection(e: OwnerRow): EntityCollectionId = cid
+        def toRecord(e: OwnerRow): Record = e.record
+      }
+      val query = EntityQuery[OwnerRow](cid, Query.plan(Record.empty, includeTotal = true),
+        EntitySearchScope.Store, Some(EntityVisibilityScope.Owner))
+      try {
+        store.create(OwnerRow(Record.dataAuto("name" -> "first")))(using create, owner).toOption should not be empty
+        val loaded = store.load(entityId)(using persistent, owner).toOption.flatten.get
+        import org.goldenport.cncf.entity.runtime.*
+        val realm = new EntityRealm[OwnerRow]("owner", EntityLoader[OwnerRow](_ => None),
+          new _OwnerRef(EntityRealmState[OwnerRow](Map.empty)))(using persistent)
+        realm.put(loaded)
+        val descriptor = EntityDescriptor(cid, EntityRuntimePlan[OwnerRow]("owner",
+          EntityMemoryPolicy.StoreOnly, None, partitionStrategy = PartitionStrategy.byOrganizationMonthUTC,
+          maxPartitions = 4, maxEntitiesPerPartition = 16), persistent)
+        val entitySpaceCollection = new EntityCollection[OwnerRow](descriptor, EntityStorage(realm))
+        entitySpaceCollection.search(query)(using owner).toOption.get.data.size shouldBe 1
+        entitySpaceCollection.search(query)(using literal).toOption.get.data shouldBe empty
+        entitySpaceCollection.search(query)(using otherProvider).toOption.get.data shouldBe empty
+        store.save(OwnerRow(loaded.record.upsertSingle("name", "updated")))(using persistent, owner).toOption should not be empty
+        store.search(query)(using persistent, owner).toOption.get.data.size shouldBe 1
+        store.search(query)(using persistent, literal).toOption.get.data shouldBe empty
+        store.search(query)(using persistent, otherProvider).toOption.get.data shouldBe empty
+      } finally sql.closeC()
+      val reopened = SqlDataStore.sqlite(db.toString, config = config)
+      try {
+        val data2 = new DataStoreSpace().addDataStore(reopened)
+        val base = _execution_context(data2, space, "123", principalattributes = Map("authenticated" -> "true"))
+        val security = base.security.copy(subjectKind = org.goldenport.cncf.context.SubjectKind.User)
+        org.goldenport.cncf.security.SecurityAuthenticationProvenance.providerAuthenticated(security)
+        org.goldenport.cncf.security.SecurityAuthenticationProvenance.withProviderIdentity(security, provider)
+        val reopenedOwner = ExecutionContext.withSecurityContext(base, security)
+        val loaded = store.load(entityId)(using persistent, reopenedOwner).toOption.flatten.get
+        loaded.record.getString("name") shouldBe Some("updated")
+        store.search(query)(using persistent, reopenedOwner).toOption.get.data.size shouldBe 1
+        val spoofed = OwnerRow(loaded.record.upsertSingle("cncfOwnerReferenceV1", "forged"))
+        store.save(spoofed)(using persistent, reopenedOwner).toOption should not be empty
+        val preserved = store.load(entityId)(using persistent, reopenedOwner).toOption.flatten.get
+        preserved.record.getAny(org.goldenport.cncf.entity.EntityOwnerReference.field) shouldBe
+          loaded.record.getAny(org.goldenport.cncf.entity.EntityOwnerReference.field)
+        val reassigned = OwnerRow(preserved.record.upsertSingle("owner_id", "alice"))
+        store.save(reassigned)(using persistent, reopenedOwner).toOption should not be empty
+        val after = store.load(entityId)(using persistent, reopenedOwner).toOption.flatten.get
+        after.record.getAny(org.goldenport.cncf.entity.EntityOwnerReference.field) shouldBe None
+        store.search(query)(using persistent, reopenedOwner).toOption.get.data shouldBe empty
+      } finally {
+        reopened.closeC()
+        java.nio.file.Files.deleteIfExists(db)
+      }
+    }
+  }
+
   "UnitOfWork search authorization" should {
     "filter search results to owner-visible entities for general user" in {
       Given("a general user with two stored entities owned by different principals")
@@ -301,6 +384,37 @@ final class UnitOfWorkSearchAuthorizationSpec
       result.data.map(_.id) shouldBe Vector(p1.id)
       result.totalCount shouldBe Some(1)
       result.fetchedCount shouldBe 1
+    }
+
+    "deny audit-derived ownership during search visibility" in {
+      Given("a record with owner-only rights and an audit creator but no explicit owner")
+      given ExecutionContext = _execution_context(
+        DataStoreSpace.default(),
+        new EntityStoreSpace().addEntityStore(EntityStore.standard()),
+        principalid = "auditowner"
+      )
+      val entityId = org.goldenport.cncf.EntityIdFixtureBridge.fromParts("test", "audit1", _cid, entropy = "audit1")
+      val record = Record.create(SecurityAttributes.privateOwnedBy("auditowner").toRecord.asMap.toVector.filterNot {
+        case (key, _) => Set("ownerId", "owner_id", "groupId", "group_id", "privilegeId", "privilege_id").contains(key)
+      } ++ Vector("created_by" -> "auditowner", "group_id" -> "unrelated-group", "privilege_id" -> "unrelated-privilege"))
+      val persistent = new EntityPersistent[OwnerRow] {
+        def id(e: OwnerRow): EntityId = entityId
+        def toRecord(e: OwnerRow): Record = e.record
+        def fromRecord(r: Record): Consequence[OwnerRow] = Consequence.success(OwnerRow(r))
+      }
+      val row = OwnerRow(record)
+      persistent.securityAttributes(row).map(_.ownerId.id.value) shouldBe Some("auditowner")
+
+      When("filtering the entity through the internal search visibility route")
+      val result = OperationAccessPolicy.filterVisibleSearchResult(
+        UnitOfWorkAuthorization(resourceFamily = "domain", resourceType = Some("OwnerRow"), accessKind = "search/list"),
+        SearchResult(query = Query.plan(PublicQuery.any, includeTotal = true), data = Vector(row),
+          totalCount = Some(1), fetchedCount = 1),
+        persistent
+      ).toOption.getOrElse(fail("visibility filtering should succeed"))
+
+      Then("the inferred audit creator does not grant owner access")
+      result.data shouldBe empty
     }
 
     "emit diagnostics when natural condition filters search results" in {
@@ -768,6 +882,31 @@ final class UnitOfWorkSearchAuthorizationSpec
         context
     }
   }
+
+  private final class _OwnerRef[A](initial: A) extends cats.effect.Ref[cats.Id, A] {
+    private var value = initial
+    def get: A = synchronized(value)
+    def set(a: A): Unit = synchronized { value = a }
+    override def getAndSet(a: A): A = synchronized { val old = value; value = a; old }
+    def access: (A, A => Boolean) = synchronized {
+      val old = value
+      (old, (next: A) => synchronized { if (value == old) { value = next; true } else false })
+    }
+    override def tryUpdate(f: A => A): Boolean = synchronized { value = f(value); true }
+    override def tryModify[B](f: A => (A, B)): Option[B] = synchronized {
+      val (next, out) = f(value); value = next; Some(out)
+    }
+    def update(f: A => A): Unit = synchronized { value = f(value) }
+    def modify[B](f: A => (A, B)): B = synchronized { val (next, out) = f(value); value = next; out }
+    override def modifyState[B](state: cats.data.State[A, B]): B = synchronized {
+      val (next, out) = state.run(value).value; value = next; out
+    }
+    override def tryModifyState[B](state: cats.data.State[A, B]): Option[B] = synchronized {
+      val (next, out) = state.run(value).value; value = next; Some(out)
+    }
+  }
+
+  private final case class OwnerRow(record: Record)
 
   private final case class PersonEntity(
     id: EntityId,

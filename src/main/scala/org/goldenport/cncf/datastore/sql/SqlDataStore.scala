@@ -88,7 +88,7 @@ import org.simplemodeling.model.directive.Update
  *  version Jul. 26, 2026
  *  version Sep. 29, 2026
  *  version Oct. 31, 2026
- * @version Dec.  4, 2026
+ * @version Dec. 20, 2026
  * @author  ASAMI, Tomoharu
  */
 class SqlDataStore(
@@ -303,6 +303,8 @@ class SqlDataStore(
       _ <- EntityCreateSupport.requireCapabilities(entityMutationProviderCapabilities, plan.sideEffects.nonEmpty)
       _ <- if (_entity_create_supported) Consequence.unit else
         EntityNativeMutationSupport.unsupported("entity-create", EntityMutationProviderFeature.AtomicCreate)
+      _ <- _guard_exact_owner_write(plan.collection, plan.entryId, plan.record)
+      _ <- _guard_exact_owner_effects(plan.sideEffects)
       _ <- _validate_create_columns(plan.record)
       _ <- plan.sideEffects.foldLeft(Consequence.unit) { (result, effect) =>
         result.flatMap(_ => effect match {
@@ -393,11 +395,11 @@ class SqlDataStore(
       addresses <- collections.foldLeft(Consequence.success(Vector.empty[SqlDataStore.EntityCreateAddress])) { (result, collection) =>
         result.flatMap(values => _resolve_create_table(connection, collection).map(values :+ _))
       }
-      _ <- _prepare_create_record(connection, addresses.head, plan.record)
+      _ <- _prepare_create_record(connection, addresses.head, plan.collection, plan.record)
       _ <- plan.sideEffects.zip(addresses.tail).foldLeft(Consequence.unit) { case (result, (effect, address)) =>
         result.flatMap(_ => effect match {
           case _: EntityVersionedSideEffect.Create => EntityCreateSupport.unsupportedSideEffect
-          case EntityVersionedSideEffect.Save(_, _, record) => _prepare_create_record(connection, address, record)
+          case EntityVersionedSideEffect.Save(_, _, record) => _prepare_create_record(connection, address, effect.collection, record)
           case _: EntityVersionedSideEffect.Delete => Consequence.unit
         })
       }
@@ -408,10 +410,11 @@ class SqlDataStore(
     } yield resolved
   }
 
-  private def _prepare_create_record(connection: Connection, address: SqlDataStore.EntityCreateAddress, record: Record): Consequence[Unit] =
+  private def _prepare_create_record(connection: Connection, address: SqlDataStore.EntityCreateAddress,
+    original: CollectionId, record: Record): Consequence[Unit] =
     _resolve_create_table(connection, CollectionId.Instance(address.table)).flatMap { resolved =>
       _create_record_columns(connection, resolved, record).flatMap(columns =>
-        _ensure_table(connection, CollectionId.Instance(resolved.table), columns))
+        _ensure_table(connection, CollectionId.Instance(resolved.table), columns, exactOwnerCollection(original)))
     }
 
   private def _create_column_names_unique(connection: Connection, names: Vector[String]): Consequence[Boolean] =
@@ -921,7 +924,9 @@ class SqlDataStore(
         case None => Consequence.DataStoreNotFound(plan.entryId.print)
       }
       admitted <- EntityCreateSupport.validateResult(plan, EntityCreateResult(record),
-        name => if (_postgresql) _pg_read_field(connection, root, name).take
+        name => if (exactOwnerCollection(plan.collection) && org.goldenport.cncf.entity.EntityOwnerReference.isField(name))
+          org.goldenport.cncf.entity.EntityOwnerReference.field
+          else if (_postgresql) _pg_read_field(connection, root, name).take
           else if (config.normalizeColumnNames) org.goldenport.record.RecordKeyNaming.toCanonicalCamelName(_column_name(name)) else name,
         value => EntityCreateSupport.scalar(_column_value(value)))
       _ <- create_EntityCheckpoint(plan, EntityCreateCheckpoint.BeforePublish)
@@ -989,6 +994,7 @@ class SqlDataStore(
     _with_connection { conn =>
       val cols = _record_columns(record)
       for {
+        _ <- _guard_exact_owner_write(collection, id, record)
         _ <- _ensure_table(conn, collection, cols)
         exists <- _exists(conn, collection, id)
         _ <- if (exists) Consequence.DataStoreDuplicate(id.print) else _insert(conn, collection, id, cols)
@@ -1016,6 +1022,7 @@ class SqlDataStore(
     _with_connection { conn =>
       val cols = _record_columns(record)
       for {
+        _ <- _guard_exact_owner_write(collection, id, record, ownerMutation = true)
         _ <- _ensure_table(conn, collection, cols)
         _ <- _upsert(conn, collection, id, cols)
       } yield ()
@@ -1029,6 +1036,7 @@ class SqlDataStore(
     _with_connection { conn =>
       val cols = _record_columns(changes)
       for {
+        _ <- _guard_exact_owner_write(collection, id, changes, ownerMutation = true)
         _ <- _ensure_table(conn, collection, cols)
         exists <- _exists(conn, collection, id)
         _ <- if (exists) _update(conn, collection, id, cols) else Consequence.DataStoreNotFound(id.print)
@@ -1159,6 +1167,7 @@ class SqlDataStore(
       )
       .flatMap { _ =>
         (for {
+          _ <- _guard_exact_owner_write(plan.collection, plan.entryId, plan.changes, ownerMutation = true)
           _ <- _prepare_native_mutation_schema(
             plan.collection,
             plan.entryId,
@@ -1190,6 +1199,7 @@ class SqlDataStore(
       )
       .flatMap { _ =>
         (for {
+          _ <- _guard_exact_owner_write(plan.collection, plan.entryId, plan.changes, ownerMutation = true)
           _ <- _prepare_native_mutation_schema(
             plan.collection,
             plan.entryId,
@@ -1218,6 +1228,8 @@ class SqlDataStore(
         _ <- EntityObservedDeleteSupport.requireCapabilities(
           entityMutationProviderCapabilities, plan.sideEffects.nonEmpty
         )
+        _ <- _guard_exact_owner_write(plan.collection, plan.entryId, changes, ownerMutation = true)
+        _ <- _guard_exact_owner_effects(plan.sideEffects)
         _ <- _validate_native_mutation_columns(plan.revisionField, changes)
         _ <-
           if (_record_columns(changes).exists(_._1 == "id"))
@@ -1243,7 +1255,13 @@ class SqlDataStore(
     EntityVersionedMutationSupport
       .validate(plan)
       .flatMap { _ =>
+        val rootRecord = plan.rootMutation match {
+          case EntityVersionedRootMutation.Replace(record) => record
+          case EntityVersionedRootMutation.Patch(changes) => changes
+        }
         (for {
+          _ <- _guard_exact_owner_write(plan.collection, plan.entryId, rootRecord, ownerMutation = true)
+          _ <- _guard_exact_owner_effects(plan.sideEffects)
           _ <- _prepare_versioned_mutation_schema(plan)
           result <-
             _with_versioned_mutation { connection =>
@@ -1263,6 +1281,13 @@ class SqlDataStore(
       .validate(plan)
       .flatMap { admitted =>
         (for {
+          _ <- _guard_exact_owner_write(admitted.root.collection, admitted.root.entryId, admitted.root.changes, ownerMutation = true)
+          _ <- admitted.successor match {
+            case DataStoreConditionalSuccessor.Create(_, collection, id, _, record) => _guard_exact_owner_write(collection, id, record)
+            case DataStoreConditionalSuccessor.Update(root) => _guard_exact_owner_write(root.collection, root.entryId, root.changes, ownerMutation = true)
+            case _ => Consequence.unit
+          }
+          _ <- _guard_exact_owner_effects(admitted.sideEffects)
           _ <- _prepare_conditional_transition_schema(admitted)
           result <-
             _with_conditional_transition { conn =>
@@ -2824,16 +2849,81 @@ class SqlDataStore(
       }
     }
 
+  private def _guard_exact_owner_write(collection: CollectionId, id: EntryId, record: Record,
+    ownerMutation: Boolean = false): Consequence[Unit] = {
+    import org.goldenport.cncf.entity.EntityOwnerReference
+    val fields = record.fields.filter(f => EntityOwnerReference.isField(f.key))
+    val physicalAlias = collection match {
+      case CollectionId.Instance(name) => dialect.name == SqliteDialectDriver.name &&
+        EntityOwnerReference.selectedPhysicalTable(name, config.exactOwnerCollections)
+      case _ => false
+    }
+    val ownerField = record.fields.exists(f =>
+      org.goldenport.cncf.entity.SimpleEntityStorageShapePolicy.targetName(f.key) == "owner_id" ||
+        Set("securityattributes", "security_attributes").contains(f.key.toLowerCase(java.util.Locale.ROOT)))
+    if (!exactOwnerCollection(collection) && !physicalAlias) Consequence.unit
+    else if (ownerMutation && ownerField && fields.isEmpty)
+      Consequence.argumentInvalid("record", "atomic owner reference update", "owner without owner-reference disposition")
+    else if (fields.isEmpty) Consequence.unit
+    else if (!physicalAlias && fields.size == 1 && fields.head.key == EntityOwnerReference.field && (fields.head.value.single match {
+      case ref: EntityOwnerReference.V1 => ref.entityId == id.print
+      case org.simplemodeling.model.directive.Update.SetNull => true
+      case null => true
+      case _ => false
+    })) Consequence.unit
+    else Consequence.argumentInvalid("record", "server-admitted owner reference", "untrusted owner reference")
+  }
+
+  private def _guard_exact_owner_effects(effects: Vector[EntityVersionedSideEffect]): Consequence[Unit] =
+    effects.foldLeft(Consequence.unit) { (result, effect) => result.flatMap { _ => effect match {
+      case EntityVersionedSideEffect.Create(collection, id, record) => _guard_exact_owner_write(collection, id, record)
+      case EntityVersionedSideEffect.Save(collection, id, record) => _guard_exact_owner_write(collection, id, record, ownerMutation = true)
+      case _ => Consequence.unit
+    }}}
+
+  private[cncf] def exactOwnerCollection(collection: CollectionId): Boolean =
+    dialect.name == SqliteDialectDriver.name && org.goldenport.cncf.entity.EntityOwnerReference.selected(collection, config.exactOwnerCollections)
+
   private def _ensure_table(
     conn: Connection,
     collection: CollectionId,
-    columns: Vector[(String, Any)]
+    columns: Vector[(String, Any)],
+    forceExactOwner: Boolean = false
   ): Consequence[Unit] =
     _table_exists(conn, collection).flatMap { exists =>
+      val physicalAlias = collection match {
+        case CollectionId.Instance(name) => dialect.name == SqliteDialectDriver.name &&
+          org.goldenport.cncf.entity.EntityOwnerReference.selectedPhysicalTable(name, config.exactOwnerCollections)
+        case _ => false
+      }
+      val selected = forceExactOwner || exactOwnerCollection(collection) || physicalAlias
+      val ddlColumns = if (selected) columns.map {
+        case (name, value) if name == org.goldenport.cncf.entity.EntityOwnerReference.field =>
+          name -> org.goldenport.cncf.entity.EntityOwnerReference.DdlType
+        case other => other
+      } else columns
       if (exists)
-        _ensure_columns(conn, collection, columns)
+        _check_exact_owner_column(conn, collection, selected)
+          .flatMap(_ => _ensure_columns(conn, collection, ddlColumns))
+          .flatMap(_ => _check_exact_owner_column(conn, collection, selected))
       else
-        _create_table(conn, collection, columns)
+        _create_table(conn, collection, ddlColumns)
+    }
+
+  private def _check_exact_owner_column(conn: Connection, collection: CollectionId, selected: Boolean): Consequence[Unit] =
+    if (!selected) Consequence.unit
+    else Consequence {
+      val statement = conn.createStatement()
+      try {
+        val rs = statement.executeQuery(dialect.tableColumnsSql(_table_name(collection)))
+        try {
+          while (rs.next()) {
+            if (rs.getString("name").equalsIgnoreCase(org.goldenport.cncf.entity.EntityOwnerReference.field) &&
+                rs.getString("type") != org.goldenport.cncf.entity.EntityOwnerReference.declaredType)
+              throw new IllegalStateException("Conflicting exact owner reference column declaration")
+          }
+        } finally rs.close()
+      } finally statement.close()
     }
 
   private def _create_table(
@@ -3515,7 +3605,8 @@ object SqlDataStore {
   }
 
   final case class Config(
-    normalizeColumnNames: Boolean = false
+    normalizeColumnNames: Boolean = false,
+    exactOwnerCollections: Set[String] = Set.empty
   )
 
   def dialectFromJdbcUrl(jdbcUrl: String): DialectSelection = {
