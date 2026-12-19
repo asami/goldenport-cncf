@@ -43,6 +43,9 @@ Entityを唯一の正とし、Aggregateを書込み境界、semantic View（型�
 - CNCF本体は物理的な格納先とファイル形式を持たない。CNCFは`Record`とスキーマによる交換契約、認可、Job／Blobによる受け渡しだけを担う。
 - 投影ごとの公開は、Displayと同じくComponent単位の明示的なserviceとOperationで行う。消費側Componentは`service-grant:{consumer}:{producer}`と投影ごとの読み取り権限を必要とし、行範囲は提供側で適用する。
 - 版：スキーマ、定義、生成元、Entity revision、（Documentの）発行版、（Data Productの）cursorを独立に扱う。項目の追加や任意化はminor、削除・型変更・意味変更・粒度変更はmajorとし、CMLの変更から自動判定してCAR lintで検査する。
+- 消費側の依存宣言：消費側Componentは、利用する提供側Component・投影（Document種別／Data Product）・majorの版をCAR descriptorに宣言する。SAR組み立て時に、宣言した版を提供側が公開しているかを検査する。提供側のmajor変更で影響を受ける消費側を検出し、旧majorを並行提供する期間を決める根拠とする。提供側のカタログと合わせて、Component間の依存関係（Context Map）を`meta.*`で参照できるようにする。
+- EventStoreはComponentごとに持つ。永続イベントの連番とcursorはComponent単位とし、他Componentのイベント量や連番が消費側に見えないようにする。現行の`cncf.event-cursor.v1`はEventStoreドメインに1本のcursorを持つため、Componentを1つのEventStoreドメインとして宣言する形で整合させる。
+- 配置に依存しない契約：Document・Data ProductのOperationは、同じSubsystem内からも別Subsystemからも同じ契約で利用する。初期の受入れは同じSAR内で行い、別Subsystemからの利用の受入れは後続とする。
 - CML側の意味定義はCozy Phase 74の出力先非依存の定義を再利用する。項目の並び・ラベル・一覧と詳細の構造はDisplayとDocumentで共有する。
 
 ## 4. Document（OLTP）
@@ -51,6 +54,7 @@ Entityを唯一の正とし、Aggregateを書込み境界、semantic View（型�
 
 - 1文書は集約ルート1件とその構成要素とする（例：受注＋受注明細）。CMLのcompositionから見出しと明細の構造を導出する。
 - associationで参照するマスター（顧客名、住所など）は、発行時点の値を文書データに埋め込む。参照先Componentの公開Operation／Viewから取得し、DataStoreを直接読まない。
+- 参照先Componentから値を取得できない場合、`issue`は失敗させ、古い値や欠けた値で発行しない。発行時点の値を保証するためであり、参照先が停止している間は発行できない。`preview`は取得できなかった項目を明示して返してよい。
 - 文書の種類（請求書、納品書など）は、同じ集約に対して複数定義できる。既定では集約ルートごとに1種類を導出し、CMLの宣言で追加・上書きする。
 
 ### 4.2 Operation
@@ -150,14 +154,16 @@ dataproduct.changes(product, version, fromCursor, limit)
 Change = (op: upsert|delete, key, record?, sequence, occurredAt?, recordedAt)
 ```
 
-- cursorは提供側の永続イベント列（`EventCursorRecordV1`の系列）に基づく。
+- cursorは提供側Componentの永続イベント列（ComponentごとのEventStoreの`EventCursorRecordV1`の系列）に基づく。消費側へは不透明なトークンとして渡し、内部の連番を契約にしない。
+- Data Productとして公開したEntityの変更イベント（作成・更新・削除・状態遷移）は、宣言がなくても自動で永続化する。`EventPersistencePolicy`は明示ルールのない種類を一時的（transient）に扱うため、Data Productの導出時に対象イベント種類のPersistルールを自動生成する。Documentの発行イベントも同様に永続化する。
+- 消費側は`changes` Operationによるpullで取り込む。EventBusの購読では取り込まない。同じSubsystem内のEventBus受信の既定は同期・同一トランザクション（`EventReceptionExecutionPolicy.SameSubsystemDefault`）であり、取り込みが提供側のトランザクションに入ってしまうため。
 - 状態ベースの変更レコードで、Integration Eventとは別の型とする。
 - 配送は少なくとも1回。消費側は`(key, sequence)`で冪等に適用する。
 - 保持期間を過ぎたcursorは`resync-required`で拒否し、消費側はSnapshotから取り直す。
 
 ### 5.7 `textus-olap`（消費側Component）
 
-- 有効化すると、同じSAR／Subsystem内で公開されている全Data Productを購読する。
+- 有効化すると、同じSAR／Subsystem内で公開されている全Data Productを取り込み対象とし、§5.6のとおり`changes`のpullで取り込む。取り込みのチェックポイント（cursor）は`textus-olap`側が提供側Componentごとに保持する。
 - dimensionのChange FeedからSCD2（属性の変更履歴を残す方式）を自動で組み立てる。factは発生時点のdimensionキーで結合する。
 - RDBまたは列指向DBへの格納は`textus-olap`の責務とし、格納先の選択と実装は`textus-olap`内に閉じる。
 - 実際にDBへ格納するかは運用の設定で選ぶ。Component開発者もCNCF本体もこの選択に関与しない。
@@ -176,7 +182,18 @@ Change = (op: upsert|delete, key, record?, sequence, occurredAt?, recordedAt)
 - 提供側Componentに集計クエリを持たせること
 - 専用CDC・履歴ストアの新設（Change Feedは既存の永続イベントとcursorから導出する）
 
-## 7. Phase 119との関係
+## 7. メッシュ構成との関係
+
+Component（≒BC）同士を公開契約で網状に連携させる構成のうち、本仕様はデータの投影（Document、Data Product）を担う。次の2つは本仕様の範囲外とし、別のPhase候補とする。
+
+| 項目 | 内容 | 本仕様との関係 |
+| --- | --- | --- |
+| Integration Event | 「受注確定→在庫引当」のような業務上の反応のための公開イベント。内部のDomain Eventとは別の型とし、スキーマと版を持つ | Change Feedは状態の複製であり、業務上の反応には使わない |
+| 受信ポリシーのComponent境界 | `EventOriginBoundary`に同一Component／同一Subsystem内の別Component／外部Subsystemの区別を加え、別Componentからの受信は既定を非同期・新しいトランザクションにする | 本仕様は取り込みをpullに限るため、この変更に依存しない |
+
+公開Operation（型付きComponent API）、`service-grant`、Component単位のDataStoreは既存の仕組みをそのまま使う。
+
+## 8. Phase 119との関係
 
 | Phase 119 | 扱い |
 | --- | --- |
@@ -186,7 +203,7 @@ Change = (op: upsert|delete, key, record?, sequence, occurredAt?, recordedAt)
 
 Phase 119は帳票生成と印刷の接続に絞り、Phase 126のDocumentに依存する。分析用の帳票（集計表など）は`textus-olap`の出力とし、印刷が必要ならP119-04へ生成済み文書として渡す。
 
-## 8. 確定したい論点
+## 9. 確定したい論点
 
 1. Data Productの既定公開範囲（master／actor／workflow／Domain Eventを公開、document／asset／systemを非公開）
 2. 値の型から何をmeasureとみなすか（Money／Quantityのみ、または数値全般）
@@ -194,11 +211,14 @@ Phase 119は帳票生成と印刷の接続に絞り、Phase 126のDocumentに依
 4. Documentの既定導出（集約ルートごとに1種類でよいか）
 5. CML／SimpleObjectへの追加項目をどのリポジトリのどのPhaseで進めるか（Cozy、simplemodeling-libとの分担）
 6. `textus-olap`のリポジトリと、最初に対応する運用構成（格納しない／RDB／列指向DB）とexport形式
+7. ComponentごとのEventStoreへの移行方法（現在Subsystemで共有しているEventStoreとcursorの分割、既存イベントの扱い）
+8. 旧majorの並行提供期間の既定と、消費側の依存宣言がない場合の扱い
 
-## 9. 決定経緯（2026-12-19）
+## 10. 決定経緯（2026-12-19）
 
 - Component（≒BC）を基本単位とし、各Componentが投影を公開する。OLAPは消費側Componentが所有する。
 - データ交換の枠組みと形式をCNCFで統一し、必要な項目はCML、SimpleObjectと関連機能に追加する。Component開発ではほぼ何もせずに基盤が整うことを目標とする。
 - 基本のOLAPは`textus-olap`として開発する。RDB／列指向DBへの格納とCSV等のexportはComponent側の責務とし、実際にDBへ格納するかは運用で選ぶ。
 - OLAP／BI向けのデータ供給をPhase 119から新Phaseへ切り出した。
 - 業務帳票・印刷はOLTP側のデータ管理との連携であり、OLTP向けのデータ連携の枠組みが必要と判断した。UI向けのDisplay Modelに近い位置付けとし、semantic ViewからDisplay・Document・Data Productの3投影を作る構成とした。Phase 126をComponentデータ連携基盤（Document／Data Product）とし、Phase 119はDocumentに依存する。
+- メッシュ構成の検討と照合し、次を反映した。Data Productとして公開したEntityの変更イベントとDocumentの発行イベントは自動で永続化する。EventStoreとcursorはComponentごとに持つ。消費側はpullで取り込み、EventBusの購読では取り込まない。消費側の依存宣言（Context Map）を追加する。契約は配置に依存しない。参照先から値を取得できない発行は失敗させる。Integration Eventと受信ポリシーのComponent境界は別のPhase候補とした。
