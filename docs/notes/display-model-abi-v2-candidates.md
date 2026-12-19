@@ -26,7 +26,7 @@ Phase 96で確定したDisplay（`cncf.logical-ui-generated.v1`／`cncf.display-
 | DV2-01 | semantic contractの汎用化 | `GeneratedLogicalUiAbi.semanticContract`が`nict-editing-studio-app`の特定コミットとシナリオ`resource-list-detail`、assurance `provisional-scenario`を持ち、admissionで完全一致を要求する | 生成側がこの定数をそのまま埋めれば他のComponentでも通るが、全Componentの定義が特定アプリのシナリオを名乗ることになり、driverの更新が全生成物の一斉変更になる。契約はスキーマ名と版だけにし、driverとシナリオは来歴（provenance）へ移す |
 | DV2-02 | 値型の拡充 | `ValueKind`はText／Number／Boolean／Timestamp／Missingの5種 | 金額（decimal＋通貨）、数量（数値＋単位）、日付（LocalDate）、コード（コード体系＋ラベル）、参照（EntityIdと表示名）、複数値が表せない。アプリがTextへ整形して流すことになり、Phase 126の「ロケール整形した文字列は流さない」に反する。SimpleObjectスキーマの値型から投影する（P126-02） |
 | DV2-03 | タイムゾーン | `PresentationContext`はlocale／variant／flowのみ | Timestampの表示とPhase 126の「PresentationContext（ロケール・タイムゾーン）」に必要。`cncf.timezone`族として追加する |
-| DV2-04 | 一覧の検索・ページング・並び替え・件数 | `display.query`は`Query.fromRecord(Record.empty)`の全件取得に固定。filter／limit／offset／totalは受け付けない | 実データ量で性能とUXが成り立たない。宣言済みの項目に限った検索・並び替えと、cursorまたはoffsetによるページング、任意の件数を定義する |
+| DV2-04 | 一覧の検索・ページング・並び替え・件数 | `display.query`は`Query.fromRecord(Record.empty)`の全件取得に固定。filter／limit／offset／totalは受け付けない | 実データ量で性能とUXが成り立たない。`Browser[V]`は`query_with_context`と`count_with_context`／`totalCountCapability`を既に持つため、View側ではなくDisplay側で公開していないだけである。宣言済みの項目に限った検索・並び替えと、cursorまたはoffsetによるページング、任意の件数を定義する |
 | DV2-05 | ラベルの多言語化 | title／labelは定義の固定文字列で、モデルにも複製され`Display.createC`で完全一致を検査する | localeを渡してもラベルが変わらない。定義はラベルキー（またはロケール別ラベル）を持ち、実行時にlocaleで解決した文字列をモデルへ載せる |
 | DV2-06 | 繰り返し群（明細） | Listは平らなitemFields、Detailは平らなfieldsを持つsectionsのみ | 集約ルート＋構成要素（受注＋受注明細）を詳細画面に出せない。Documentと構造を共有する（Phase 126 §3）ための前提になる |
 | DV2-07 | 入力画面との対応 | 編集はDisplayMutationの別系統で、Display定義から入力項目（型・必須・検証）を描けない | CRUD画面の自動生成を目指すなら、Mutation descriptorとDisplay定義の対応をどちらが持つかを決める |
