@@ -350,7 +350,59 @@ Web UIが既に持つ`displayTimezone`はこの値の供給元とする。locale
 - Data Productは値の型（5.4）を共有する。layoutとActionは持たない。
 - これにより「Displayの契約を変えるか」（Phase 126の論点9）は「v2として変える」で答えられる。採否はP126-01で確定する。
 
-## 13. 対象外
+## 13. 抽象UIによる画面設計
+
+Display v2の定義を、実行時の契約であると同時に画面設計の成果物とする。設計者は抽象UIで画面を書き、
+データやバックエンドがそろう前にプレビューで確認し、同じ定義をそのまま実装に使う。
+
+### 13.1 方針
+
+- 画面設計の正はDisplay定義とする。画面設計書、モック、実装の画面を別々に持たない。
+- スキーマからの導出（8章）は設計の出発点（scaffold）とし、設計者が並び・ラベル・layout・Actionを上書きし、画面を追加する。
+- 記述はCML（Cozy Phase 74の意味定義）の`screen`宣言で行い、Cozyが定義を生成する。CNCFは記述の構文を持たず、
+  生成された定義のadmission、プレビュー、検査を担う。
+- 画面設計の段階では、データモデルに未定義の項目も書ける（設計先行）。そうした項目は「未束縛」として扱い、
+  プレビューでは使えるが、本番のadmissionでは拒否する。
+
+### 13.2 画面設計のために追加する要素
+
+| 要素 | 内容 |
+| --- | --- |
+| Screen composition | 1画面を領域（region）の組合せで構成する。`stack`（縦並び）、`split`（左右・上下）、`tabs`。各領域にCollection／Record／検索欄／要約ヘッダーを置く。マスター・ディテールは`split`で一覧と詳細を連動させたもの |
+| 画面の引数 | 画面が受け取る文脈（対象のentityId、親の集約、検索条件の初期値）を宣言する |
+| 画面遷移 | ActionとrowTargetの遷移先を画面IDで結び、Component内の画面遷移図を定義から導出する。入口の画面（メニュー）を宣言できる |
+| 未束縛の項目 | `binding: unbound`と値の型だけを持つ項目。プレビューと検査の対象で、本番では拒否する |
+| サンプルデータ | 画面ごとのプレビュー用データ（一覧の件数、境界値、空の一覧、長い文字列、権限で無効なAction）。CMLのfixtureまたはスキーマからの自動生成（`ResolvedWebSchema`の`Sampling`と同じ考え方） |
+| 設計メモ | 画面・項目・Actionへの注記（意図、未決事項）。実行時のモデルには載せない |
+| 状態 | `draft`／`review`／`approved`。`draft`の画面は本番のadmissionから除外する |
+
+### 13.3 プレビュー
+
+- CNCFの開発モードで、Display定義とサンプルデータからtextus rendererで画面を描画する（`display.preview`）。
+  Browser、DataStore、認可を使わないため、データモデルや実装がなくても確認できる。
+- locale、timezone、UX profile、layoutの切替（list／grid／card）、Actionのavailability（enabled／disabled／hidden）、
+  入力モード（view／edit／create）と検証エラーの表示を切り替えて確認できる。
+- 画面遷移図と画面一覧をHTMLとして出力し、レビューに使う。外部SPA向けにはサンプルのモデルをJSONで出力する。
+- プレビューは本番のOperationとして公開しない（開発モードのみ）。
+
+### 13.4 検査（lint）
+
+- 未束縛の項目、存在しない画面への遷移、どこからも到達できない画面、宣言のないActionの参照。
+- cardの必須スロット（title）の欠落、入力モードで必須なのに編集不可の項目。
+- 検索・並び替えを宣言した項目がBrowserで扱えるか（実装後）。
+- ラベルキーの翻訳漏れ（localeごと）。
+
+### 13.5 作業の流れ
+
+```text
+1. CMLのEntityから画面のscaffoldを生成する（一覧・詳細・新規・編集）
+2. 設計者がCMLのscreen宣言を編集する（並び、layout、領域、遷移、未束縛の項目、サンプル）
+3. Cozyが定義を生成し、CNCFの開発モードでプレビューとlintを行う
+4. データモデルと実装をそろえ、未束縛の項目をなくす
+5. 同じ定義のまま本番のadmissionを通し、実データで動かす
+```
+
+## 14. 対象外
 
 - ピクセル単位のレイアウト、レスポンシブの規則、アニメーション（rendererの責務）。
 - ダッシュボード、グラフ、ピボットなどの集計表示（OLAPは`textus-olap`の責務）。
@@ -358,7 +410,7 @@ Web UIが既に持つ`displayTimezone`はこの値の供給元とする。locale
 - 複数集約にまたがる一括書込み（6.3）。
 - Push型の更新通知。再読込はクライアントが行う（v1と同じ）。
 
-## 14. 未決事項
+## 15. 未決事項
 
 1. Cozy Phase 74／76の生成側の変更の分担と、Cozyの対応Phase。
 2. `card`のスロット（image、summary）の導出規則（どの属性を画像・要約とみなすか）。
@@ -366,8 +418,10 @@ Web UIが既に持つ`displayTimezone`はこの値の供給元とする。locale
 4. 一覧での入力（`per-row`）の部分失敗の表示規則。
 5. Labelのキーの命名規則と、翻訳リソースの置き場所（CML、Component、Subsystem）。
 6. v1の廃止時期。
+7. 画面設計の記述形式（CMLの`screen`宣言とするか、Componentに置く別の画面定義ファイルとするか）と、Cozyの対応Phase。
+8. 画面設計の状態（draft／review／approved）の管理をCMLに持つか、リポジトリの運用（PR）に任せるか。
 
-## 15. 受入れの観点
+## 16. 受入れの観点
 
 - スキーマだけ（宣言なし）のEntityから、Collection（list／grid／card）とRecord（view／edit／create）が導出され、
   textus rendererで既存と同じDOMが描画される。
@@ -379,3 +433,5 @@ Web UIが既に持つ`displayTimezone`はこの値の供給元とする。locale
   rendererで整形される。
 - 同じ定義をlocaleを変えて読み、ラベルが切り替わる。
 - v1の定義をv2へ変換して、同じ画面が得られる。v1の既存テストは変更なしで通る。
+- データモデルに未定義の項目を含む画面が、サンプルデータでプレビューでき、本番のadmissionでは拒否される。
+- 画面遷移図と画面一覧がDisplay定義から出力され、到達できない画面がlintで検出される。
