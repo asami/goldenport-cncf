@@ -44,7 +44,7 @@ Component開発者がほぼ何もしなくても、CMLとSimpleObjectのモデ�
 
 ## Relation to other phases
 
-- [Phase 96](phase-96.md)：Displayと同じsemantic View、Cozy Phase 74の意味定義、版の考え方、PresentationContextを再利用する。Displayの既存の契約は変更しない。
+- [Phase 96](phase-96.md)：Displayと同じsemantic View、Cozy Phase 74の意味定義、版の考え方、PresentationContextを再利用する。Displayの契約を変えるか（P126-02との関係、値型、タイムゾーン、構造の共有）はP126-01で決める（[Display ABI v2候補](../notes/display-model-abi-v2-candidates.md)）。
 - [Phase 119](phase-119.md)：帳票生成と印刷は本PhaseのDocumentに依存する。
 - [Phase 125](phase-125.md)：投影のDescriptorは言語非依存のComponent契約の一部として扱う。
 - 永続イベントとcursor（[event cursor and delivery index](../spec/event-cursor-and-delivery-index.md)）：Change Feedの基盤。ComponentごとのEventStoreドメインとして利用する。

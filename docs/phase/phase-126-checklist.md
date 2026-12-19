@@ -4,7 +4,7 @@ status=planned
 
 [Phase 126](phase-126.md)の進捗正本。全項目は未着手。
 
-- [ ] P126-01: 仮仕様の論点（Data Productの既定公開範囲、measureの判定、発行済み文書データの保存方式と保管期間、Documentの既定導出、CML／SimpleObjectの分担、`textus-olap`のリポジトリと初期運用構成、ComponentごとのEventStoreへの移行、旧majorの並行提供期間）が確定し、契約がdesign／specに定義されている。
+- [ ] P126-01: 仮仕様の論点（Data Productの既定公開範囲、measureの判定、発行済み文書データの保存方式と保管期間、Documentの既定導出、CML／SimpleObjectの分担、`textus-olap`のリポジトリと初期運用構成、ComponentごとのEventStoreへの移行、旧majorの並行提供期間、Displayの契約変更の要否）が確定し、契約がdesign／specに定義されている。
 - [ ] P126-02: Display、Document、Data Product、Import／Export、OpenAPI、MCPが同じSimpleObjectスキーマ投影を使い、値の型（金額・単位・日時・コード）を保つ。
 - [ ] P126-03: 宣言のないComponentからDocumentが導出される。版が一致しない発行と、参照先から値を取得できない発行を拒否し、発行済み文書データは変更されず、再出力と再発行が区別される。
 - [ ] P126-04: 宣言のないComponentからData Productが導出される。Snapshotがcursor境界の整合を保ち、未対応の`asOf`を拒否する。Change Feedが削除と再同期を扱い、冪等に適用できる。宣言なしで対象Entityの変更イベントが永続化され、cursorはComponent単位で、取り込みはpullで行われる。

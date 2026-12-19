@@ -213,6 +213,10 @@ Phase 119は帳票生成と印刷の接続に絞り、Phase 126のDocumentに依
 6. `textus-olap`のリポジトリと、最初に対応する運用構成（格納しない／RDB／列指向DB）とexport形式
 7. ComponentごとのEventStoreへの移行方法（現在Subsystemで共有しているEventStoreとcursorの分割、既存イベントの扱い）
 8. 旧majorの並行提供期間の既定と、消費側の依存宣言がない場合の扱い
+9. Displayの契約を変えるか。P126-02（Displayも同じSimpleObjectスキーマ投影を使う）と「Displayの既存の契約は変更しない」が両立しない。Display ABI v2として扱うか、DisplayをP126-02の対象から外すか（[Display ABI v2候補](../../../notes/display-model-abi-v2-candidates.md)）
+10. Displayの値型とPresentationContext。金額・数量・日付・コード・参照の値型と、タイムゾーンをDisplayに追加するか（DV2-02、DV2-03）
+11. DisplayとDocumentの構造の共有。Displayに繰り返し群（明細）がないため、共通の構造モデルをどの層に置くか（DV2-06）
+12. Displayの版と導出の方針。完全一致の版規則とアプリによる明示binding登録を、Phase 126のminor／major規則と自動導出に揃えるか（DV2-08、§3）
 
 ## 10. 決定経緯（2026-12-19）
 
