@@ -7,13 +7,14 @@ import org.goldenport.cncf.component.ComponentId
 import org.goldenport.cncf.component.repository.ComponentRepository
 import org.goldenport.cncf.subsystem.GenericSubsystemDescriptor
 import org.goldenport.configuration.{ConfigurationBindingCollection, ConfigurationOrigin}
-import org.goldenport.cncf.processexecution.{PackagedScalaToolPlan, RuntimeProcessExecutionPlan, RuntimeProcessExecutionPlanDeclarationCodec}
+import org.goldenport.cncf.processexecution.{PackagedScalaToolPlan, RuntimeProcessExecutionPlan, RuntimeProcessExecutionPlanDeclaration, RuntimeProcessExecutionPlanDeclarationCodec}
 
 /** Called only by the owning runtime preflight, before Component assembly. */
 /*
  * @since Oct.  7, 2026
  *  version Oct. 27, 2026
- * @version Nov. 16, 2026
+ *  version Nov. 16, 2026
+ * @version Dec. 20, 2026
  */
 private[cncf] object SubsystemProcessExecutionConfiguration {
   def admitWithPackagedScalaToolsC(
@@ -104,13 +105,26 @@ private[cncf] object SubsystemProcessExecutionConfiguration {
             binding.provenance.sourceType.contains("file") &&
             Set(ConfigurationOrigin.Home, ConfigurationOrigin.Project, ConfigurationOrigin.Cwd).contains(binding.provenance.origin) =>
           RuntimeProcessExecutionPlanDeclarationCodec.resolveIoDefaultsC(binding.value, ioDefaultMaximumBytes)
-            .flatMap(_.admitC(initialize = true)).map(Some(_))
+            .flatMap(_admit_plan_c(_, bindings, selected)).map(Some(_))
         case target: CncfConfigurationTarget.SubsystemInstance if target.subsystem == selected &&
             binding.provenance.origin == ConfigurationOrigin.Resource &&
             binding.provenance.sourceType.contains(CncfAssemblyConfigurationProjection.ComponentDefaultsSourceType) =>
           RuntimeProcessExecutionPlanDeclarationCodec.resolveIoDefaultsC(binding.value, ioDefaultMaximumBytes)
-            .flatMap(_.admitC(initialize = true)).map(Some(_))
+            .flatMap(_admit_plan_c(_, bindings, selected)).map(Some(_))
         case _ => Consequence.configurationInvalid("Process Execution requires a selected Subsystem file or CAR-default binding")
       }
+    }
+
+  private def _admit_plan_c(declaration: RuntimeProcessExecutionPlanDeclaration,
+    bindings: ConfigurationBindingCollection[CncfConfigurationTarget],
+    selected: SubsystemInstanceId): Consequence[RuntimeProcessExecutionPlan] =
+    if (!declaration.usesHostJava) declaration.admitC(initialize = true)
+    else bindings.binding(CncfConfigurationParameterCatalog.subsystemProcessJavaHome).flatMap {
+      case None => declaration.admitC(initialize = true)
+      case Some(binding) if binding.target == CncfConfigurationTarget.SubsystemInstance.create(selected).TAKE &&
+          binding.provenance.sourceType.contains("file") &&
+          Set(ConfigurationOrigin.Home, ConfigurationOrigin.Project, ConfigurationOrigin.Cwd).contains(binding.provenance.origin) =>
+        declaration.admitC(initialize = true, configuredJavaHome = Some(binding.value))
+      case _ => Consequence.configurationInvalid("Host Java requires a selected Subsystem file property")
     }
 }

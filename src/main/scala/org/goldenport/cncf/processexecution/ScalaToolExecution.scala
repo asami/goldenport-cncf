@@ -1,6 +1,6 @@
 /**
  * @since   Dec. 11, 2026
- * @version Dec. 15, 2026
+ * @version Dec. 20, 2026
  */
 package org.goldenport.cncf.processexecution
 
@@ -2735,7 +2735,14 @@ private[cncf] object ScalaToolApplication {
     def _registered_bsp_(entries: Vector[BspConnection]): BspConnection = {
       if (entries.isEmpty) _stop("provisioned-bsp-connection-required", ScalaToolDisposition.Unavailable)
       val expected = declaration.bspExecutable.toVector.map(_.toString) ++ declaration.bspArguments
-      val eligible = entries.filter(entry => entry.argv == expected && entry.languages.contains("scala") &&
+      def matches(entry: BspConnection): Boolean = declaration.bspHostJavaAlias match {
+        case None => entry.argv == expected
+        case Some(alias) =>
+          entry.argv.drop(1) == declaration.bspArguments && entry.argv.headOption.exists { observed =>
+            declaration.bspExecutable.exists(HostJava.matchesBspExecutable(_, alias, observed))
+          }
+      }
+      val eligible = entries.filter(entry => matches(entry) && entry.languages.contains("scala") &&
         entry.languages.distinct == entry.languages && entry.languages.forall(Set("scala", "java")))
       if (eligible.isEmpty) _stop("unprovisioned-existing-bsp-connection", ScalaToolDisposition.Ineligible)
       if (eligible.size != 1 || eligible.head.name.exists(name => entries.count(_.name.contains(name)) != 1))
@@ -2765,7 +2772,9 @@ private[cncf] object ScalaToolApplication {
       }
     def _metals_catalog_(connection: BspConnection, home: Path): Unit = try {
       val local = _bsp_catalog_(connection.path.getParent)
-      if (_registered_bsp_(local) != connection) _stop("metals-bsp-connection-changed", ScalaToolDisposition.Ineligible)
+      val current = _registered_bsp_(local)
+      val binding = if (declaration.bspHostJavaAlias.nonEmpty) current.copy(argv = connection.argv) else current
+      if (binding != connection) _stop("metals-bsp-connection-changed", ScalaToolDisposition.Ineligible)
       val os = System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT)
       val data = if (os.contains("mac")) home.resolve("Library/Application Support")
         else if (os == "linux") declaration.environment.get("XDG_DATA_HOME").filter(_.nonEmpty)
@@ -2774,7 +2783,7 @@ private[cncf] object ScalaToolApplication {
       if (!data.isAbsolute || data.normalize() != data)
         _stop("metals-bsp-global-catalog-unavailable", ScalaToolDisposition.Unverified)
       val other = _bsp_catalog_(data.resolve("bsp"))
-      val conflicting = (local ++ other).filterNot(_ == connection).exists(_.name.exists(
+      val conflicting = (local ++ other).filterNot(_ == current).exists(_.name.exists(
         Set("sbt", "sbt (currently using)")))
       if (conflicting)
         _stop("ambiguous-metals-sbt-connection", ScalaToolDisposition.Ineligible)
