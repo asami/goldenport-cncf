@@ -1,0 +1,381 @@
+# Display Model v2: UI向け抽象モデルの設計
+
+Document role: Display Model ABI v2の設計（提案）。
+Status: Proposed（2026-12-19、PR #5でレビュー中）。採択まではv1の契約（[Display Model runtime](display-model-runtime.md)、
+[Logical UI generated ABI](../spec/logical-ui-generated-abi.md)）が正。
+関連: [Display ABI v2候補](../notes/display-model-abi-v2-candidates.md)、[Textus Widget](../spec/textus-widget.md)、
+[Aggregate/View境界](aggregate-view-semantic-boundary.md)、[Phase 126](../phase/phase-126.md)、
+[Componentデータ連携基盤](../journal/2026/12/2026-12-19-component-data-integration-foundation.md)
+
+## 1. 目的
+
+DisplayをCNCFのUI向け抽象モデルの唯一の正とする。典型的なUIである次の4つを、UI技術に依存しない形で
+表示と入力の両方について定義する。
+
+| 典型 | 本設計での名前 |
+| --- | --- |
+| List／field（行ごとに項目を並べる一覧） | Collection画面、layout `list` |
+| grid（表形式の一覧） | Collection画面、layout `grid` |
+| card（カード形式の一覧） | Collection画面、layout `card` |
+| プロパティシート（1件の項目一覧） | Record画面（表示・編集・新規） |
+
+CNCF自身のWeb UI（textus widget）、外部のSPA（Editing Studioなど）、Documentのプレビューは、
+いずれもDisplayを描画する側（renderer）とする。
+
+## 2. v1の評価と変更の理由
+
+v1は所有境界（Entityが正、Displayは第2のストアを持たない）、型つき`V`の投影、inertなAction、
+静的admissionと実行時検証の分離が適切であり、これらは維持する。一方で次の不足がある。
+
+| 不足 | v1の現状 |
+| --- | --- |
+| grid／cardの区別 | `ListDefinition`は1種類で、表示形式のヒントがない |
+| 一覧の検索・並び替え・ページング | `display.query`は空のQuery固定。`Browser[V]`と`Query`は`where`／`sort`／`limit`／`offset`／`includeTotal`と件数を持つのに使っていない |
+| 入力の抽象化 | 入力はDetailのみ。入力の記述はMutation descriptorの`web`ブロック（`controlType`等）で、表示定義と別の場所にある |
+| 一覧での入力・明細 | 繰り返し群がなく、明細の表示も編集もできない |
+| 値の型 | Text／Number／Boolean／Timestamp／Missingのみ |
+| 多言語化 | ラベルは固定文字列で、モデルと定義の完全一致を検査する |
+| Web UIとの関係 | Web UIは`ResolvedWebSchema`からtextus widgetを直接描画し、Displayを経由しない |
+| 汎用性 | `semanticContract`が特定アプリのコミットとシナリオを定数で持つ |
+
+## 3. 設計原則
+
+1. **UI技術に依存しない**: 定義とモデルは意味だけを持つ。HTMLの要素名、CSS、widget名、ピクセル値を持たない。
+   layoutや入力部品の指定は「ヒント」とし、rendererが解釈できなければ既定の形で描画する。
+2. **Displayが唯一のUI抽象層**: 一覧・詳細・入力の構造はDisplay定義だけが持つ。Web固有の情報（UX profile、theme、
+   HTMLテンプレート）はrendererの設定に置く。
+3. **スキーマから導出し、宣言で上書き**: 既定のDisplay定義はCML／SimpleObjectスキーマから導出する。
+   CML（Cozy）と`WebDescriptor`相当の宣言は既定値の上書きに限る。アプリの型つきconverterはさらに上書きとして残す。
+4. **v1の不変条件を維持**: Entityが正、Aggregateが書込み境界、型つき`V`を消去しない、Actionは権限にならない、
+   更新は`WriteIfChanged + ObservedRequired`、Entity revision／query snapshot／定義の版／来歴を独立に扱う。
+5. **表示と入力は同じ定義**: 1つの項目定義が、表示モードと入力モードの両方の情報を持つ。
+
+## 4. 層構成
+
+```text
+CML / SimpleObject schema（項目・型・多重度・composition・コード体系）
+  │ 導出（宣言で上書き）
+  ▼
+Display定義（静的、admission済み）  … Screen・Field・Action・QuerySpec・InputSpec
+  │ 実行時：Browser[V] → 型つき投影（既定binding または アプリconverter）
+  ▼
+Displayインスタンス（実行時モデル、ワイヤー cncf.display-model.v2）
+  │
+  ├─ textus renderer（CNCF Web UI）
+  ├─ 外部クライアント（SPA、Editing Studio）
+  └─ Documentプレビュー（Phase 126）
+```
+
+入力はDisplayインスタンスの入力モードから送られ、既存のDisplayMutation（canonical mutation bridge）と
+Business Operationで実行する。Displayは書込みの経路を新設しない。
+
+## 5. 静的モデル（定義）
+
+### 5.1 Screen
+
+```text
+Definition
+  abi: cncf.logical-ui-generated.v2
+  semanticContract: { schema, version }          … driverとシナリオは持たない
+  provenance: { producerId, sourceId, revision, driver? }
+  screenId, definitionRevision, resourceType, viewBindingId
+  screen: CollectionScreen | RecordScreen
+
+CollectionScreen
+  title: Label
+  layout: LayoutHint                              … list | grid | card（既定 list）
+  fields: Vector[FieldDefinition]                 … 列／行内項目／カードのスロット
+  query: QuerySpec
+  selection: none | single | multiple             … 複数選択はbulk Action用
+  rowTarget: Option[ScreenRef]                    … 行から開くRecord画面
+  actions, rowActions, selectionActions: Vector[ActionDefinition]
+  input: Option[CollectionInputSpec]              … 一覧での入力（6.3）
+
+RecordScreen
+  title: Label
+  modes: Set[view | edit | create]                … 同じ定義で表示と入力を兼ねる
+  sections: Vector[SectionDefinition]
+  actions: Vector[ActionDefinition]
+
+SectionDefinition
+  id, title: Option[Label]
+  layout: LayoutHint                              … properties（既定）| columns(n)
+  members: Vector[FieldDefinition | GroupDefinition]
+
+GroupDefinition                                   … 繰り返し群（明細）
+  id, title: Option[Label]
+  source: composition path（CMLのcomposition）
+  layout: list | grid（既定 grid）
+  fields: Vector[FieldDefinition]
+  input: Option[CollectionInputSpec]
+```
+
+v1の`ListDefinition`は`CollectionScreen(layout = list)`、`DetailDefinition`は`RecordScreen(modes = {view})`に
+機械的に変換できる。
+
+### 5.2 Layout hint
+
+| hint | 意味 | 必要なスロット | 描画できない場合 |
+| --- | --- | --- | --- |
+| `list` | 行ごとに項目を縦または横に並べる | なし | — |
+| `grid` | 列見出しを持つ表 | なし（列はfields） | `list` |
+| `card` | 1件を1枚のカードで表す | `title`が必須。`subtitle`、`image`、`status`、`summary`は任意 | `list` |
+| `properties` | ラベルと値の組（プロパティシート） | なし | — |
+| `columns(n)` | プロパティをn列に並べる | なし | `properties` |
+
+カードの各スロットは`PresentationRole`で指定する。gridの列の配置（右寄せ等）は値の型から導出し、
+幅は相対的な重み`weight`（任意）だけを持つ。
+
+### 5.3 Field
+
+```text
+FieldDefinition
+  id
+  label: Label
+  role: PresentationRole        … content | title | subtitle | description | status | image | summary
+  value: ValueSpec              … 値の型（5.4）と bindingId
+  visibility: always | view-only | input-only | hidden
+  sortable: Boolean             … Collectionのみ
+  filter: Option[FilterSpec]    … Collectionのみ（5.6）
+  input: Option[InputSpec]      … 入力モードでの扱い（6.1）
+  weight: Option[Int]           … grid／columnsでの相対幅
+```
+
+`Label`はキーと既定文言の組 `{ key, default }`とする。実行時にPresentationContextのlocaleで解決し、
+モデルには解決済みの文言を載せる。v1のような「モデルの文言と定義の文言の完全一致」の検査はやめ、
+モデルの文言は定義から生成する（アプリは文言を作らない）。
+
+### 5.4 値の型
+
+| kind | ワイヤー表現 | 導出元（スキーマ） |
+| --- | --- | --- |
+| `text` | string | string系 |
+| `number` | decimal文字列、任意で`scale` | int／long／decimal |
+| `boolean` | boolean | boolean |
+| `date` | ISO-8601 日付 | date |
+| `time` | ISO-8601 時刻 | time |
+| `timestamp` | ISO-8601 instant（UTC） | datetime／timestamp |
+| `money` | `{ amount: decimal, currency: ISO-4217 }` | Money |
+| `quantity` | `{ value: decimal, unit }` | Quantity |
+| `code` | `{ system, code, label }` | 列挙・コード体系 |
+| `reference` | `{ resourceType, entityId, label }` | 他Entityへの参照 |
+| `media` | `{ blobRef, mediaType, alt? }` | Blob／画像 |
+| `list(kind)` | 配列 | 多重度 0..* ／ 1..* |
+| `missing` | 値なしの明示 | 任意項目の欠落 |
+
+ロケールに依存する整形（桁区切り、日付の書式、通貨記号）は行わない。rendererがPresentationContextの
+locale／timezoneで整形する。`code`と`reference`の`label`は、表示用の名前を所有側が解決した値とする。
+
+### 5.5 Action
+
+```text
+ActionDefinition
+  id, label: Label
+  kind: navigate(ScreenRef) | mutation(create | update | delete) | operation(bindingId)
+  scope: screen | row | selection | record | group-row
+  confirm: Option[Label]        … 確認文言（危険な操作）
+```
+
+Actionはv1と同じくinertで、実行時の`availability`（hidden／disabled／enabled）と任意の`reason: Label`を
+モデルが持つ。表示されたActionは権限にならず、実行時に通常のOperation認可を通る。
+
+### 5.6 Query spec（Collection）
+
+```text
+QuerySpec
+  defaultSort: Vector[SortKey]
+  pageSize: Int（既定はruntimeの既定値）
+  paging: offset | continuation
+  totalCount: never | optional | always
+  search: Option[full-text]     … Browserが対応する場合のみ
+
+FilterSpec（Field単位）
+  operators: Vector[eq | ne | lt | le | gt | ge | between | in | contains | prefix | isNull]
+  input: InputSpec              … 検索欄の入力部品
+```
+
+実行時の要求は宣言済みのFieldと演算子だけを受け付け、`Query`の`where`／`sort`／`limit`／`offset`／
+`includeTotal`へ変換して`Browser[V].query_with_context`に渡す。件数は`totalCountCapability`が対応し、
+かつ`totalCount`が許すときだけ`count_with_context`で取得する。宣言のない項目での検索・並び替えは拒否する
+（任意の式言語は導入しない）。行範囲の制限はBrowserと認可の側で適用し、Displayの要求で広げられない。
+
+## 6. 入力モデル
+
+### 6.1 InputSpec（項目の入力）
+
+v1のMutation descriptorの`web`ブロックを、UI技術に依存しない形に置き換える。
+
+```text
+InputSpec
+  editability: editable | read-only | system   … modeごとに指定可（create時のみ編集可、など）
+  required: Boolean                            … 多重度から導出
+  default: Option[Value]
+  constraints: { min, max, step, minLength, maxLength, pattern, scale }
+  choices: Option[ChoiceSource]                … static(code一覧) | reference(resourceType, 検索Operation)
+  editor: Option[EditorHint]                   … text | multiline | secret | toggle | select | radio | date | datetime | reference-picker | media-upload
+  placeholder, help: Option[Label]
+```
+
+`editor`は値の型から導出する（boolean→toggle、code→select、reference→reference-picker、
+media→media-upload、長い文字列→multiline、秘匿属性→secret）。HTMLの`input type`への対応はtextus rendererが持つ。
+`constraints`はクライアント側の事前検査のヒントであり、正の検証はサーバー側（ドメインの制約、
+`validateDomain`、Aggregateの不変条件）が行う。
+
+### 6.2 プロパティシートの入力（Record画面）
+
+| mode | 対応する実行 | 前提 |
+| --- | --- | --- |
+| `view` | `display.read` | — |
+| `edit` | DisplayMutation `update` | 観測したEntity revisionを必須とする（v1と同じ`WriteIfChanged + ObservedRequired`） |
+| `create` | DisplayMutation `create` | `default`を初期値にする |
+
+入力値の位置は`FieldLocator(sectionId, fieldId)`に加え、繰り返し群では
+`GroupLocator(groupId, rowKey, fieldId)`を使う。`rowKey`は既存行の構成要素ID、または新規行の一時キー。
+応答はv1と同じく、拒否／確定かつ投影済み／確定かつ投影待ち／不確定を区別する。
+
+### 6.3 一覧での入力（CollectionInputSpec）
+
+```text
+CollectionInputSpec
+  rowEdit: none | inline                       … 行単位の編集
+  rowCreate: Boolean                           … 行の追加
+  rowDelete: Boolean
+  commit: per-row | aggregate
+```
+
+| 対象 | commit | 意味 |
+| --- | --- | --- |
+| 独立したEntityの一覧（Collection画面） | `per-row` | 行ごとに独立したDisplayMutation（update／create／delete）。行ごとにrevisionを持ち、行ごとに成否を返す。複数行の一括確定はしない |
+| 集約の明細（Record画面のGroup） | `aggregate` | 親の集約に対する1回のupdateとして、明細行の追加・変更・削除をまとめて確定する。revisionは親の集約のもの |
+
+複数行をまとめて1つのトランザクションで確定したい場合は、それを集約として設計するか、
+Business Operationとして定義する。Displayは複数集約にまたがる一括書込みを提供しない。
+
+### 6.4 入力とAction
+
+保存・取消・削除などはActionとして定義し、`kind = mutation(...)`で入力モードと結びつける。
+Business Operationは`kind = operation(bindingId)`とし、実行後のDisplayの再読込はクライアントが行う（v1と同じ）。
+
+## 7. 実行時モデル（ワイヤー v2）
+
+```text
+CollectionModel
+  screenId, title, layout
+  items: Vector[Item { resource{entityId, revision}, fields, actions }]
+  page: { offset? | continuation?, pageSize, total?, hasNext }
+  appliedQuery: { filters, sort }
+  actions, selectionActions
+  snapshot: Option[QuerySnapshot]
+
+RecordModel
+  screenId, title, mode
+  resource: Option[{entityId, revision}]       … createではなし
+  sections: Vector[{ id, title, members: Field | Group{ rows: Vector[Row{ rowKey, fields, actions }] } }]
+  actions
+
+Field
+  id, label, role, value, input?: { editability, required, constraints, choices?, editor?, issues? }
+```
+
+`issues`はサーバー側の検証結果を項目または行に結びつけて返すためのもの（`{ code, message: Label }`）。
+モデルは定義から組み立て、`Display.createC`相当の検証で定義との整合を確認する（項目の順序、
+役割、値の型、宣言されたActionのみ）。
+
+## 8. 定義の導出
+
+| CML／スキーマ | Display定義 |
+| --- | --- |
+| Entity（`summary` view） | CollectionScreen（layout `list`）、fields = summaryの項目 |
+| Entity（`detail` view） | RecordScreen（modes = view／edit／create は Mutationの対応状況による） |
+| composition | RecordScreenのGroup（明細）。commit = `aggregate` |
+| 項目の型・多重度 | ValueSpec、InputSpec.required、list(kind) |
+| 列挙・コード体系 | `code`、ChoiceSource.static |
+| 参照 | `reference`、ChoiceSource.reference |
+| 管理属性（id、revision、作成日時等） | visibility = view-only、editability = system |
+| 秘匿属性 | visibility = hidden（既定）、editor = secret |
+| 識別名・名称の属性 | role = title |
+| 状態の属性 | role = status |
+
+CML（Cozy Phase 74の意味定義）で、layout、役割、表示順、ラベル、検索・並び替えの可否を上書きできる。
+既定のbindingはスキーマの項目パスから生成したコードで行う（実行時のリフレクションや名前の推測はしない）。
+アプリが登録する型つきconverter（v1の方式）は、生成した既定bindingを上書きする手段として残す。
+
+## 9. Web UIとの一本化
+
+textus rendererをDisplayの描画器の1つにする。`ResolvedWebSchema`はDisplay定義の導出の入力に回し、
+`WebDescriptor`の項目選択・ラベル・help・placeholderはDisplay定義の上書きとして扱う。
+UX profile（bootstrap、material、compact、admin）とthemeはrenderer側の設定のまま残す。
+
+| Display | textus widget |
+| --- | --- |
+| Collection `list` | `textus:line-list`、`textus:field-list` |
+| Collection `grid` | `textus:table` |
+| Collection `card` | `textus:card-list`、`textus:card-grid`、`textus:record-card` |
+| ページング | `textus:pagination`（continuationと任意の件数は既存の規則） |
+| Record `view`（properties） | `textus:property-list`、`textus:description-list` |
+| Record `edit`／`create` | `textus:action-form`の入力項目 |
+| Group（明細）表示 | `textus:table`、`textus:line-list` |
+| Group（明細）入力 | `textus:editable-line-list` |
+| Action | `textus:action-link`、`textus:action-form`、`textus:confirm-action` |
+| role `status` | `textus:status-badge` |
+| availability disabled／hidden | `textus:capability-message` |
+| 空の一覧 | `textus:empty-state` |
+
+移行の手順:
+
+1. Display v2の定義をスキーマから導出する機能を追加する（Web UIは変更しない）。
+2. 生成画面（admin、Entityの一覧・詳細）のrendererを、Display v2のモデルを入力に描画するよう切り替える。
+   既存の描画結果（DOM、`data-textus-*`）は変えない。
+3. 静的ページのtextus widgetが`source`に Display の画面を指定できるようにする。
+4. `ResolvedWebSchema`から直接描画する経路を、Displayを経由する経路の内部実装へ置き換える。
+
+## 10. PresentationContext
+
+`cncf.timezone`（IANAのタイムゾーンID）を追加し、`ExecutionContext`のタイムゾーンから投影する。
+Web UIが既に持つ`displayTimezone`はこの値の供給元とする。locale、variant、flowはv1のまま。
+
+## 11. 版と互換
+
+- ABIは`cncf.logical-ui-generated.v2`、ワイヤーは`cncf.display-model.v2`とする。
+- `semanticContract`はスキーマ名と版だけを持つ。v1で定数だった`DriverReference`は`provenance.driver`（任意）へ移す。
+- v1とv2は並行して提供する。v1の定義はv2へ機械的に変換できる（5.1）。v1の`display.query`／`read`は変更しない。
+- v2の定義の版は、Phase 126と同じminor／majorの規則に揃える（項目の追加・任意化はminor、削除・型変更・
+  意味変更はmajor）。ただし同一Subsystem内で同時にデプロイされる生成クライアントは、定義の完全一致を
+  引き続き要求してよい。
+
+## 12. Phase 126との関係
+
+- Documentは、RecordScreenのsectionsとGroup（明細）の構造、値の型（5.4）、Labelを共有する。
+  Documentは版を固定して発行するため、入力モードとActionは持たない。
+- Data Productは値の型（5.4）を共有する。layoutとActionは持たない。
+- これにより「Displayの契約を変えるか」（Phase 126の論点9）は「v2として変える」で答えられる。採否はP126-01で確定する。
+
+## 13. 対象外
+
+- ピクセル単位のレイアウト、レスポンシブの規則、アニメーション（rendererの責務）。
+- ダッシュボード、グラフ、ピボットなどの集計表示（OLAPは`textus-olap`の責務）。
+- 画面遷移のフロー定義（ウィザード等）。v1のPresentationContext.flowの範囲にとどめる。
+- 複数集約にまたがる一括書込み（6.3）。
+- Push型の更新通知。再読込はクライアントが行う（v1と同じ）。
+
+## 14. 未決事項
+
+1. Cozy Phase 74／76の生成側の変更の分担と、Cozyの対応Phase。
+2. `card`のスロット（image、summary）の導出規則（どの属性を画像・要約とみなすか）。
+3. 全文検索（`search`）をv2に含めるか。
+4. 一覧での入力（`per-row`）の部分失敗の表示規則。
+5. Labelのキーの命名規則と、翻訳リソースの置き場所（CML、Component、Subsystem）。
+6. v1の廃止時期。
+
+## 15. 受入れの観点
+
+- スキーマだけ（宣言なし）のEntityから、Collection（list／grid／card）とRecord（view／edit／create）が導出され、
+  textus rendererで既存と同じDOMが描画される。
+- Collectionで、宣言した項目の検索・並び替え・ページングが`Query`に変換され、宣言のない項目は拒否される。
+  件数は対応するBrowserでのみ返る。
+- Recordの`edit`で、観測revisionのない更新と古いrevisionの更新が拒否される。
+- 明細の追加・変更・削除が親集約の1回のupdateとして確定し、失敗時は何も書かれない。
+- `money`、`quantity`、`code`、`reference`、`date`がロケール整形なしでワイヤーに載り、localeとtimezoneに応じて
+  rendererで整形される。
+- 同じ定義をlocaleを変えて読み、ラベルが切り替わる。
+- v1の定義をv2へ変換して、同じ画面が得られる。v1の既存テストは変更なしで通る。
