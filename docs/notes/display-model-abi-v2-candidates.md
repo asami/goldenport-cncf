@@ -11,6 +11,8 @@ Phase 96で確定したDisplay（`cncf.logical-ui-generated.v1`／`cncf.display-
 2026-12-19のレビューに基づいて見直す候補をまとめる。本ノートは既存の契約を変更しない。
 採否はPhase 126のP126-01（論点9〜12）で決める。
 
+設計は[Display Model v2: UI向け抽象モデル](../design/display-model-v2-abstract-ui.md)にまとめた。
+
 ## 1. 維持する判断
 
 - Entityが正、Aggregateが書込み境界、semantic View（型つき`V`）が読取りの源。Displayは第2のストアを持たない。
@@ -31,6 +33,8 @@ Phase 96で確定したDisplay（`cncf.logical-ui-generated.v1`／`cncf.display-
 | DV2-06 | 繰り返し群（明細） | Listは平らなitemFields、Detailは平らなfieldsを持つsectionsのみ | 集約ルート＋構成要素（受注＋受注明細）を詳細画面に出せない。Documentと構造を共有する（Phase 126 §3）ための前提になる |
 | DV2-07 | 入力画面との対応 | 編集はDisplayMutationの別系統で、Display定義から入力項目（型・必須・検証）を描けない | CRUD画面の自動生成を目指すなら、Mutation descriptorとDisplay定義の対応をどちらが持つかを決める |
 | DV2-08 | 既定bindingの導出 | bindingIdごとにアプリが型つきconverterを明示登録する。フィールド名からの推測は禁止 | Phase 126は「Component開発者がほぼ何もしない」自動導出を目標にする。CMLから既定のbindingを生成し、明示登録は上書きに限る方式を検討する（推測ではなく生成） |
+| DV2-09 | Web UIとの一本化 | CNCFのWeb UI（`Http4sHttpServer`とtextus widget）は`ResolvedWebSchema`から直接描画し、Displayを経由しない。Web側は`displayTimezone`を持つがPresentationContextにはない | UI向けの抽象層が2本ある。Displayを唯一の抽象層とし、textusをその描画器にする |
+| DV2-10 | grid／card／入力の抽象化 | 一覧は1種類で表示形式のヒントがない。入力の記述はMutation descriptorの`web`ブロック（`controlType`等）でHTML寄り | List／grid／card／プロパティシートの表示と入力を、UI技術に依存しない形で定義する |
 
 ## 3. 版の扱い
 
