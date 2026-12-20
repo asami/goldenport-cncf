@@ -1,6 +1,7 @@
 # Display Model runtime design
 
 Document role: selected Phase 96 architecture decisions.
+Current status: Phase 96 closed on 2026-10-17 (see [Phase 96](../phase/phase-96.md)). The status lines below are historical snapshots. ABI v2 candidates are tracked in a [non-normative note](../notes/display-model-abi-v2-candidates.md).
 Status: implementation contract; P96-01/02/03/04/05 accepted within their scoped boundaries.
 Independent P96-01C documentary review and P96-03 whole-Step review passed;
 all seven P96-03 criteria are CLOSED with focused LUI-ACCEPT-01 consumer proof

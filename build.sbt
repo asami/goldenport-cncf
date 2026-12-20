@@ -456,7 +456,7 @@ lazy val root = project
   .settings(
     organization := "org.goldenport",
     name := "goldenport-cncf",
-    version := "0.5.7",
+    version := "0.5.8-SNAPSHOT",
 
     scalaVersion := scala3Version,
     Compile / exportJars := true,

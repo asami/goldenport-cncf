@@ -12,7 +12,8 @@ import org.goldenport.cncf.workspace.WorkspaceRelativePath.*
 /*
  * @since   Oct. 15, 2026
  *  version Oct. 28, 2026
- * @version Nov. 21, 2026
+ *  version Nov. 21, 2026
+ * @version Dec. 20, 2026
  * @author  ASAMI, Tomoharu
  */
 /** Per-call selected data within an already granted program's fixed scope.
@@ -1124,7 +1125,7 @@ private[cncf] object GitOutputParser {
       } catch { case NonFatal(_) => Left("History count overflow") }
     } yield counts
     case GitOperationKind.Status => _status(text)
-    case GitOperationKind.CandidateStatus => _status(text, ignoredDirectories = true)
+    case GitOperationKind.CandidateStatus => _status(text)
     case GitOperationKind.UnmergedIndex => _index(text)
     case GitOperationKind.SelectedIndexChanges | GitOperationKind.TreeChanges => _tree_changes(text)
     case GitOperationKind.CommitMetadata => for {
@@ -1184,7 +1185,7 @@ private[cncf] object GitOutputParser {
     present = entries.toMap
   } yield paths.map(path => GitSelectedTreeEntry(path, present.get(path)))
 
-  private def _status(text: String, ignoredDirectories: Boolean = false): Either[String, Vector[GitStatusEntry]] = _nul_fields(text).flatMap { fields =>
+  private def _status(text: String): Either[String, Vector[GitStatusEntry]] = _nul_fields(text).flatMap { fields =>
     @scala.annotation.tailrec
     def _loop_(remaining: Vector[String], entries: Vector[GitStatusEntry]): Either[String, Vector[GitStatusEntry]] =
       if (remaining.isEmpty) Right(entries)
@@ -1197,10 +1198,11 @@ private[cncf] object GitOutputParser {
             ("MTARC".contains(pair(0)) && " MTD".contains(pair(1))) ||
             (pair(0) == ' ' && "AMTDRC".contains(pair(1)))
           val renamed = pair.exists(c => c == 'R' || c == 'C')
+          val name = header.drop(3)
+          val filename = if (pair == "??" || pair == "!!") name.stripSuffix("/") else name
           val entry = for {
             _ <- Either.cond(valid && (!renamed || remaining.size >= 2), (), "Invalid porcelain status pair")
-            raw = header.drop(3)
-            path <- _path(if (ignoredDirectories && pair == "!!") raw.stripSuffix("/") else raw)
+            path <- _path(filename)
             source <- if (renamed) _path(remaining(1)).map(Some(_)) else Right(None)
           } yield GitStatusEntry(pair(0), pair(1), path, source)
           entry match {

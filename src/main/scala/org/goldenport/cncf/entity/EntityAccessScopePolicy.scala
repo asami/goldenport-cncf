@@ -61,7 +61,7 @@ object EntityAccessScopePolicy {
         _post_status(record).contains("published") &&
           _aliveness(record).contains("alive")
       case Some(EntityVisibilityScope.Owner) =>
-        _owner_matches_current_subject(record)
+        _owner_matches_current_subject(collection, record)
       case Some(EntityVisibilityScope.Admin) =>
         true
       case None =>
@@ -112,12 +112,11 @@ object EntityAccessScopePolicy {
       .flatMap(EntityLifecycleRecordPolicy.alivenessToken)
 
   private def _owner_matches_current_subject(
+    collection: EntityCollectionId,
     record: Record
   )(using ctx: ExecutionContext): Boolean = {
-    val subject = SecuritySubject.current
-    subject.isAuthenticated &&
-      _record_value(record, Vector("ownerId", "owner_id"))
-        .exists(v => SecuritySubject.normalize(v.toString) == SecuritySubject.normalize(subject.subjectId))
+    SecuritySubject.current.isAuthenticated && EntityOwnerReference.matchesRecord(record,
+      None, !EntityOwnerReference.enabled(collection))
   }
 
   private def _record_value(

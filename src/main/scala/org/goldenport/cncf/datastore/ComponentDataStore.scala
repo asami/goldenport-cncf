@@ -12,7 +12,7 @@ import org.goldenport.configuration.{Configuration, ConfigurationTrace, Configur
  * @since   Jul.  6, 2026
  *  version Aug. 11, 2026
  *  version Oct. 14, 2026
- * @version Dec.  3, 2026
+ * @version Dec. 20, 2026
  * @author  ASAMI, Tomoharu
  */
 object ComponentDataStore {
@@ -326,7 +326,10 @@ object ComponentDataStore {
     s"${request.canonicalComponentName.getOrElse(request.normalizedComponentName)}/${request.normalizedName}"
 
   private def _identity_properties(config: SqlDataStore.Config): Map[String, String] =
-    Map("normalize-column-names" -> config.normalizeColumnNames.toString)
+    Map("normalize-column-names" -> config.normalizeColumnNames.toString) ++
+      (if (config.exactOwnerCollections.nonEmpty)
+        Map("exact-owner-collections" -> config.exactOwnerCollections.toVector.sorted.mkString(","))
+      else Map.empty)
 
   private def _dedicated(
     environment: Environment,
@@ -494,7 +497,9 @@ object ComponentDataStore {
       normalizeColumnNames = _truthy(_first(environment, prefixes.flatMap(p => Vector(
         p + ".sql.normalize-column-names",
         p + ".sqlite.normalize-column-names"
-      ))))
+      )))),
+      exactOwnerCollections = _first(environment, prefixes.map(_ + ".sqlite.exact-owner-collections"))
+        .toVector.flatMap(_.split(",").iterator.map(_.trim).filter(_.nonEmpty)).toSet
     )
 
   private def _policy(

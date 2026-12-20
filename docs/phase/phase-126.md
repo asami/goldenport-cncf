@@ -32,7 +32,7 @@ Component開発者がほぼ何もしなくても、CMLとSimpleObjectのモデ�
 | Step | Work | Observable outcome |
 | --- | --- | --- |
 | P126-01 | 契約の確定 | 設計案§9の論点を確定し、共通基盤・Document・Data Productをdesign／specに定義する。Cozy／simplemodeling-libとの分担を決める |
-| P126-02 | 共通のデータ交換 | SimpleObjectスキーマを正準とし、Display、Document、Data Product、Import／Export、OpenAPI、MCPの投影を共通スキーマから導出する |
+| P126-02 | 共通のデータ交換 | SimpleObjectスキーマを正準とし、Document、Data Product、Import／Export、OpenAPI、MCPの投影を共通スキーマから導出する。DisplayはP126-01で採択した範囲を対象とする |
 | P126-03 | Document | 集約からの自動導出、`preview`／`issue`／`read`／`reissue`、版の一致検査、発行処理で観測した参照値の埋め込み、発行済み文書データと発行イベントの同一トランザクションでの確定 |
 | P126-04 | Data Product | Entity Kind・管理属性・構造・値型からの自動導出、cursor境界のSnapshot、永続イベント由来のChange Feed（tombstone、`resync-required`）。対象Entityの変更イベントの永続化ルールを自動生成し、ComponentごとのEventStoreのcursorを不透明なトークンで渡す。取り込みは`changes`のpullに限り、投影・版・取得条件・認可範囲ごとに再開できる |
 | P126-05 | 認可・版・カタログ | `service-grant`と投影ごとの権限、行範囲、取得件数・処理時間の制限、CAR lintでの版の互換性検査、`meta.*`のカタログ。消費側の依存宣言とSAR組み立て時の検査、Component間の依存関係（Context Map）の参照 |
@@ -44,7 +44,7 @@ Component開発者がほぼ何もしなくても、CMLとSimpleObjectのモデ�
 
 ## Relation to other phases
 
-- [Phase 96](phase-96.md)：Displayと同じsemantic View、Cozy Phase 74の意味定義、版の考え方、PresentationContextを再利用する。Displayの既存の契約は変更しない。
+- [Phase 96](phase-96.md)：Displayと同じsemantic View、Cozy Phase 74の意味定義、版の考え方、PresentationContextを再利用する。Phase 96の契約を前提とし、値型・タイムゾーン・構造の共有と契約変更の要否をP126-01で決める（[Display ABI v2候補](../notes/display-model-abi-v2-candidates.md)）。
 - [Phase 119](phase-119.md)：帳票生成と印刷は本PhaseのDocumentに依存する。
 - [Phase 125](phase-125.md)：投影のDescriptorは言語非依存のComponent契約の一部として扱う。
 - 永続イベントとcursor（[event cursor and delivery index](../spec/event-cursor-and-delivery-index.md)）：Change Feedの基盤。ComponentごとのEventStoreドメインとして使う構成と、既存データの移行をP126-01で検討する。

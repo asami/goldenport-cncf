@@ -98,6 +98,7 @@ object SqliteDialectDriver extends SqlDialectDriver {
 
   private def _datatype(value: Any): String =
     value match {
+      case org.goldenport.cncf.entity.EntityOwnerReference.DdlType => org.goldenport.cncf.entity.EntityOwnerReference.declaredType
       case _: Byte | _: Short | _: Int | _: Long | _: Boolean => "INTEGER"
       case _: Float | _: Double | _: BigInt | _: BigDecimal => "REAL"
       case _ => "TEXT"

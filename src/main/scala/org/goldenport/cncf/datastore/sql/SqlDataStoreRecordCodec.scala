@@ -6,7 +6,7 @@ import org.goldenport.convert.StringEncodable
 import org.goldenport.record.{Field, Record, RecordKeyNaming}
 import org.goldenport.observation.Descriptor
 import org.goldenport.cncf.datastore.DataStore.CollectionId
-import org.goldenport.cncf.entity.SimpleEntityStorageShapePolicy
+import org.goldenport.cncf.entity.{EntityOwnerReference, SimpleEntityStorageShapePolicy}
 
 /*
  * @since   Oct.  1, 2026
@@ -40,6 +40,7 @@ private[sql] final class SqlDataStoreRecordCodec(config: SqlDataStore.Config, po
     value: Any
   ): Any =
     value match {
+      case m: EntityOwnerReference.V1 => m.encode
       case null => null
       case org.simplemodeling.model.directive.Update.SetNull =>
         null
@@ -102,14 +103,44 @@ private[sql] final class SqlDataStoreRecordCodec(config: SqlDataStore.Config, po
       if (values.map(_._1).distinct.size != values.size)
         Consequence.configurationInvalid("SQL readback has ambiguous decoded Record keys")
       else Consequence {
-        val ordered = if (postgresql) values.sortBy { case (name, _) =>
+        val selected = !postgresql && EntityOwnerReference.selected(collection, config.exactOwnerCollections)
+      val actualId = values.collectFirst { case ("id", Some(value)) => value.toString }
+      val trusted = values.map { case (name, value) =>
+        if (EntityOwnerReference.isField(name) && selected && value.nonEmpty) {
+          val declared = _exact_owner_declared(collection, resultSet)
+          val decoded = if (declared) for {
+            id <- actualId
+            text <- value.collect { case s: String => s }
+            ref <- EntityOwnerReference.decode(text, id)
+          } yield ref else None
+          EntityOwnerReference.field -> Some(decoded.getOrElse(EntityOwnerReference.Invalid))
+        } else name -> value
+      }
+      val ordered = if (postgresql) trusted.sortBy { case (name, _) =>
           if (name == "id") 0 else if (name == "revision" || name == "cncf_revision") 1 else 2
-        } else values
+        } else trusted
         Record(ordered.flatMap { case (name, value) =>
           value.map(present => Field(name, Field.Value.Single(present)))
         })
       }
     }
+
+  private def _exact_owner_declared(collection: CollectionId, resultSet: ResultSet): Boolean =
+    try {
+      val statement = resultSet.getStatement.getConnection.createStatement()
+      try {
+        val rows = statement.executeQuery(SqliteDialectDriver.tableColumnsSql(collection.collectionName))
+        try {
+          var found = false
+          while (rows.next()) {
+            if (rows.getString("name") == EntityOwnerReference.field &&
+                rows.getString("type") == EntityOwnerReference.declaredType)
+              found = true
+          }
+          found
+        } finally rows.close()
+      } finally statement.close()
+    } catch { case scala.util.control.NonFatal(_) => false }
 
   def columnName(name: String): String =
     if (config.normalizeColumnNames) RecordKeyNaming.toSnakeColumnName(name) else name

@@ -371,3 +371,9 @@ delete here: uncoordinated native writers can replace an entry between the last
 check and unlink. Callers must coordinate participating mutators and protect
 active, pinned and in-use files. There is no automatic retry or rollback; after
 a failure or uncertain interruption, inspect state before deciding to replay.
+
+## Observed original reads and root separation
+
+`FileReadObserved` takes an explicit finite `FileReadPolicy` and returns complete identity bytes or a bounded read failure. Before and after values are path metadata observations; their opaque incarnation tokens wrap provider file keys when available and do not expose the underlying key. `Changed` indicates an observed mismatch. `Unknown` includes equal metadata, missing keys and missing files: portable NIO does not establish that path metadata belongs to the opened descriptor, and equal metadata cannot exclude replacement or in-place changes. The result does not certify content authority or history. Existing generic and snapshot defaults are unchanged.
+
+`FileSeparateRoots` admits source read and destination manage grants and rejects overlapping current canonical roots, including filesystem aliases detectable through `isSameFile` on ancestors. Its result is a point-in-time observation, not an authorization token or a guarantee against later root changes. Callers must perform it before destination writes; each subsequent File operation continues its existing binding and grant checks.

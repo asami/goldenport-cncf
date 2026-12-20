@@ -8,7 +8,7 @@ package org.goldenport.cncf.unitofwork
  *  version Oct. 27, 2026
  *  version Oct. 29, 2026
  *  version Nov. 21, 2026
- * @version Dec. 15, 2026
+ * @version Dec. 20, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cncf] enum UnitOfWorkEffectClass {
@@ -48,6 +48,8 @@ private[cncf] object UnitOfWorkOperationClassifier {
           UnitOfWorkOp.FlutterExecAttempt(_, _) |
           UnitOfWorkOp.GitExec(_, _) |
           UnitOfWorkOp.SessionCandidatePrepare(_, _, _, _, _) |
+          UnitOfWorkOp.FileReadObserved(_, _, _) |
+          UnitOfWorkOp.FileSeparateRoots(_, _) |
           UnitOfWorkOp.FileReadSnapshot(_, _, _) |
           UnitOfWorkOp.FileDelete(_, _) |
           UnitOfWorkOp.FilePrepareDirectory(_, _) |

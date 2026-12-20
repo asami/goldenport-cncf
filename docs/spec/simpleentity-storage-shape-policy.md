@@ -266,3 +266,26 @@ sample is faster than another.
 - `docs/phase/phase-50.md`
 - `docs/phase/phase-50-checklist.md`
 - `docs/journal/2026/07/2026-07-26-simpleentity-managed-attribute-catalog.md`
+
+### Opt-in SQLite exact owner references
+
+The task-private SQLite store can opt a collection into the nullable managed
+`cncf_owner_reference_v1` column using
+`textus.datastore.sqlite.exact-owner-collections`. The value is a comma-separated
+list of exact collection identities. For the Heritage registration collection,
+use `entity:textus.knowledge_lake.MaterialPackageRegistration`; a canonical
+`EntityCollectionId.print` is also accepted. Component datastore prefixes and
+the `cncf.datastore` fallback follow the ordinary SQL configuration lookup.
+Only unmapped entity collections are supported.
+
+The SQLite column has declared type `CNCF_ENTITY_OWNER_REFERENCE_V1_TEXT`. It
+contains the exact entity ID, selected authentication binding, provider,
+component, User kind, and exact principal ID. On read, the type, encoding and
+actual row identity must agree. A conflicting pre-existing column declaration
+is rejected before writes. Application-supplied aliases and encoded strings do
+not authorize ownership. Ordinary changes retain the reference; an explicit
+owner change clears it atomically. Independent manager, group, privilege and
+other rights continue to apply. Historical `id_` or `id-` numeric-prefix owner
+strings are ambiguous and do not establish owner authority; no existing row is
+backfilled. The selected database must not be concurrently written by an older
+runtime that does not preserve this column.

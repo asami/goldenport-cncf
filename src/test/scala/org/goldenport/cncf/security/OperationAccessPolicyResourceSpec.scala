@@ -25,6 +25,66 @@ final class OperationAccessPolicyResourceSpec extends AnyWordSpec with Matchers 
   private val _blob_collection = EntityCollectionId("cncf", "builtin", "blob")
   private val _blob_id = org.goldenport.cncf.EntityIdFixtureBridge.fromParts("cncf", "blob_1", _blob_collection, entropy = "blob_1")
 
+  "Exact owner authorization" should {
+    "bind a numeric subject to its provider and row without equating a literal prefixed subject" in {
+      val provider = AuthenticationProviderIdentity("binding", "provider", "component")
+      val id = _blob_id
+      val reference = org.goldenport.cncf.entity.EntityOwnerReference.V1(id.print, provider, "123")
+      val record = _record(SecurityAttributes.privateOwnedBy("id_123")) ++ Record.dataAuto(
+        "id" -> id.print, org.goldenport.cncf.entity.EntityOwnerReference.field -> reference)
+      val owner = _provider_context("123", provider)
+      val literal = _provider_context("id_123", provider)
+      val otherProvider = _provider_context("123", provider.copy(bindingName = "other"))
+      OperationAccessPolicy.authorizeSimpleEntity(record, "read")(using owner) shouldBe Consequence.unit
+      OperationAccessPolicy.authorizeSimpleEntity(record, "read")(using literal).toOption shouldBe None
+      OperationAccessPolicy.authorizeSimpleEntity(record, "read")(using otherProvider).toOption shouldBe None
+      OperationAccessPolicy.authorizeOwnerOrManager(record)(using owner) shouldBe Consequence.unit
+      OperationAccessPolicy.authorizeOwnerOrManager(record)(using literal).toOption shouldBe None
+      val ambiguous = _record(SecurityAttributes.privateOwnedBy("id_123"))
+      OperationAccessPolicy.authorizeOwnerOrManager(ambiguous)(using literal).toOption shouldBe None
+    }
+
+    "honor only independently supplied typed owners when the record omits its owner" in {
+      Given("independently supplied owner attributes and subjects")
+      val provider = AuthenticationProviderIdentity("binding", "provider", "component")
+      val attributes = SecurityAttributes.privateOwnedBy("alice")
+      val owner = _provider_context("alice", provider)
+      val stranger = _provider_context("bob", provider)
+      val empty = Record.empty
+      When("the direct authorization overload evaluates ownership")
+      Then("only the matching subject receives owner access")
+      OperationAccessPolicy.authorizeSimpleEntity(empty, "read", Some(attributes))(using owner) shouldBe Consequence.unit
+      OperationAccessPolicy.authorizeSimpleEntity(empty, "read", Some(attributes))(using stranger).toOption shouldBe None
+
+      val auditOnly = Record.create(attributes.toRecord.asMap.toVector.filterNot { case (key, _) =>
+        Set("ownerId", "owner_id", "groupId", "group_id", "privilegeId", "privilege_id").contains(key)
+      } ++ Vector("created_by" -> "alice", "group_id" -> "unrelated-group", "privilege_id" -> "unrelated-privilege"))
+      OperationAccessPolicy.authorizeSimpleEntity(auditOnly, "read")(using owner).toOption shouldBe None
+
+      val foreign = org.goldenport.cncf.entity.EntityOwnerReference.V1(_blob_id.print, provider, "bob")
+      val marked = Record.dataAuto("id" -> _blob_id.print,
+        org.goldenport.cncf.entity.EntityOwnerReference.field -> foreign)
+      OperationAccessPolicy.authorizeSimpleEntity(marked, "read", Some(attributes))(using owner).toOption shouldBe None
+      val invalid = Record.dataAuto("id" -> _blob_id.print,
+        org.goldenport.cncf.entity.EntityOwnerReference.field -> "forged")
+      OperationAccessPolicy.authorizeSimpleEntity(invalid, "read", Some(attributes))(using owner).toOption shouldBe None
+      val ambiguous = Record.dataAuto("owner_id" -> "id_123")
+      val literal = _provider_context("id_123", provider)
+      OperationAccessPolicy.authorizeSimpleEntity(ambiguous, "read",
+        Some(SecurityAttributes.privateOwnedBy("id_123")))(using literal).toOption shouldBe None
+    }
+
+    "deny malformed typed references and audit-only owners" in {
+      val provider = AuthenticationProviderIdentity("binding", "provider", "component")
+      given ExecutionContext = _provider_context("alice", provider)
+      val malformed = _record(SecurityAttributes.privateOwnedBy("alice")) ++ Record.dataAuto(
+        "id" -> _blob_id.print, org.goldenport.cncf.entity.EntityOwnerReference.field -> "forged")
+      OperationAccessPolicy.authorizeOwnerOrManager(malformed).toOption shouldBe None
+      val auditOnly = Record.dataAuto("created_by" -> "alice")
+      OperationAccessPolicy.authorizeOwnerOrManager(auditOnly).toOption shouldBe None
+    }
+  }
+
   "OperationAccessPolicy resource policies" should {
     "deny Blob collection create without the configured collection capability" in {
       Given("a Blob collection create request without the configured capability")
@@ -254,6 +314,20 @@ final class OperationAccessPolicyResourceSpec extends AnyWordSpec with Matchers 
       Then("authorization remains successful")
       result shouldBe Consequence.unit
     }
+  }
+
+  private def _provider_context(principalid: String, provider: AuthenticationProviderIdentity): ExecutionContext = {
+    val base = _context(capabilities = Set.empty, principalid = principalid)
+    val security = base.security.copy(
+      principal = new Principal {
+        val id: PrincipalId = PrincipalId(principalid)
+        val attributes: Map[String, String] = Map("authenticated" -> "true")
+      },
+      subjectKind = org.goldenport.cncf.context.SubjectKind.User
+    )
+    SecurityAuthenticationProvenance.providerAuthenticated(security)
+    SecurityAuthenticationProvenance.withProviderIdentity(security, provider)
+    ExecutionContext.withSecurityContext(base, security)
   }
 
   private def _record(security: SecurityAttributes): Record =
