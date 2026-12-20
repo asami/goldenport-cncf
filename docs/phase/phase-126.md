@@ -32,7 +32,7 @@ Component開発者がほぼ何もしなくても、CMLとSimpleObjectのモデ�
 | Step | Work | Observable outcome |
 | --- | --- | --- |
 | P126-01 | 契約の確定 | 仮仕様§9の論点を確定し、共通基盤・Document・Data Productをdesign／specに定義する。Cozy／simplemodeling-libとの分担を決める |
-| P126-02 | 共通のデータ交換 | SimpleObjectスキーマを正準とし、Display、Document、Data Product、Import／Export、OpenAPI、MCPが同じスキーマ投影を使う |
+| P126-02 | 共通のデータ交換 | SimpleObjectスキーマを正準とし、Document、Data Product、Import／Export、OpenAPI、MCPが同じスキーマ投影を使う。DisplayはP126-01で採択した範囲を対象とする |
 | P126-03 | Document | 集約からの自動導出、`preview`／`issue`／`read`／`reissue`、版の一致検査、発行時点の参照値の埋め込み、発行済み文書データと発行イベントの同一トランザクションでの確定 |
 | P126-04 | Data Product | Entity Kind・管理属性・構造・値型からの自動導出、cursor境界のSnapshot、永続イベント由来のChange Feed（tombstone、`resync-required`）。対象Entityの変更イベントの永続化ルールを自動生成し、ComponentごとのEventStoreのcursorを不透明なトークンで渡す。取り込みは`changes`のpullに限る |
 | P126-05 | 認可・版・カタログ | `service-grant`と投影ごとの権限、行範囲、版の自動判定とCAR lint、`meta.*`のカタログ。消費側の依存宣言とSAR組み立て時の検査、Component間の依存関係（Context Map）の参照 |

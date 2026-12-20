@@ -38,7 +38,7 @@ Entityを唯一の正とし、Aggregateを書込み境界、semantic View（型�
 
 ## 3. 共通基盤
 
-- スキーマはSimpleObjectのスキーマを正準とし、CMLから生成する。Display、Document、Data Product、Import／Export、OpenAPI、MCPは同じスキーマから投影する。
+- スキーマはSimpleObjectのスキーマを正準とし、CMLから生成する。Document、Data Product、Import／Export、OpenAPI、MCPは同じスキーマから投影する。Displayとの共通化の範囲はP126-01で確定する。
 - 値の型を保つ。金額は`decimal`＋通貨コード、数量は数値＋単位、日時はタイムゾーンつきinstant、コードはコード体系つきとする。ロケール整形した文字列は流さない。整形はPresentationContext（ロケール・タイムゾーン）を渡して消費側で行う。
 - CNCF本体は物理的な格納先とファイル形式を持たない。CNCFは`Record`とスキーマによる交換契約、認可、Job／Blobによる受け渡しだけを担う。
 - 投影ごとの公開は、Displayと同じくComponent単位の明示的なserviceとOperationで行う。消費側Componentは`service-grant:{consumer}:{producer}`と投影ごとの読み取り権限を必要とし、行範囲は提供側で適用する。
@@ -46,7 +46,7 @@ Entityを唯一の正とし、Aggregateを書込み境界、semantic View（型�
 - 消費側の依存宣言：消費側Componentは、利用する提供側Component・投影（Document種別／Data Product）・majorの版をCAR descriptorに宣言する。SAR組み立て時に、宣言した版を提供側が公開しているかを検査する。提供側のmajor変更で影響を受ける消費側を検出し、旧majorを並行提供する期間を決める根拠とする。提供側のカタログと合わせて、Component間の依存関係（Context Map）を`meta.*`で参照できるようにする。
 - EventStoreはComponentごとに持つ。永続イベントの連番とcursorはComponent単位とし、他Componentのイベント量や連番が消費側に見えないようにする。現行の`cncf.event-cursor.v1`はEventStoreドメインに1本のcursorを持つため、Componentを1つのEventStoreドメインとして宣言する形で整合させる。
 - 配置に依存しない契約：Document・Data ProductのOperationは、同じSubsystem内からも別Subsystemからも同じ契約で利用する。初期の受入れは同じSAR内で行い、別Subsystemからの利用の受入れは後続とする。
-- CML側の意味定義はCozy Phase 74の出力先非依存の定義を再利用する。項目の並び・ラベル・一覧と詳細の構造はDisplayとDocumentで共有する。
+- CML側の意味定義はCozy Phase 74の出力先非依存の定義を再利用する。項目の並び・ラベル・一覧と詳細の構造をDisplayとDocumentで共有できるかは、論点9〜12として検討する。
 
 ## 4. Document（OLTP）
 
@@ -138,7 +138,7 @@ document.reissue(documentId, reason)             -> IssuedDocument（新しい�
 ### 5.5 Snapshot
 
 ```
-dataproduct.snapshot(product, version, fields?, filter?, pageSize, pageToken?)
+dataproduct.snapshot(product, version, fields?, filter?, asOf?, pageSize, pageToken?)
   -> SnapshotPage(records, schemaVersion, boundaryCursor, nextPageToken?, complete)
 ```
 
@@ -213,7 +213,7 @@ Phase 119は帳票生成と印刷の接続に絞り、Phase 126のDocumentに依
 6. `textus-olap`のリポジトリと、最初に対応する運用構成（格納しない／RDB／列指向DB）とexport形式
 7. ComponentごとのEventStoreへの移行方法（現在Subsystemで共有しているEventStoreとcursorの分割、既存イベントの扱い）
 8. 旧majorの並行提供期間の既定と、消費側の依存宣言がない場合の扱い
-9. Displayの契約を変えるか。P126-02（Displayも同じSimpleObjectスキーマ投影を使う）と「Displayの既存の契約は変更しない」が両立しない。Display ABI v2として扱うか、DisplayをP126-02の対象から外すか（[Display ABI v2候補](../../../notes/display-model-abi-v2-candidates.md)、設計案は[Display Model v2](../../../design/display-model-v2-abstract-ui.md)）
+9. Displayと共通化する範囲を決める。現行契約で共有できる要素、Display ABI v2で扱う要素、P126-02の対象から外す要素を整理する（[Display ABI v2候補](../../../notes/display-model-abi-v2-candidates.md)、[Display Model v2の設計案](../../../notes/display-model-v2-abstract-ui.md)）
 10. Displayの値型とPresentationContext。金額・数量・日付・コード・参照の値型と、タイムゾーンをDisplayに追加するか（DV2-02、DV2-03）
 11. DisplayとDocumentの構造の共有。Displayに繰り返し群（明細）がないため、共通の構造モデルをどの層に置くか（DV2-06）
 12. Displayの版と導出の方針。完全一致の版規則とアプリによる明示binding登録を、Phase 126のminor／major規則と自動導出に揃えるか（DV2-08、§3）

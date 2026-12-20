@@ -1,10 +1,10 @@
 # Display Model v2: UI向け抽象モデルの設計
 
-Document role: Display Model ABI v2の設計（提案）。
-Status: Proposed（2026-12-19、PR #5でレビュー中）。採択まではv1の契約（[Display Model runtime](display-model-runtime.md)、
+Document role: Display Model ABI v2の設計候補（非規範）。
+Status: Proposed（2026-12-19）。採択まではv1の契約（[Display Model runtime](../design/display-model-runtime.md)、
 [Logical UI generated ABI](../spec/logical-ui-generated-abi.md)）が正。
-関連: [Display ABI v2候補](../notes/display-model-abi-v2-candidates.md)、[Textus Widget](../spec/textus-widget.md)、
-[Aggregate/View境界](aggregate-view-semantic-boundary.md)、[Phase 126](../phase/phase-126.md)、
+関連: [Display ABI v2候補](display-model-abi-v2-candidates.md)、[Textus Widget](../spec/textus-widget.md)、
+[Aggregate/View境界](../design/aggregate-view-semantic-boundary.md)、[Phase 126](../phase/phase-126.md)、
 [Componentデータ連携基盤](../journal/2026/12/2026-12-19-component-data-integration-foundation.md)
 
 ## 1. 目的
@@ -30,7 +30,7 @@ v1は所有境界（Entityが正、Displayは第2のストアを持たない）�
 | 不足 | v1の現状 |
 | --- | --- |
 | grid／cardの区別 | `ListDefinition`は1種類で、表示形式のヒントがない |
-| 一覧の検索・並び替え・ページング | `display.query`は空のQuery固定。`Browser[V]`と`Query`は`where`／`sort`／`limit`／`offset`／`includeTotal`と件数を持つのに使っていない |
+| 一覧の検索・並び替え・ページング | `display.query`は空のQueryを渡す。`Browser[V]`にはQueryと件数の取得口があるが、一律にすべての検索条件やページング方式を扱えるわけではない |
 | 入力の抽象化 | 入力はDetailのみ。入力の記述はMutation descriptorの`web`ブロック（`controlType`等）で、表示定義と別の場所にある |
 | 一覧での入力・明細 | 繰り返し群がなく、明細の表示も編集もできない |
 | 値の型 | Text／Number／Boolean／Timestamp／Missingのみ |
@@ -49,6 +49,7 @@ v1は所有境界（Entityが正、Displayは第2のストアを持たない）�
 4. **v1の不変条件を維持**: Entityが正、Aggregateが書込み境界、型つき`V`を消去しない、Actionは権限にならない、
    更新は`WriteIfChanged + ObservedRequired`、Entity revision／query snapshot／定義の版／来歴を独立に扱う。
 5. **表示と入力は同じ定義**: 1つの項目定義が、表示モードと入力モードの両方の情報を持つ。
+   項目の公開可否はサーバー側で決める。秘匿値は画面モデルやプレビューの出力に含めない。
 
 ## 4. 層構成
 
@@ -111,7 +112,7 @@ GroupDefinition                                   … 繰り返し群（明細�
 ```
 
 v1の`ListDefinition`は`CollectionScreen(layout = list)`、`DetailDefinition`は`RecordScreen(modes = {view})`に
-機械的に変換できる。
+構造を機械的に対応づけられる。v1の固定文言をLabelへ移す際のキー生成と、bindingの対応は変換時に定義する。
 
 ### 5.2 Layout hint
 
@@ -185,7 +186,7 @@ Actionはv1と同じくinertで、実行時の`availability`（hidden／disabled
 QuerySpec
   defaultSort: Vector[SortKey]
   pageSize: Int（既定はruntimeの既定値）
-  paging: offset | continuation
+  paging: offset | continuation（continuation対応の読取り契約がある場合のみ）
   totalCount: never | optional | always
   search: Option[full-text]     … Browserが対応する場合のみ
 
@@ -196,8 +197,11 @@ FilterSpec（Field単位）
 
 実行時の要求は宣言済みのFieldと演算子だけを受け付け、`Query`の`where`／`sort`／`limit`／`offset`／
 `includeTotal`へ変換して`Browser[V].query_with_context`に渡す。件数は`totalCountCapability`が対応し、
-かつ`totalCount`が許すときだけ`count_with_context`で取得する。宣言のない項目での検索・並び替えは拒否する
-（任意の式言語は導入しない）。行範囲の制限はBrowserと認可の側で適用し、Displayの要求で広げられない。
+かつ`totalCount`が許すときだけ、同じ検索条件と行範囲を対象に`count_with_context`で取得する。
+宣言のない項目や、Browserが扱えない検索・並び替えは拒否する。行範囲はBrowserと認可の側で適用する。
+既存の`Browser[V].query_with_context`の戻り値は行のVectorなので、透過的に利用できる設計はoffset方式までとする。
+offset方式は安定した並び順を使う。件数を取得しない場合は、認可を適用した結果の追加1件で`hasNext`を決める。
+continuation方式には、トークンの発行・再開と検索条件・行範囲への束縛を扱う読取り契約が必要となる。
 
 ## 6. 入力モデル
 
@@ -245,7 +249,7 @@ CollectionInputSpec
 
 | 対象 | commit | 意味 |
 | --- | --- | --- |
-| 独立したEntityの一覧（Collection画面） | `per-row` | 行ごとに独立したDisplayMutation（update／create／delete）。行ごとにrevisionを持ち、行ごとに成否を返す。複数行の一括確定はしない |
+| 独立したEntityの一覧（Collection画面） | `per-row` | 行ごとに独立したDisplayMutation（update／create／delete）。既存行の更新・削除には各行で観測したrevisionを要求し、行ごとに成否を返す |
 | 集約の明細（Record画面のGroup） | `aggregate` | 親の集約に対する1回のupdateとして、明細行の追加・変更・削除をまとめて確定する。revisionは親の集約のもの |
 
 複数行をまとめて1つのトランザクションで確定したい場合は、それを集約として設計するか、
@@ -253,7 +257,7 @@ Business Operationとして定義する。Displayは複数集約にまたがる�
 
 ### 6.4 入力とAction
 
-保存・取消・削除などはActionとして定義し、`kind = mutation(...)`で入力モードと結びつける。
+保存・削除は`kind = mutation(...)`で入力モードと結びつける。取消はrendererが未送信の入力を破棄する操作とし、DisplayMutationは呼び出さない。
 Business Operationは`kind = operation(bindingId)`とし、実行後のDisplayの再読込はクライアントが行う（v1と同じ）。
 
 ## 7. 実行時モデル（ワイヤー v2）
@@ -292,7 +296,7 @@ Field
 | 列挙・コード体系 | `code`、ChoiceSource.static |
 | 参照 | `reference`、ChoiceSource.reference |
 | 管理属性（id、revision、作成日時等） | visibility = view-only、editability = system |
-| 秘匿属性 | visibility = hidden（既定）、editor = secret |
+| 秘匿属性 | 既定はモデルの出力対象外。入力を許可する場合は input-only、editor = secret とし、既存値は返さない |
 | 識別名・名称の属性 | role = title |
 | 状態の属性 | role = status |
 
@@ -318,7 +322,8 @@ UX profile（bootstrap、material、compact、admin）とthemeはrenderer側の�
 | Group（明細）入力 | `textus:editable-line-list` |
 | Action | `textus:action-link`、`textus:action-form`、`textus:confirm-action` |
 | role `status` | `textus:status-badge` |
-| availability disabled／hidden | `textus:capability-message` |
+| availability disabled | 操作を無効にし、理由がある場合は `textus:capability-message` |
+| availability hidden | 操作と理由を描画対象から外す |
 | 空の一覧 | `textus:empty-state` |
 
 移行の手順:
@@ -338,7 +343,7 @@ Web UIが既に持つ`displayTimezone`はこの値の供給元とする。locale
 
 - ABIは`cncf.logical-ui-generated.v2`、ワイヤーは`cncf.display-model.v2`とする。
 - `semanticContract`はスキーマ名と版だけを持つ。v1で定数だった`DriverReference`は`provenance.driver`（任意）へ移す。
-- v1とv2は並行して提供する。v1の定義はv2へ機械的に変換できる（5.1）。v1の`display.query`／`read`は変更しない。
+- v1とv2は並行提供を想定する。v1の定義からv2の互換表示へ変換する際は5.1の対応を用いる。v1の`display.query`／`read`は現行契約を維持する。
 - v2の定義の版は、Phase 126と同じminor／majorの規則に揃える（項目の追加・任意化はminor、削除・型変更・
   意味変更はmajor）。ただし同一Subsystem内で同時にデプロイされる生成クライアントは、定義の完全一致を
   引き続き要求してよい。
@@ -348,7 +353,7 @@ Web UIが既に持つ`displayTimezone`はこの値の供給元とする。locale
 - Documentは、RecordScreenのsectionsとGroup（明細）の構造、値の型（5.4）、Labelを共有する。
   Documentは版を固定して発行するため、入力モードとActionは持たない。
 - Data Productは値の型（5.4）を共有する。layoutとActionは持たない。
-- これにより「Displayの契約を変えるか」（Phase 126の論点9）は「v2として変える」で答えられる。採否はP126-01で確定する。
+- P126-01では、Documentとの共通化に必要な値型や構造の範囲と、Display v2をP126-02の対象に含めるかを決める。Web UIの移行、CMLの画面宣言、顧客向けプロトタイプの実装範囲は、それぞれの担当とPhaseを決めてから進める。
 
 ## 13. 抽象UIによる画面設計
 
@@ -361,8 +366,8 @@ Display v2の定義を、実行時の契約であると同時に画面設計の�
 
 - 画面設計の正はDisplay定義とする。画面設計書、モック、実装の画面を別々に持たない。
 - スキーマからの導出（8章）は設計の出発点（scaffold）とし、設計者が並び・ラベル・layout・Actionを上書きし、画面を追加する。
-- 記述はCML（Cozy Phase 74の意味定義）の`screen`宣言で行い、Cozyが定義を生成する（2026-12-19決定。別の画面定義ファイルは設けない）。CNCFは記述の構文を持たず、
-  生成された定義のadmission、プレビュー、検査を担う。
+- 記述はCML（Cozy Phase 74の意味定義）の`screen`宣言に集約し、Cozyが定義を生成する案を採る。CNCFは記述の構文を持たず、
+  生成された定義のadmission、プレビュー、検査を担う。13.2の画面設計情報のうち、実行時に必要なもののABIへの追加は別途設計する。5.1はCollectionとRecordの単体画面を対象とする。
 - 画面設計の段階では、データモデルに未定義の項目も書ける（設計先行）。そうした項目は「未束縛」として扱い、
   プレビューでは使えるが、本番のadmissionでは拒否する。
 
@@ -423,7 +428,7 @@ Display v2の定義を、実行時の契約であると同時に画面設計の�
 | 版と差分 | 打合せごとにプロトタイプの版を残し、前回からの変更（追加・削除・変更された画面・項目）を一覧で示す |
 
 プロトタイプで決まった内容は、同じDisplay定義のまま実装に進む。模擬ストアとサンプルデータを
-実データのBrowserとDisplayMutationに置き換えるだけで、画面の定義は変えない。
+実データのBrowserとDisplayMutationへ接続し、未束縛の項目にbindingを与える。画面ID、項目ID、構成は引き継ぐ。
 
 ## 14. 対象外
 
@@ -440,19 +445,20 @@ Display v2の定義を、実行時の契約であると同時に画面設計の�
 3. 全文検索（`search`）をv2に含めるか。
 4. 一覧での入力（`per-row`）の部分失敗の表示規則。
 5. Labelのキーの命名規則と、翻訳リソースの置き場所（CML、Component、Subsystem）。
-6. v1の廃止時期。
+6. v1の廃止時期と、並行提供時にクライアントがv2を選ぶ方法。
 7. CMLの`screen`宣言の構文と、Cozyの対応Phase。
 8. 画面設計の状態（draft／review／approved）の管理をCMLに持つか、リポジトリの運用（PR）に任せるか。
 9. 顧客の指摘（フィードバック注記）の保存場所（CMLの横のファイル、Component、外部の課題管理）。
 10. 共有するプロトタイプの置き場所（静的HTMLのみか、ホストした開発モードも許すか）と、顧客データを含むサンプルの扱い。
+11. continuation方式の読取り契約と対応するBrowserの範囲。
 
 ## 16. 受入れの観点
 
-- スキーマだけ（宣言なし）のEntityから、Collection（list／grid／card）とRecord（view／edit／create）が導出され、
-  textus rendererで既存と同じDOMが描画される。
+- スキーマだけのEntityからCollectionの既定layout `list` と、対応するMutationに応じたRecordのmodeが導出される。
+  grid／cardは宣言で選択し、cardはtitleスロットを持つ。Web UI移行時は既存画面のDOMと `data-textus-*` を照合する。
 - Collectionで、宣言した項目の検索・並び替え・ページングが`Query`に変換され、宣言のない項目は拒否される。
   件数は対応するBrowserでのみ返る。
-- Recordの`edit`で、観測revisionのない更新と古いrevisionの更新が拒否される。
+- RecordとCollectionの既存行で、観測revisionの欠落または不一致により更新・削除が拒否される。
 - 明細の追加・変更・削除が親集約の1回のupdateとして確定し、失敗時は何も書かれない。
 - `money`、`quantity`、`code`、`reference`、`date`がロケール整形なしでワイヤーに載り、localeとtimezoneに応じて
   rendererで整形される。
