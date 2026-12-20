@@ -13,7 +13,7 @@ import org.goldenport.Consequence
  *  version Jul. 18, 2026
  *  version Oct. 28, 2026
  *  version Dec. 12, 2026
- * @version Dec. 15, 2026
+ * @version Dec. 20, 2026
  * @author  ASAMI, Tomoharu
  */
 /**
@@ -505,6 +505,36 @@ private final class CompletedProcessExecutionHandle(
   def cancelC: Consequence[Unit] = Consequence.unit
 }
 
+private final class LocalProcessCapture(limit: Long) extends ByteArrayOutputStream {
+  private var _truncated = false
+  private var _result: Option[ProcessExecutionCapture] = None
+
+  // Only the reader appends. Commit the entire accepted prefix and its
+  // truncation together so terminal observation cannot see a partial update.
+  def append(bytes: Array[Byte], length: Int): Option[Int] = synchronized {
+    if (_result.nonEmpty) None
+    else {
+      val accepted = math.min(limit - count.toLong, length.toLong).toInt
+      if (accepted > 0) write(bytes, 0, accepted)
+      if (accepted < length) _truncated = true
+      Some(accepted)
+    }
+  }
+
+  // At EOF, or when await must return without the reader, both callers use
+  // the same immutable prefix. No stream I/O or process termination uses this lock.
+  def finish(): ProcessExecutionCapture = synchronized {
+    _result match {
+      case Some(result) => result
+      case None =>
+        val result = ProcessExecutionCapture(Vector.from(buf.iterator.take(count)), count.toLong, _truncated)
+        _result = Some(result)
+        buf = Array.emptyByteArray
+        result
+    }
+  }
+}
+
 private final class LocalProcessExecutionHandle(
   process: Process,
   execution: ResolvedProcessExecution,
@@ -532,16 +562,16 @@ private final class LocalProcessExecutionHandle(
   private val _termination_lock = new AnyRef
   @volatile private var _termination_confirmed = false
   private var _tracked_descendants = Vector.empty[ProcessHandle]
-  private val _stdout_capture = new AtomicReference[ProcessExecutionCapture](ProcessExecutionCapture(Vector.empty, 0L, truncated = false))
-  private val _stderr_capture = new AtomicReference[ProcessExecutionCapture](ProcessExecutionCapture(Vector.empty, 0L, truncated = false))
+  private val _stdout_capture = new LocalProcessCapture(execution.effectiveLimits.stdoutBytes.get)
+  private val _stderr_capture = new LocalProcessCapture(execution.effectiveLimits.stderrBytes.get)
   private val _output_limit_stream = new AtomicReference[ProcessExecutionStream](null)
   private val _stdout_future = _io_executor.submit(new Callable[ProcessExecutionCapture] {
     def call(): ProcessExecutionCapture =
-      _read_capture(process.getInputStream, execution.effectiveLimits.stdoutBytes.get, ProcessExecutionStream.Stdout)
+      _read_capture(process.getInputStream, _stdout_capture, ProcessExecutionStream.Stdout)
   })
   private val _stderr_future = _io_executor.submit(new Callable[ProcessExecutionCapture] {
     def call(): ProcessExecutionCapture =
-      _read_capture(process.getErrorStream, execution.effectiveLimits.stderrBytes.get, ProcessExecutionStream.Stderr)
+      _read_capture(process.getErrorStream, _stderr_capture, ProcessExecutionStream.Stderr)
   })
   private val _stdin_future = if (dialogue) None else Some(_io_executor.submit(new Callable[Unit] {
     def call(): Unit =
@@ -699,8 +729,8 @@ private final class LocalProcessExecutionHandle(
   ): ProcessExecutionResult = {
     ProcessExecutionResult(
       termination,
-      _stdout_capture.get,
-      _stderr_capture.get,
+      _stdout_capture.finish(),
+      _stderr_capture.finish(),
       Vector.empty,
       TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedat),
       execution.definition.safeProgramIdentity
@@ -771,38 +801,28 @@ private final class LocalProcessExecutionHandle(
 
   private def _read_capture(
     stream: InputStream,
-    limit: Long,
+    capture: LocalProcessCapture,
     streamkind: ProcessExecutionStream
   ): ProcessExecutionCapture = {
-    val output = new ByteArrayOutputStream()
     val buffer = new Array[Byte](8192)
-    var captured = 0L
-    var truncated = false
     try {
       var read = stream.read(buffer)
       while (read != -1) {
-        val remaining = math.max(0L, limit - captured)
-        val accepted = math.min(remaining, read.toLong).toInt
-        if (accepted > 0) {
-          output.write(buffer, 0, accepted)
-          if (dialogue && streamkind == ProcessExecutionStream.Stdout)
-            _dialogue_queue.offer(buffer.take(accepted).toVector)
-          captured += accepted.toLong
+        capture.append(buffer, read) match {
+          case None => read = -1
+          case Some(accepted) =>
+            if (accepted > 0 && dialogue && streamkind == ProcessExecutionStream.Stdout)
+              _dialogue_queue.offer(buffer.take(accepted).toVector)
+            if (accepted < read) _limit_output(streamkind)
+            read = stream.read(buffer)
         }
-        if (accepted < read) {
-          truncated = true
-          _retain_capture(streamkind, output, captured, truncated)
-          _limit_output(streamkind)
-        }
-        _retain_capture(streamkind, output, captured, truncated)
-        read = stream.read(buffer)
       }
-      ProcessExecutionCapture(output.toByteArray.toVector, captured, truncated)
+      capture.finish()
     } catch {
       // A forced terminal process close may race a blocked reader after the
       // bounded portion has already been captured.
       case _: IOException if _termination_started.get =>
-        ProcessExecutionCapture(output.toByteArray.toVector, captured, truncated)
+        capture.finish()
       case NonFatal(e) => _capture_failure.compareAndSet(null, e); throw e
     } finally {
       if (dialogue && streamkind == ProcessExecutionStream.Stdout) _dialogue_queue.offer(Vector.empty)
@@ -832,17 +852,6 @@ private final class LocalProcessExecutionHandle(
   private def _limit_output(stream: ProcessExecutionStream): Unit =
     if (_output_limit_stream.compareAndSet(null, stream))
       _terminate_process()
-
-  private def _retain_capture(
-    streamkind: ProcessExecutionStream,
-    output: ByteArrayOutputStream,
-    captured: Long,
-    truncated: Boolean
-  ): Unit = {
-    val capture = ProcessExecutionCapture(output.toByteArray.toVector, captured, truncated)
-    if (streamkind == ProcessExecutionStream.Stdout) _stdout_capture.set(capture)
-    else _stderr_capture.set(capture)
-  }
 
   private def _confirmed_termination(termination: ProcessExecutionTermination): ProcessExecutionTermination = {
     if (_termination_started.get || _cancelled.get || _output_limit_stream.get != null) {

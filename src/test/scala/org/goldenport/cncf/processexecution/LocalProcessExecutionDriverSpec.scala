@@ -4,7 +4,7 @@ import java.io.{ByteArrayInputStream, ByteArrayOutputStream, IOException}
 import java.nio.charset.StandardCharsets
 import java.nio.file.{Files, Path, Paths}
 import java.nio.file.attribute.PosixFilePermissions
-import java.util.concurrent.{ConcurrentLinkedQueue, FutureTask, TimeUnit}
+import java.util.concurrent.{ConcurrentLinkedQueue, CountDownLatch, FutureTask, TimeUnit}
 import java.util.concurrent.atomic.{AtomicInteger, AtomicReference}
 import scala.jdk.CollectionConverters.*
 import org.goldenport.cncf.workspace.{WorkspaceBinding, WorkspaceId}
@@ -25,7 +25,7 @@ import org.scalatest.wordspec.AnyWordSpec
  * @since   Jul. 17, 2026
  *  version Jul. 30, 2026
  *  version Oct. 24, 2026
- * @version Dec. 12, 2026
+ * @version Dec. 20, 2026
  * @author  ASAMI, Tomoharu
  */
 final class LocalProcessExecutionDriverSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -884,6 +884,111 @@ wait
       driver.activeHandleCount shouldBe 0
     }
 
+    "retain exact separate outputs over many short reads at their respective limits" in {
+      Given("two different binary streams whose reads return less than the driver's buffer")
+      val stdout = Array.tabulate[Byte](19229)(i => i.toByte)
+      val stderr = Array.tabulate[Byte](9907)(i => (-i).toByte)
+      def short(bytes: Array[Byte], maximum: Int) = new ByteArrayInputStream(bytes) {
+        override def read(buffer: Array[Byte], offset: Int, length: Int): Int =
+          super.read(buffer, offset, math.min(maximum, length))
+      }
+      val launcher = new LocalProcessLauncher {
+        def startBlocking(command: Vector[String]): Process = new Process {
+          def getInputStream = short(stdout, 37)
+          def getErrorStream = short(stderr, 91)
+          def getOutputStream = new ByteArrayOutputStream()
+          def waitFor(): Int = 0
+          def exitValue(): Int = 0
+          def destroy(): Unit = ()
+        }
+      }
+      val driver = new LocalProcessExecutionDriver("short-reads", launcher)
+      try {
+        When("the driver drains both streams and observes EOF at the byte ceilings")
+        val execution = _execution(Vector("streams", "literal"),
+          _limits(stdoutbytes = stdout.length.toLong, stderrbytes = stderr.length.toLong))
+        val handle = driver.startC(execution).toOption.get
+        val observed = handle.awaitC.toOption.get
+        Then("each completed capture agrees exactly with its source in order, count and limit status")
+        observed.termination shouldBe ProcessExecutionTermination.Exited(0)
+        observed.stdout shouldBe ProcessExecutionCapture(stdout.toVector, stdout.length.toLong, truncated = false)
+        observed.stderr shouldBe ProcessExecutionCapture(stderr.toVector, stderr.length.toLong, truncated = false)
+        (handle.awaitC.toOption.get eq observed) shouldBe true
+      } finally driver.close()
+    }
+
+    "return stable prefixes when the process exit is observed before both stream readers finish" in {
+      Given("each reader has captured a known prefix and remains blocked waiting for further input")
+      val reading = new CountDownLatch(2)
+      val resume = new CountDownLatch(1)
+      def held(bytes: Array[Byte]) = new ByteArrayInputStream(bytes) {
+        override def read(buffer: Array[Byte], offset: Int, length: Int): Int = {
+          val read = super.read(buffer, offset, length)
+          if (read < 0) {
+            reading.countDown()
+            resume.await()
+          }
+          read
+        }
+      }
+      val launcher = new LocalProcessLauncher {
+        def startBlocking(command: Vector[String]): Process = new Process {
+          def getInputStream = held(Array[Byte](11, 22, 33))
+          def getErrorStream = held(Array[Byte](44, 55))
+          def getOutputStream = new ByteArrayOutputStream()
+          def waitFor(): Int = 0
+          def exitValue(): Int = 0
+          def destroy(): Unit = ()
+        }
+      }
+      val driver = new LocalProcessExecutionDriver("blocked-reader", launcher)
+      try {
+        val execution = _execution(Vector("streams", "literal"), _limits(executiontimeout = 250L))
+        val handle = driver.startC(execution).toOption.get
+        reading.await(3L, TimeUnit.SECONDS) shouldBe true
+        When("await reaches its deadline before the readers can return a completed capture")
+        val result = handle.awaitC.toOption.get
+        resume.countDown()
+        Then("the stable captures keep exact prefixes and the driver does not claim a successful exit")
+        result.termination shouldBe ProcessExecutionTermination.TerminationUnconfirmed
+        result.stdout shouldBe ProcessExecutionCapture(Vector[Byte](11, 22, 33), 3L, truncated = false)
+        result.stderr shouldBe ProcessExecutionCapture(Vector[Byte](44, 55), 2L, truncated = false)
+        (handle.awaitC.toOption.get eq result) shouldBe true
+        driver.terminationConfirmed shouldBe false
+      } finally {
+        resume.countDown()
+        try driver.close()
+        catch { case _: IllegalStateException if !driver.terminationConfirmed => () }
+      }
+    }
+
+    Vector(17, 65).foreach { size =>
+      s"capture ${size} MiB with exact bytes from a real process" taggedAs(org.scalatest.tagobjects.Slow) in {
+        Given("a real local child emitting deterministic binary stdout and separate stderr")
+        val bytes = size.toLong * 1024L * 1024L
+        val execution = _execution(Vector("capture", bytes.toString),
+          _limits(stdoutbytes = bytes, executiontimeout = 180000L))
+        val driver = new LocalProcessExecutionDriver()
+        try {
+          When("the admitted driver captures the whole process")
+          val result = driver.startC(execution).flatMap(_.awaitC).toOption.get
+          Then("the exact bounded capture is complete and the other stream is intact")
+          result.termination shouldBe ProcessExecutionTermination.Exited(0)
+          result.stdout.byteCount shouldBe bytes
+          result.stdout.content.size.toLong shouldBe bytes
+          result.stdout.truncated shouldBe false
+          val iterator = result.stdout.content.iterator
+          var offset = 0
+          while (iterator.hasNext && iterator.next() == (offset % 8191 % 251).toByte) offset += 1
+          offset.toLong shouldBe bytes
+          _text(result.stderr) shouldBe "capture complete"
+          result.stderr.byteCount shouldBe 16L
+          result.stderr.truncated shouldBe false
+          info(s"capture bytes=${bytes} stderrBytes=${result.stderr.byteCount} elapsedMillis=${result.elapsedMillis}")
+        } finally driver.close()
+      }
+    }
+
     "supply only fixed runtime-owned environment values after clearing ambient process state" in {
       Given("a local JVM probe and a Process definition with one fixed environment binding")
       val execution = _execution(
@@ -1058,7 +1163,7 @@ wait
           if (stream == ProcessExecutionStream.Stdout) value.stdout else value.stderr
         }
         result.toOption.exists(_.termination == ProcessExecutionTermination.OutputLimitExceeded(stream)) &&
-        capture.exists(x => x.byteCount <= 128L && x.truncated) &&
+        capture.contains(ProcessExecutionCapture(Vector.fill(128)('x'.toByte), 128L, truncated = true)) &&
         driver.activeProcessCount == 0 &&
         driver.activeHandleCount == 0
       }

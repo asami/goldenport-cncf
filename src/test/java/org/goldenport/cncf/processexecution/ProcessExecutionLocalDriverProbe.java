@@ -30,6 +30,7 @@ public final class ProcessExecutionLocalDriverProbe {
             case "sleep" -> Thread.sleep(arguments.length > 1 ? Long.parseLong(arguments[1]) : 10000L);
             case "flood-stdout" -> flood(System.out);
             case "flood-stderr" -> flood(System.err);
+            case "capture" -> capture(Long.parseLong(arguments[1]));
             case "echo-stdin" -> {
                 System.out.write(System.in.readAllBytes());
                 System.out.flush();
@@ -63,5 +64,20 @@ public final class ProcessExecutionLocalDriverProbe {
             stream.write(bytes, 0, bytes.length);
             stream.flush();
         }
+    }
+
+    private static void capture(long remaining) {
+        byte[] bytes = new byte[8191];
+        for (int i = 0; i < bytes.length; i++) {
+            bytes[i] = (byte) (i % 251);
+        }
+        while (remaining > 0) {
+            int length = (int) Math.min(remaining, bytes.length);
+            System.out.write(bytes, 0, length);
+            remaining -= length;
+        }
+        System.out.flush();
+        System.err.print("capture complete");
+        System.err.flush();
     }
 }
