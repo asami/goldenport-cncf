@@ -17,6 +17,21 @@ Component開発者がほぼ何もしなくても、CMLとSimpleObjectのモデ�
 
 [設計案](../notes/component-data-integration-foundation-proposal.md)を設計入力とする。計画の背景は[設計経緯](../journal/2026/12/2026-12-19-component-data-integration-foundation.md)に記録した。[Phase 119](phase-119.md)のデータ供給を本Phaseへ移した。計画登録のみで、実装・Sessionは開始しない。既存Phaseの優先順位は変更しない。
 
+## 共通リファレンスモデル SalesOrder
+
+Cozy Phase 98、Toolchain Runner Phase 2（第3弾）、[Display v2設計案](../notes/display-model-v2-abstract-ui.md#salesorder)で同じ受注を使う。
+受注番号 SO-001 と永続化した受注IDを区別する。明細1は単価1,200円で数量2、明細2は単価500円で数量1とする。
+受注の観測済みrevisionを使い、認可した `changeLineQuantity` で明細1の数量を3に変更する。
+明細番号は受注内で一意とし、明細の独立したCRUDを設けない。受注ID、明細番号、SKU、単価、明細2は維持する。
+
+1. Entityを業務状態の正とし、Aggregateで数量1〜99を検査して受注全体を一度で確定する。確定した変更イベントから両Viewへの反映を追跡する。
+2. `SalesOrderSummaryView` は受注ID・受注番号・明細数・合計、`SalesOrderDetailView` は受注ID・受注番号・合計と、明細番号・SKU・単価・数量・小計を持つ順序付き明細を返す。サーバー側で円単位の演算とオーバーフロー検査を行う。
+3. 独立したQueryで明細数2、明細1の小計2,400円→3,600円、明細2の小計500円、合計2,900円→4,100円を確認する。DisplayとFlutterは業務金額を再計算しない。
+
+P126-01で[設計案§9](../notes/component-data-integration-foundation-proposal.md)の論点9〜12をこの例で判断する。現行ABIで表現できる範囲、v2で先行実装する範囲、後続課題を分け、実装担当と対象版を明記する。P126-02では採択範囲の実装と検証結果をCozy P98-03へ渡す。Cozyは生成と型付き接続、CNCFは更新・イベント・投影・認可、Flutter Frameworkは描画と入力、Toolchain Runnerは実ブラウザーでの統合確認を担う。
+
+第3弾はCommandからFlutterでの再参照までを必須とする。Documentは発行済み受注伝票、Data Productは受注明細単位の分析データとして説明する。両者の実装は第3弾の前提に含めず、Phase 126では引き続きP126-03〜06で検証する。
+
 ## Scope and ownership
 
 | 主体 | 責務 |
@@ -31,8 +46,8 @@ Component開発者がほぼ何もしなくても、CMLとSimpleObjectのモデ�
 
 | Step | Work | Observable outcome |
 | --- | --- | --- |
-| P126-01 | 契約の確定 | 設計案§9の論点を確定し、共通基盤・Document・Data Productをdesign／specに定義する。Cozy／simplemodeling-libとの分担を決める |
-| P126-02 | 共通のデータ交換 | SimpleObjectスキーマを正準とし、Document、Data Product、Import／Export、OpenAPI、MCPの投影を共通スキーマから導出する。DisplayはP126-01で採択した範囲を対象とする |
+| P126-01 | 契約の確定 | 設計案§9の論点を確定し、共通基盤・Document・Data Productをdesign／specに定義する。SalesOrderでDisplayの採択範囲とCozy／simplemodeling-libとの分担を決める |
+| P126-02 | 共通のデータ交換 | SimpleObjectスキーマを正準とし、Document、Data Product、Import／Export、OpenAPI、MCPの投影を共通スキーマから導出する。DisplayはP126-01で採択した範囲を対象とし、SalesOrderの一覧・詳細で検証する |
 | P126-03 | Document | 集約からの自動導出、`preview`／`issue`／`read`／`reissue`、版の一致検査、発行処理で観測した参照値の埋め込み、発行済み文書データと発行イベントの同一トランザクションでの確定 |
 | P126-04 | Data Product | Entity Kind・管理属性・構造・値型からの自動導出、cursor境界のSnapshot、永続イベント由来のChange Feed（tombstone、`resync-required`）。対象Entityの変更イベントの永続化ルールを自動生成し、ComponentごとのEventStoreのcursorを不透明なトークンで渡す。取り込みは`changes`のpullに限り、投影・版・取得条件・認可範囲ごとに再開できる |
 | P126-05 | 認可・版・カタログ | `service-grant`と投影ごとの権限、行範囲、取得件数・処理時間の制限、CAR lintでの版の互換性検査、`meta.*`のカタログ。消費側の依存宣言とSAR組み立て時の検査、Component間の依存関係（Context Map）の参照 |

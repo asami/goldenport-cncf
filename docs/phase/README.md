@@ -2,6 +2,8 @@
 
 Component data integration foundation planned 2026-12-19: [Phase 126](phase-126.md) / [checklist](phase-126-checklist.md). Components publish Document (OLTP: reports, printing) and Data Product (OLAP/BI) projections derived from CML/SimpleObject, alongside Display; data supply moved from Phase 119. Deferred; no Session or implementation starts.
 
+[SalesOrder](../notes/display-model-v2-abstract-ui.md#salesorder) is the shared reference for Phase 126, Cozy Phase 98 and Toolchain Runner Phase 2. P126-01 selects the Display scope for P126-02.
+
 Multi-language CAR components planned 2026-12-14: [Phase 125](phase-125.md) / [checklist](phase-125-checklist.md). TypeScript is the second strategic target after Scala; common metadata, documentation, distribution and assembly take priority over non-Scala development optimization. Deferred; no Session or implementation starts.
 
 Test classification metadata planned 2026-11-25:

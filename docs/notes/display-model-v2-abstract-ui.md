@@ -355,6 +355,22 @@ Web UIが既に持つ`displayTimezone`はこの値の供給元とする。locale
 - Data Productは値の型（5.4）を共有する。layoutとActionは持たない。
 - P126-01では、Documentとの共通化に必要な値型や構造の範囲と、Display v2をP126-02の対象に含めるかを決める。Web UIの移行、CMLの画面宣言、顧客向けプロトタイプの実装範囲は、それぞれの担当とPhaseを決めてから進める。
 
+### SalesOrder
+
+[Phase 126](../phase/phase-126.md)・Cozy Phase 98・Toolchain Runner Phase 2の共通例で、次の最小構成を提案する。P126-01で採否を決めるまでv1の契約を維持する。
+
+| semantic View | Display v2の候補 | Flutterでの確認 |
+| --- | --- | --- |
+| `SalesOrderSummaryView` | `CollectionScreen` に受注番号・明細数・合計を置き、受注IDで詳細へ遷移する | SO-001、2件、2,900円を表示する |
+| `SalesOrderDetailView` | `RecordScreen` の `Group` に順序付き明細を置く。受注内の明細番号を `rowKey` に使う | SKU、単価、数量、小計、受注合計を日本語のLabelで表示する。並び順が変わっても同じ明細を選べる |
+| 数量変更 | `quantity` の入力と業務Actionを結び、`money` の単価・小計・合計は読み取り専用にする | 明細1の数量だけを2から3へ変更し、サーバーの計算結果を再表示する |
+
+この例では明細行のActionから受注ID、明細番号、新数量、観測した親のrevisionを使い、[業務Operation](../spec/display-model-runtime.md) `changeLineQuantity` を直接呼ぶ。一般の一括編集とは経路を分け、同じ操作でDisplayMutationを重ねて送らない。権限と数量1〜99の判定はサーバー側で行い、Aggregateで一度だけ確定する。
+
+確定した変更イベントの反映後に一覧・詳細を再取得する。明細1は単価1,200円で小計3,600円、明細2は数量1で小計500円のまま、合計は4,100円となる。投影待ちでは再照会だけを行う。数量0・100、古いrevision、権限不足による拒否後も確定済みの値を維持する。
+
+Cozyは生成定義と明示的な型付き変換の境界を記録し、Flutterは受け取った定義と値を描画する。固定の2行をアプリに書いても繰り返し群の検証にはならない。第3弾では実際の保存と再照会を確認し、後述のプロトタイプ用模擬ストアは使わない。
+
 ## 13. 抽象UIによる画面設計
 
 目標: 抽象UIで作ったプロトタイプを、顧客との要求仕様検討の場でそのまま使えるようにする。

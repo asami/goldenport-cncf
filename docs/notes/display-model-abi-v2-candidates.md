@@ -13,6 +13,8 @@ Phase 96で確定したDisplay（`cncf.logical-ui-generated.v1`／`cncf.display-
 
 設計案は[Display Model v2: UI向け抽象モデル](display-model-v2-abstract-ui.md)にまとめた。
 
+[SalesOrderの共通例](display-model-v2-abstract-ui.md#salesorder)で、金額・数量（DV2-02）、日本語Label（DV2-05）、明細（DV2-06）、数量入力（DV2-07）、既定binding（DV2-08）を検討する。入力値を業務Commandに渡す経路と一般の編集を区別し、各候補の採否をP126-01に記録する。
+
 ## 1. 維持する判断
 
 - Entityが正、Aggregateが書込み境界、semantic View（型つき`V`）が読取りの源。Displayは第2のストアを持たない。
@@ -50,5 +52,5 @@ Phase 96で確定したDisplay（`cncf.logical-ui-generated.v1`／`cncf.display-
 ## 5. 進め方の案
 
 1. P126-01で論点9〜12を確定する（Displayの契約を変えるか、どの候補をv2に入れるか）。
-2. 採用した候補をDisplay ABI v2（`cncf.logical-ui-generated.v2`／`cncf.display-model.v2`）として新しいPhaseで設計する。v1は並行して維持する。
+2. Display ABI v2（`cncf.logical-ui-generated.v2`／`cncf.display-model.v2`）の候補のうち、P126-01でP126-02の対象に採択したものはP126-02で実装・検証する。後続対応とした候補は担当Phaseを別途決める。v1は並行して維持する。
 3. Cozy Phase 74／76の生成側の変更は、Cozyの対応Phaseと分担を決める。
