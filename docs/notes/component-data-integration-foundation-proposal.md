@@ -210,6 +210,8 @@ Phase 119は帳票生成と印刷の接続に絞り、Phase 126のDocumentに依
 
 ## 9. 確定したい論点
 
+[Phase 126](../phase/phase-126.md)の受注 SO-001 を共通例とする。[Display](display-model-v2-abstract-ui.md#salesorder)は現在の一覧・詳細を再照会し、Documentは発行時の受注と明細を保持し、Data Productは明細単位の差分を提供する。受注IDと明細番号を対応付け、同じ数量変更に対して各投影がどの時点の金額を示すかを確認する。
+
 1. Data Productの既定公開範囲（master／actor／workflow／Domain Eventを公開、document／asset／systemを非公開）
 2. 値の型から何をmeasureとみなすか（Money／Quantityのみ、または数値全般）
 3. 発行済み文書データの保存方式と保管期間（DataStoreの記録、Blob、保管期間の既定）
