@@ -1,5 +1,8 @@
 package org.goldenport.cncf.processexecution
 
+import java.nio.file.{Files, Path}
+import java.nio.file.attribute.PosixFilePermissions
+import java.util.UUID
 import org.goldenport.Consequence
 import org.goldenport.cncf.resource.{
   ResourceTreeAccess,
@@ -18,12 +21,66 @@ import org.scalatest.wordspec.AnyWordSpec
  *
  * @since   Jul. 17, 2026
  *  version Jul. 22, 2026
- * @version Nov.  2, 2026
+ *  version Nov.  2, 2026
+ * @version Dec. 21, 2026
  * @author  ASAMI, Tomoharu
  */
 final class ProcessExecutionModelSpec extends AnyWordSpec with Matchers with GivenWhenThen {
   private val _capabilities =
     Gen.nonEmptyListOf(Gen.alphaLowerChar).map(_.mkString.take(24))
+
+  "Process Execution completion storage" should {
+    "withhold the terminal record until both streams have been written" in {
+      val base = Files.createDirectories(Path.of("target", "process-completion-model-spec"))
+      val root = Files.createTempDirectory(base, "case-").toAbsolutePath
+      val cleanup = new ProcessExecutionWorkArea(root)
+      val owner = ProcessExecutionOwner("fixture@default", "User", "principal")
+      val storepath = root.resolve("store")
+      val store = new ProcessExecutionCompletionStore(storepath)
+      val limits = ProcessExecutionLimits.empty.copy(stdoutBytes = Some(128L), stderrBytes = Some(128L))
+      val provenance = _provenance(owner)
+      val id = provenance.executionId
+      val directory = store.recordDirectoryC(owner, id).toOption.getOrElse(fail("Expected a valid completion directory"))
+      val mode = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
+      val stdout = Vector[Byte](0, -1, 13, 10)
+      val stderr = Vector[Byte](2, 0, -127)
+      val process = ProcessExecutionResult(ProcessExecutionTermination.Exited(0),
+        ProcessExecutionCapture(stdout, stdout.size.toLong, truncated = false),
+        ProcessExecutionCapture(stderr, stderr.size.toLong, truncated = false),
+        Vector.empty, 11L, provenance.programIdentity)
+      try {
+        store.lookupC(owner, id).toOption shouldBe Some(ProcessCompletionState.Absent)
+        Files.createDirectories(directory, mode)
+        store.lookupC(owner, id).toOption shouldBe Some(ProcessCompletionState.Unfinished)
+        Files.createDirectory(directory.resolve("stderr"), mode)
+        store.sealC(provenance, process, limits, None).isFaillure shouldBe true
+        Files.readAllBytes(directory.resolve("stdout")).toVector shouldBe stdout
+        Files.exists(directory.resolve("terminal.json")) shouldBe false
+        Files.delete(directory.resolve("stderr"))
+        store.lookupC(owner, id).toOption shouldBe Some(ProcessCompletionState.Partial(None))
+
+        val complete = _provenance(owner)
+        val status = store.sealC(complete, process, limits, None).toOption.get
+        val result = status match {
+          case ProcessCompletionState.Completed(value) => value
+          case other => fail(s"Expected a terminal record: $other")
+        }
+        val reopened = new ProcessExecutionCompletionStore(storepath)
+        reopened.lookupC(owner, complete.executionId).toOption shouldBe Some(status)
+        reopened.readRangeC(owner, result.stdout.reference, 0L, 4).toOption shouldBe Some(ProcessOutputRange.Bytes(stdout))
+        reopened.readRangeC(owner, result.stderr.reference, 1L, 3).toOption shouldBe Some(ProcessOutputRange.Bytes(stderr.drop(1)))
+        reopened.readRangeC(owner, result.stderr.reference, 3L, 1).toOption shouldBe Some(ProcessOutputRange.Bytes(Vector.empty))
+        reopened.readRangeC(owner, result.stderr.reference, 4L, 1).toOption shouldBe
+          Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Mismatch))
+      } finally cleanup.close()
+    }
+  }
+
+  private def _provenance(owner: ProcessExecutionOwner): ProcessExecutionProvenance =
+    ProcessExecutionProvenance(ProcessExecutionId.parseC(UUID.randomUUID().toString).toOption
+      .getOrElse(fail("Expected a canonical fixture UUID")),
+      owner, "deterministic-test-program", "completion-fixture", "fixture", "capture", None, None,
+      io.circe.Json.fromString("fixture capture"))
 
   "Fixed selected Git stage programs" should {
     "apply the fixed capability's actual grant while the broader capability is also granted" in {

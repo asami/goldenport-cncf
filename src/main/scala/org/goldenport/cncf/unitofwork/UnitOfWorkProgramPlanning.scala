@@ -8,7 +8,7 @@ package org.goldenport.cncf.unitofwork
  *  version Oct. 27, 2026
  *  version Oct. 29, 2026
  *  version Nov. 21, 2026
- * @version Dec. 20, 2026
+ * @version Dec. 21, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cncf] enum UnitOfWorkEffectClass {
@@ -39,6 +39,9 @@ private[cncf] object UnitOfWorkOperationClassifier {
           UnitOfWorkOp.ValidationCheckExecAttempt(_, _) |
           UnitOfWorkOp.SbtExec(_, _) |
           UnitOfWorkOp.SbtExecAttempt(_, _) |
+          UnitOfWorkOp.SbtExecDurable(_, _, _, _, _) |
+          UnitOfWorkOp.ProcessCompletionLookup(_) |
+          UnitOfWorkOp.ProcessOutputRead(_, _, _) |
           UnitOfWorkOp.ScalaToolRestore(_) |
           UnitOfWorkOp.ScalaToolBind(_) |
           UnitOfWorkOp.ScalaToolBindCompilerEvidence(_, _, _) |

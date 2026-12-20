@@ -25,7 +25,7 @@ import org.scalatest.wordspec.AnyWordSpec
  * @since   Jul. 17, 2026
  *  version Jul. 30, 2026
  *  version Oct. 24, 2026
- * @version Dec. 20, 2026
+ * @version Dec. 21, 2026
  * @author  ASAMI, Tomoharu
  */
 final class LocalProcessExecutionDriverSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -47,6 +47,35 @@ final class LocalProcessExecutionDriverSpec extends AnyWordSpec with Matchers wi
   )
 
   "Local Process Execution driver" should {
+    "leave terminal acknowledgement to the durable caller without changing the native result or legacy events" in {
+      Given("a real harmless SBT-tagged process whose driver reports progress")
+      val root = _sbt_root()
+      val cleanup = new ProcessExecutionWorkArea(root)
+      val area = new ProcessExecutionWorkArea(Files.createDirectory(root.resolve("workarea")))
+      val events = new ConcurrentLinkedQueue[ProcessExecutionProgressEvent]()
+      val observer = new ProcessExecutionProgress {
+        def report(event: ProcessExecutionProgressEvent): Unit = { events.add(event); () }
+      }
+      val driver = new LocalProcessExecutionDriver(progress = observer)
+      val execution = _sbt_execution(root, SbtOperation.Compile)
+      try {
+        When("the opted-in path awaits the completed child")
+        val durable = driver.startDurableC(execution, area).flatMap(_.awaitC).toOption.get
+        Then("launch and wait events are visible and the native exit is not advertised as a sealed result")
+        durable.termination shouldBe ProcessExecutionTermination.Exited(0)
+        events.iterator().asScala.map(_.state).toVector shouldBe Vector(
+          ProcessExecutionProgressState.Launching, ProcessExecutionProgressState.Started, ProcessExecutionProgressState.Waiting)
+        driver.observeDurableSeal(execution, durable)
+        events.iterator().asScala.toVector.last.state shouldBe ProcessExecutionProgressState.Terminal
+        events.clear()
+        When("the same driver receives an ordinary SBT operation")
+        val ordinary = driver.startC(execution, area).flatMap(_.awaitC).toOption.get
+        Then("the same exit is accompanied by the unchanged legacy terminal event")
+        ordinary.termination shouldBe durable.termination
+        events.iterator().asScala.toVector.last.state shouldBe ProcessExecutionProgressState.Terminal
+      } finally { driver.close(); area.close(); cleanup.close() }
+    }
+
     "automatically cancel a generic UnitOfWork process through the runtime driver stop entry" in {
       Given("an ordinary UnitOfWork process and its runtime-owned local driver without an application cancellation callback")
       val driver = new LocalProcessExecutionDriver()
@@ -969,6 +998,8 @@ wait
         val execution = _execution(Vector("capture", bytes.toString),
           _limits(stdoutbytes = bytes, executiontimeout = 180000L))
         val driver = new LocalProcessExecutionDriver()
+        val root = _sbt_root()
+        val cleanup = new ProcessExecutionWorkArea(root)
         try {
           When("the admitted driver captures the whole process")
           val result = driver.startC(execution).flatMap(_.awaitC).toOption.get
@@ -984,8 +1015,33 @@ wait
           _text(result.stderr) shouldBe "capture complete"
           result.stderr.byteCount shouldBe 16L
           result.stderr.truncated shouldBe false
+          val owner = ProcessExecutionOwner("capture-fixture@default", "User", "fixture")
+          val id = ProcessExecutionId.parseC(java.util.UUID.randomUUID().toString).toOption
+            .getOrElse(fail("Expected a canonical fixture UUID"))
+          val provenance = ProcessExecutionProvenance(id, owner, result.safeProgramIdentity,
+            execution.definition.capability.print, "fixture", "capture", None, None,
+            io.circe.Json.fromLong(bytes))
+          val directory = root.resolve("retained")
+          val store = new ProcessExecutionCompletionStore(directory)
+          When("a fresh store reads a bounded interval within the large output")
+          store.sealC(provenance, result, execution.effectiveLimits, None).isSuccess shouldBe true
+          val reader = new ProcessExecutionCompletionStore(directory)
+          val retained = reader.lookupC(owner, id).toOption.get match {
+            case ProcessCompletionState.Completed(value) => value
+            case other => fail(s"Expected a complete retained capture: $other")
+          }
+          Then("the same 17 or 65 MiB is stored once and only the requested bytes are returned")
+          retained.stdout.retainedBytes shouldBe bytes
+          val retaineddirectory = store.recordDirectoryC(owner, id).toOption
+            .getOrElse(fail("Expected a valid completion directory"))
+          Files.size(retaineddirectory.resolve("stdout")) shouldBe bytes
+          val start = 65534
+          reader.readRangeC(owner, retained.stdout.reference, start.toLong, 7).toOption shouldBe
+            Some(ProcessOutputRange.Bytes(result.stdout.content.slice(start, start + 7)))
+          reader.readRangeC(owner, retained.stderr.reference, 0L, 32).toOption shouldBe
+            Some(ProcessOutputRange.Bytes(result.stderr.content))
           info(s"capture bytes=${bytes} stderrBytes=${result.stderr.byteCount} elapsedMillis=${result.elapsedMillis}")
-        } finally driver.close()
+        } finally { driver.close(); cleanup.close() }
       }
     }
 

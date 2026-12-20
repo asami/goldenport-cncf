@@ -6,7 +6,7 @@ import java.time.{Clock, Duration, Instant, ZonedDateTime}
 import cats.free.Free
 import cats.syntax.flatMap.*
 import cats.syntax.functor.*
-import io.circe.Json
+import io.circe.{Json, JsonObject}
 import org.goldenport.Consequence
 import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceTarget, ScalaToolWorkspaceReference, ScalaToolTarget, ScalaToolOperation, ScalaToolExecutionResult, ScalaToolExecutionAttempt, ScalaToolBspDiscoveryTarget, MetalsCodeActionsTarget, ScalafixPreviewTarget, ScalafmtPreviewTarget, ScalafmtEffectivePreviewTarget, ScalaToolApplyTarget, ScalaToolEffectReceipt, ScalaToolRestorationResult, SbtCompilerEvidence}
 import org.goldenport.ConsequenceT
@@ -142,6 +142,10 @@ import org.goldenport.cncf.processexecution.{
   ProcessExecutionResult,
   HostSourceRead, HostSourceTarget, HostSourcePayload, HostSourceReadResult,
   ResolvedProcessExecution,
+  ProcessCompletionState,
+  ProcessExecutionId,
+  ProcessOutputRange,
+  ProcessOutputReference,
   SbtExecutionAttempt,
   SbtExecutionResult,
   SbtOperation,
@@ -155,7 +159,7 @@ import org.goldenport.cncf.processexecution.{FlutterAnalyzeTarget, FlutterTestTa
  * @since   Sep. 28, 2026
  *  version Oct. 28, 2026
  *  version Nov. 20, 2026
- * @version Dec. 15, 2026
+ * @version Dec. 21, 2026
  * @author  ASAMI, Tomoharu
  */
 trait BehaviorProcessExecutionPart extends BehaviorFeaturePart { self: Behavior.Core.Holder =>
@@ -435,6 +439,24 @@ trait BehaviorProcessExecutionPart extends BehaviorFeaturePart { self: Behavior.
 
   private def _sbt_exec_attempt(target: SbtTarget, operation: SbtOperation): ExecUowM[SbtExecutionAttempt] =
     ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.SbtExecAttempt(target, operation)))
+
+  /** Opt in using an identity retained before launch. The workflow owns the single invocation and retry decisions. */
+  protected final def sbt_exec_attempt(target: SbtTarget, operation: SbtOperation,
+    executionId: ProcessExecutionId, candidateIdentity: String): ExecUowM[ProcessCompletionState] =
+    sbt_exec_attempt(target, operation, executionId, candidateIdentity, None)
+
+  /** Optional caller context is retained in terminal provenance, independent of the execution ID. */
+  protected final def sbt_exec_attempt(target: SbtTarget, operation: SbtOperation,
+    executionId: ProcessExecutionId, candidateIdentity: String,
+    callerContext: Option[JsonObject]): ExecUowM[ProcessCompletionState] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.SbtExecDurable(target, operation, executionId, candidateIdentity, callerContext)))
+
+  protected final def process_completion(executionId: ProcessExecutionId): ExecUowM[ProcessCompletionState] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ProcessCompletionLookup(executionId)))
+
+  protected final def process_output_range(reference: ProcessOutputReference, offset: Long,
+    length: Int): ExecUowM[ProcessOutputRange] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ProcessOutputRead(reference, offset, length)))
 
   /** Resolves a provider's logical request through the runtime-owned admission service before
     * creating the resolved-only UnitOfWork operation.

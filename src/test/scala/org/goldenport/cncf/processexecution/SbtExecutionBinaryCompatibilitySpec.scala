@@ -11,7 +11,7 @@ import org.scalatest.wordspec.AnyWordSpec
 /** Preliminary legacy JVM guards using synthetic receipts; no command or old CAR is executed.
  * @since   Nov.  7, 2026
  *  version Nov. 12, 2026
- * @version Dec. 14, 2026
+ * @version Dec. 21, 2026
  */
 final class SbtExecutionBinaryCompatibilitySpec extends AnyWordSpec with Matchers with GivenWhenThen {
   private val _workspace = WorkspaceId.parseC("abi-project").toOption.get
@@ -54,6 +54,20 @@ final class SbtExecutionBinaryCompatibilitySpec extends AnyWordSpec with Matcher
   )
 
   "Opted-in compiler evidence compatibility" should {
+    "keep the original typed SBT JVM entry points separate from the new completion operations" in {
+      Given("the previous one-argument interpreter constructor and typed SBT operation shapes")
+      val interpreter = classOf[org.goldenport.cncf.unitofwork.UnitOfWorkInterpreter]
+      val uow = classOf[org.goldenport.cncf.unitofwork.UnitOfWork]
+      val descriptor = Vector(classOf[SbtTarget], classOf[SbtOperation])
+      When("the legacy JVM descriptors are inspected")
+      Then("the interpreter and both old typed operations still expose their original constructors")
+      interpreter.getConstructors.exists(_.getParameterTypes.toVector == Vector(uow)) shouldBe true
+      Vector(classOf[org.goldenport.cncf.unitofwork.UnitOfWorkOp.SbtExec],
+        classOf[org.goldenport.cncf.unitofwork.UnitOfWorkOp.SbtExecAttempt]).foreach { value =>
+        value.getConstructors.exists(_.getParameterTypes.toVector == descriptor) shouldBe true
+      }
+    }
+
     "retain the observation version without changing the evidence constructor" in {
       val process = _process(ProcessExecutionTermination.Exited(1))
       val legacy = SbtCompilerEvidence(SbtCompilerEvidenceDisposition.Missing, "historical", _workspace.print,

@@ -1,6 +1,7 @@
 package org.goldenport.cncf.unitofwork
 
 import java.nio.file.Path
+import io.circe.JsonObject
 import org.goldenport.http.HttpResponse
 import org.goldenport.id.UniversalId
 import org.goldenport.process.{ShellCommand, ShellCommandResult}
@@ -21,6 +22,7 @@ import org.goldenport.cncf.blob.{
 }
 import org.goldenport.cncf.embedded.{EmbeddedDataStore, EmbeddedStatement, EmbeddedUpdateResult}
 import org.goldenport.cncf.processexecution.{GitExecutionResult, GitOperation, GitTarget, ProcessExecutionResult, ResolvedProcessExecution, SbtCompilerEvidence, SbtExecutionAttempt, SbtExecutionResult, SbtOperation, SbtTarget}
+import org.goldenport.cncf.processexecution.{ProcessCompletionState, ProcessExecutionId, ProcessOutputRange, ProcessOutputReference}
 import org.goldenport.cncf.processexecution.{ValidationCheckExecutionAttempt, ValidationCheckExecutionResult, ValidationCheckOperation, ValidationCheckTarget}
 import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceTarget, ScalaToolWorkspaceReference, ScalaToolTarget, ScalaToolOperation, ScalaToolExecutionResult, ScalaToolExecutionAttempt, ScalaToolEffectReceipt, ScalaToolRestorationResult}
 import org.goldenport.cncf.processexecution.{FlutterTarget, FlutterOperation, FlutterExecutionResult, FlutterExecutionAttempt}
@@ -51,7 +53,7 @@ import org.goldenport.cncf.resource.{ResourceTreeSelection, ResourceTreeQueryLim
  *  version Oct. 27, 2026
  *  version Oct. 29, 2026
  *  version Nov. 21, 2026
- * @version Dec. 20, 2026
+ * @version Dec. 21, 2026
  * @author  ASAMI, Tomoharu
  */
 sealed trait UnitOfWorkOp[A]
@@ -190,6 +192,12 @@ object UnitOfWorkOp {
     target: SbtTarget,
     operation: SbtOperation
   ) extends UnitOfWorkOp[SbtExecutionAttempt]
+
+  final case class SbtExecDurable(target: SbtTarget, operation: SbtOperation, executionId: ProcessExecutionId,
+    candidateIdentity: String, callerContext: Option[JsonObject] = None) extends UnitOfWorkOp[ProcessCompletionState]
+  final case class ProcessCompletionLookup(executionId: ProcessExecutionId) extends UnitOfWorkOp[ProcessCompletionState]
+  final case class ProcessOutputRead(reference: ProcessOutputReference, offset: Long, length: Int)
+    extends UnitOfWorkOp[ProcessOutputRange]
 
   final case class ScalaToolRestore(receipt: ScalaToolEffectReceipt) extends UnitOfWorkOp[ScalaToolRestorationResult]
   final case class ScalaToolBind(target: ScalaToolWorkspaceTarget) extends UnitOfWorkOp[ScalaToolWorkspaceReference]

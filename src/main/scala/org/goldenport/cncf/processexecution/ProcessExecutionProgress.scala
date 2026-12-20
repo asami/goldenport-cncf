@@ -6,7 +6,8 @@ import org.goldenport.cncf.workspace.WorkspaceId
 
 /*
  * @since   Oct. 20, 2026
- * @version Nov. 12, 2026
+ *  version Nov. 12, 2026
+ * @version Dec. 21, 2026
  * @author  ASAMI, Tomoharu
  */
 enum ProcessExecutionProgressState {
@@ -42,6 +43,32 @@ object ProcessExecutionProgress {
     def report(event: ProcessExecutionProgressEvent): Unit =
       System.err.println(jsonLine(event))
   }
+
+  /** The durable route acknowledges completion through the sealed typed result.
+    * A pre-seal driver event may describe progress or uncertainty only.
+    */
+  private[processexecution] def beforeDurableSeal(observer: ProcessExecutionProgress): ProcessExecutionProgress =
+    new ProcessExecutionProgress {
+      def report(event: ProcessExecutionProgressEvent): Unit =
+        if (event.state != ProcessExecutionProgressState.Terminal) observer.report(event)
+    }
+
+  private[processexecution] def observeDurableSeal(observer: ProcessExecutionProgress,
+    execution: ResolvedProcessExecution, result: ProcessExecutionResult): Unit =
+    try {
+      val termination = result.termination
+      if (termination != ProcessExecutionTermination.TerminationUnconfirmed &&
+          termination != ProcessExecutionTermination.LaunchFailed)
+        execution.definition._sbt_metadata.foreach { metadata =>
+          val exit = termination match {
+            case ProcessExecutionTermination.Exited(code) => Some(code)
+            case _ => None
+          }
+          observer.report(ProcessExecutionProgressEvent(metadata.operation, metadata.binding.workspaceId,
+            result.safeProgramIdentity, ProcessExecutionProgressState.Terminal, termination = Some(termination),
+            exitCode = exit, elapsedMillis = Some(result.elapsedMillis)))
+        }
+    } catch { case NonFatal(_) => () }
 
   private[processexecution] def jsonLine(event: ProcessExecutionProgressEvent): String = {
     val fields = Vector(

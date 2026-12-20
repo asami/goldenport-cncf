@@ -1,19 +1,22 @@
 package org.goldenport.cncf.action
 
 import java.nio.charset.StandardCharsets.UTF_8
-import java.nio.file.{Files, Path, Paths}
-import java.util.Comparator
+import java.nio.file.{Files, Path, Paths, StandardOpenOption}
+import java.nio.file.attribute.PosixFilePermissions
+import java.util.{Comparator, HexFormat, Locale, UUID}
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
 import cats.syntax.all.*
+import io.circe.{Json, JsonObject}
 import org.goldenport.{Conclusion, Consequence}
 import org.goldenport.configuration.{Configuration, ConfigurationTrace, ConfigurationValue, ResolvedConfiguration}
 import org.goldenport.observation.Descriptor
 import org.goldenport.cncf.component.{Component, ComponentId, ComponentInstanceId, ComponentOrigin}
-import org.goldenport.cncf.context.{ExecutionContext, GlobalContext, ScopeContext, ScopeKind}
+import org.goldenport.cncf.context.{ExecutionContext, GlobalContext, Principal, PrincipalId, ScopeContext, ScopeKind, SecurityContext, SubjectKind}
 import org.goldenport.cncf.config.ResolvedParameters
 import org.goldenport.cncf.effect.ExternalEffectKind
 import org.goldenport.cncf.processexecution.*
+import org.goldenport.cncf.security.SecurityAuthenticationProvenance
 import org.goldenport.cncf.unitofwork.{UnitOfWork, UnitOfWorkEffectClass, UnitOfWorkInterpreter, UnitOfWorkOp, UnitOfWorkProgramRecorder, UnitOfWorkProgramStubProvider}
 import org.goldenport.cncf.workarea.{FileWorkArea, WorkArea, WorkAreaGroup, WorkAreaId, WorkAreaSpace}
 import org.goldenport.cncf.workspace.*
@@ -27,7 +30,7 @@ import org.scalatest.wordspec.AnyWordSpec
  * @since   Oct. 15, 2026
  *  version Oct. 24, 2026
  *  version Nov. 22, 2026
- * @version Dec. 12, 2026
+ * @version Dec. 21, 2026
  * @author  ASAMI, Tomoharu
  */
 final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -43,6 +46,513 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
     Some(5000L), Some(5000L), Some(100L), Some(65536L), Some(65536L), Some(65536L),
     Some(16L), Some(65536L), Some(16L), Some(65536L), Some(65536L)
   )
+
+  "Durable typed SBT completion" should {
+    "retain typed evidence across a lost acknowledgement and a restart without execution configuration" in {
+      Given("an admitted TestOnly operation and its retained execution identity")
+      val classes = Vector("org.example.SelectedSpec")
+      val stderr = "independent diagnostic".getBytes(UTF_8).toVector
+      val native = _selection_process(classes).copy(safeProgramIdentity = _test_only_capability.print,
+        stderr = ProcessExecutionCapture(stderr, stderr.size.toLong, truncated = false))
+      val fixture = _fixture(native, testclasses = classes)
+      val location = fixture.root.resolve("retained")
+      val first = new UnitOfWork(_authenticated_context(fixture.context))
+      val uuid = "a1b2c3d4-e5f6-4789-abcd-0123456789ab"
+      val id = ProcessExecutionId.parseC(uuid).toOption.getOrElse(fail("Expected a canonical execution UUID"))
+      val callercontext = JsonObject("session" -> Json.fromString("phase-17/checks"),
+        "step" -> Json.fromString("compile"), "attempt" -> Json.fromInt(1))
+      val nohost = _context(None, None, fixture.profile, _owner, driverinstalled = false)
+      val restarted = new UnitOfWork(_authenticated_context(nohost))
+      val otherowner = _context(None, None, fixture.profile, ComponentId("org.goldenport.spec.Other"),
+        driverinstalled = false)
+      val unrelated = new UnitOfWork(_authenticated_context(otherowner))
+      try {
+        val interpreter = new UnitOfWorkInterpreter(first, Some(new ProcessExecutionCompletionStore(location)))
+        val behavior = new SbtDslBehavior(Behavior.Core(first.executionContext, None, None))
+        interpreter.interpret(UnitOfWorkOp.ProcessCompletionLookup(id)).toOption shouldBe Some(ProcessCompletionState.Absent)
+        When("the UoW fails after sealing but before it acknowledges the result")
+        interpreter.run(behavior.failAfterDurable(fixture.target, SbtOperation.TestOnly, id, "candidate-1", Some(callercontext)))
+          .isFaillure shouldBe true
+        val ownerkey = HexFormat.of().formatHex(Vector(ComponentInstanceId.default(_owner).canonicalKey,
+          "User", "completion-local-user").mkString("\u0000").getBytes(UTF_8))
+        Using.resource(Files.list(location)) { entries =>
+          entries.iterator().asScala.map(_.getFileName.toString).toVector shouldBe Vector(ownerkey)
+        }
+        val ownerdirectory = location.resolve(ownerkey)
+        Using.resource(Files.list(ownerdirectory)) { entries =>
+          entries.iterator().asScala.map(_.getFileName.toString).toVector shouldBe Vector(uuid)
+        }
+        val directory = ownerdirectory.resolve(uuid)
+        Using.resource(Files.list(directory)) { entries =>
+          entries.iterator().asScala.map(_.getFileName.toString).toVector.sorted shouldBe
+            Vector("stderr", "stdout", "terminal.json")
+        }
+        val terminal = io.circe.parser.parse(Files.readString(directory.resolve("terminal.json")))
+          .fold(error => fail(error.message), identity).hcursor.downField("terminal").downField("provenance")
+        terminal.get[String]("executionId").toOption shouldBe Some(uuid)
+        terminal.get[JsonObject]("callerContext").toOption shouldBe Some(callercontext)
+        first.dispose()
+        _close(fixture.root.resolve("checkout"))
+        Then("authorized lookup reads the original typed metadata and bounded streams in a fresh UoW")
+        val reader = new UnitOfWorkInterpreter(restarted, Some(new ProcessExecutionCompletionStore(location)))
+        val reading = new SbtDslBehavior(Behavior.Core(restarted.executionContext, None, None))
+        val completed = reader.interpret(UnitOfWorkOp.ProcessCompletionLookup(id)).toOption.get match {
+          case ProcessCompletionState.Completed(value) => value
+          case other => fail(s"Unexpected completion: $other")
+        }
+        reader.interpret(UnitOfWorkOp.ProcessCompletionLookup(id)).toOption shouldBe
+          Some(ProcessCompletionState.Completed(completed))
+        completed.provenance.executionId shouldBe id
+        completed.provenance.candidateIdentity shouldBe Some("candidate-1")
+        completed.provenance.callerContext shouldBe Some(callercontext)
+        completed.provenance.workspace.map(_.identity) shouldBe Some(fixture.target.workspaceId.print)
+        completed.provenance.target shouldBe SbtCompletionEvidence.targetIdentity(fixture.target)
+        completed.provenance.operation shouldBe SbtOperation.TestOnly.toString
+        completed.provenance.programIdentity shouldBe _test_only_capability.print
+        completed.termination shouldBe native.termination
+        val typed = SbtCompletionEvidence.fromC(completed).toOption.get
+        typed.outcome shouldBe SbtExecutionOutcome.Succeeded
+        typed.testSelection shouldBe Some(SbtTestSelectionResult.Verified(classes, 1, 7L))
+        reader.run(reading.outputRange(completed.stderr.reference, 1L, 5)).toOption shouldBe
+          Some(ProcessOutputRange.Bytes(stderr.slice(1, 6)))
+        val unauthorized = new UnitOfWorkInterpreter(unrelated, Some(new ProcessExecutionCompletionStore(location)))
+        unauthorized.interpret(UnitOfWorkOp.ProcessCompletionLookup(id)).toOption shouldBe Some(ProcessCompletionState.Absent)
+        unauthorized.interpret(UnitOfWorkOp.ProcessOutputRead(completed.stderr.reference, 0L, 1)).isFaillure shouldBe true
+        fixture.profile.driver.executions.size shouldBe 1
+      } finally { first.dispose(); restarted.dispose(); unrelated.dispose(); _close(fixture.root) }
+    }
+
+    "reject noncanonical IDs and inputs too large for the completion layout" in {
+      Given("a registered Compile driver with authenticated callers")
+      val fixture = _fixture(_result(ProcessExecutionTermination.Exited(0)))
+      val root = fixture.root.resolve("retained")
+      val store = new ProcessExecutionCompletionStore(root)
+      val longowner = new UnitOfWork(_authenticated_context(fixture.context, "é" * 100))
+      val caller = new UnitOfWork(_authenticated_context(fixture.context))
+      val id = _execution_id()
+      val operation = UnitOfWorkOp.SbtExecDurable(fixture.target, SbtOperation.Compile, id, "candidate")
+      try {
+        When("the ID or owner and caller metadata exceed the accepted form")
+        val uppercase = "a1b2c3d4-e5f6-4789-abcd-0123456789ab".toUpperCase(Locale.ROOT)
+        Vector("phase-17:check:1", uppercase, "1-1-1-1-1", s" ${id.value}", "../unrelated").foreach { value =>
+          ProcessExecutionId.parseC(value).isFaillure shouldBe true
+        }
+        val wrongowner = new UnitOfWorkInterpreter(longowner, Some(store))
+        wrongowner.interpret(operation).isFaillure shouldBe true
+        wrongowner.interpret(UnitOfWorkOp.ProcessCompletionLookup(id)).isFaillure shouldBe true
+        val context = JsonObject("value" -> Json.fromString("é" * 8192))
+        val interpreter = new UnitOfWorkInterpreter(caller, Some(store))
+        interpreter.interpret(operation.copy(callerContext = Some(context))).isFaillure shouldBe true
+        Then("no process starts and no storage is created")
+        fixture.profile.driver.executions shouldBe empty
+        Files.exists(root) shouldBe false
+      } finally { caller.dispose(); longowner.dispose(); _close(fixture.root) }
+    }
+
+    "scope completion and range reads to authenticated principals of the same component" in {
+      Given("one component with trusted local, provider-authenticated and unauthenticated callers")
+      val native = _result(ProcessExecutionTermination.Exited(0)).copy(safeProgramIdentity = _compile_capability.print,
+        stdout = ProcessExecutionCapture(Vector[Byte](1, 2), 2L, truncated = false))
+      val fixture = _fixture(native)
+      val local = _authenticated_context(fixture.context)
+      val casevariant = _authenticated_context(fixture.context, "Completion-local-user")
+      val service = _authenticated_context(fixture.context, "completion-service", SubjectKind.Service)
+      val anonymous = ExecutionContext.withSecurityContext(fixture.context,
+        ExecutionContext.create(SecurityContext.Privilege.Anonymous).security)
+        .withScope(fixture.context.scope)
+      val asserted = ExecutionContext.withSecurityContext(fixture.context, local.security.copy())
+        .withScope(fixture.context.scope)
+      val root = fixture.root.resolve("retained")
+      val uows = Vector(local, service, casevariant, anonymous, fixture.context, asserted).map(new UnitOfWork(_))
+      val interpreters = uows.map(new UnitOfWorkInterpreter(_, Some(new ProcessExecutionCompletionStore(root))))
+      val id = _execution_id()
+      val operation = UnitOfWorkOp.SbtExecDurable(fixture.target, SbtOperation.Compile, id, "candidate")
+      val lookup = UnitOfWorkOp.ProcessCompletionLookup(id)
+      try {
+        When("the authenticated local user invokes the operation")
+        val result = interpreters(0).interpret(operation).toOption.get match {
+          case ProcessCompletionState.Completed(value) => value
+          case other => fail(s"Expected an authenticated completion: $other")
+        }
+        val output = UnitOfWorkOp.ProcessOutputRead(result.stderr.reference, 0L, 1)
+        Then("the service cannot access the local user's record, even with the same component grants")
+        interpreters(1).interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Absent)
+        interpreters(1).interpret(output).isFaillure shouldBe true
+        interpreters(2).interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Absent)
+        interpreters(2).interpret(output).isFaillure shouldBe true
+        And("anonymous, default and asserted identities cannot launch, look up or read")
+        interpreters.drop(3).foreach { interpreter =>
+          interpreter.interpret(operation).isFaillure shouldBe true
+          interpreter.interpret(lookup).isFaillure shouldBe true
+          interpreter.interpret(output).isFaillure shouldBe true
+        }
+        fixture.profile.driver.executions.size shouldBe 1
+        When("the authenticated service uses its own namespace")
+        val completion = interpreters(1).interpret(operation).toOption.get match {
+          case value: ProcessCompletionState.Completed => value
+          case other => fail(s"Expected an authenticated service completion: $other")
+        }
+        Then("both principals can recover their own result")
+        completion.completion.provenance.owner.principal shouldBe "completion-service"
+        interpreters(1).interpret(lookup).toOption shouldBe Some(completion)
+        interpreters(0).interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Completed(result))
+        fixture.profile.driver.executions.size shouldBe 2
+      } finally { uows.foreach(_.dispose()); _close(fixture.root) }
+    }
+
+    "read compiler evidence and original selection independently of current launch grants" in {
+      Given("a terminal Compile with compiler evidence requested")
+      val emptycapture = ProcessExecutionCapture(Vector.empty, 0L, truncated = false)
+      val native = ProcessExecutionResult(ProcessExecutionTermination.Exited(1), emptycapture, emptycapture,
+        Vector.empty, 17L, _compile_capability.print)
+      val fixture = _fixture(native)
+      val denied = _fixture(native, capabilitygranted = false)
+      val store = new ProcessExecutionCompletionStore(fixture.root.resolve("retained"))
+      val writer = new UnitOfWork(_authenticated_context(fixture.context))
+      val reader = new UnitOfWork(_authenticated_context(denied.context))
+      val executor = new UnitOfWorkInterpreter(writer, Some(store))
+      val lookup = new UnitOfWorkInterpreter(reader, Some(store))
+      val id = _execution_id()
+      val target = fixture.target.copy(compilerEvidenceRequested = true)
+      val operation = UnitOfWorkOp.SbtExecDurable(target, SbtOperation.Compile, id, "candidate-1")
+      try {
+        val observed = executor.interpret(operation).toOption.get match {
+          case complete: ProcessCompletionState.Completed => complete
+          case other => fail(s"Unexpected completion: $other")
+        }
+        When("the original checkout has been removed and the caller has no current Compile grant")
+        _close(fixture.root.resolve("checkout"))
+        val unavailable = operation.copy(executionId = _execution_id())
+        lookup.interpret(unavailable).isFaillure shouldBe true
+        Then("lookup still retains the actual original operation, candidate, physical root, target and evidence")
+        lookup.interpret(UnitOfWorkOp.ProcessCompletionLookup(id)).toOption shouldBe Some(observed)
+        observed.completion.provenance.operation shouldBe SbtOperation.Compile.toString
+        observed.completion.provenance.workspace.map(value => Path.of(value.root).getFileName.toString) shouldBe Some("checkout")
+        observed.completion.provenance.candidateIdentity shouldBe Some("candidate-1")
+        observed.completion.provenance.target shouldBe SbtCompletionEvidence.targetIdentity(target)
+        SbtCompletionEvidence.fromC(observed.completion).toOption.get.compilerEvidence.map(_.disposition) shouldBe
+          Some(SbtCompilerEvidenceDisposition.Missing)
+        fixture.profile.driver.executions.size shouldBe 1
+        denied.profile.driver.executions shouldBe empty
+      } finally { writer.dispose(); reader.dispose(); _close(fixture.root); _close(denied.root) }
+    }
+
+    "store each large output once and read bounded ranges" in {
+      Given("admitted Compile operations with deterministic 17 and 65 MiB binary stdout")
+      Vector(17, 65).foreach { size =>
+        val length = size * 1024 * 1024
+        val stdout = Vector.fill[Byte](length)(19)
+        val stderr = Vector[Byte](3, -12, 100)
+        val process = ProcessExecutionResult(ProcessExecutionTermination.Exited(0),
+          ProcessExecutionCapture(stdout, length.toLong, truncated = false),
+          ProcessExecutionCapture(stderr, stderr.size.toLong, truncated = false),
+          Vector.empty, 17L, _compile_capability.print)
+        val limits = _limits.copy(stdoutBytes = Some(256L * 1024L * 1024L))
+        val fixture = _fixture(process, limits = limits)
+        val root = fixture.root.resolve("retained")
+        val first = new UnitOfWork(_authenticated_context(fixture.context))
+        val second = new UnitOfWork(_authenticated_context(fixture.context))
+        try {
+          val id = _execution_id()
+          val interpreter = new UnitOfWorkInterpreter(first, Some(new ProcessExecutionCompletionStore(root)))
+          interpreter.interpret(UnitOfWorkOp.SbtExecDurable(fixture.target, SbtOperation.Compile, id, "candidate"))
+            .toOption.get shouldBe a[ProcessCompletionState.Completed]
+          fixture.profile.driver.executions.head.effectiveLimits.stdoutBytes shouldBe Some(128L * 1024L * 1024L)
+          first.dispose()
+          When("a fresh interpreter reads two streams independently and checks the durable output ceiling")
+          val reader = new UnitOfWorkInterpreter(second, Some(new ProcessExecutionCompletionStore(root)))
+          val result = reader.interpret(UnitOfWorkOp.ProcessCompletionLookup(id)).toOption.get match {
+            case ProcessCompletionState.Completed(value) => value
+            case other => fail(s"Expected a durable completion: $other")
+          }
+          Then("only the selected bytes are returned and an overlarge request is refused")
+          result.stdout.retainedBytes shouldBe length.toLong
+          reader.interpret(UnitOfWorkOp.ProcessOutputRead(result.stdout.reference, 65534L, 7)).toOption shouldBe
+            Some(ProcessOutputRange.Bytes(Vector.fill[Byte](7)(19)))
+          reader.interpret(UnitOfWorkOp.ProcessOutputRead(result.stderr.reference, 1L, 2)).toOption shouldBe
+            Some(ProcessOutputRange.Bytes(stderr.drop(1)))
+          reader.interpret(UnitOfWorkOp.ProcessOutputRead(result.stdout.reference, 0L, ProcessOutputRange.maximumBytes + 1))
+            .isFaillure shouldBe true
+          val retained = Using.resource(Files.walk(root)) { entries =>
+            entries.iterator().asScala.filter(_.getFileName.toString == "stdout").toVector
+          }
+          retained.map(path => Files.size(path)) shouldBe Vector(length.toLong)
+          fixture.profile.driver.executions.size shouldBe 1
+        } finally { first.dispose(); second.dispose(); _close(fixture.root) }
+      }
+    }
+
+    "retain incomplete process facts without reporting a successful completion" in {
+      Given("one process with unconfirmed termination and one with truncated stdout")
+      val outcomes = Vector(ProcessExecutionTermination.TerminationUnconfirmed,
+        ProcessExecutionTermination.OutputLimitExceeded(ProcessExecutionStream.Stdout))
+      outcomes.foreach { termination =>
+        val native = _result(termination).copy(safeProgramIdentity = _compile_capability.print)
+        val fixture = _fixture(native)
+        val root = fixture.root.resolve("retained")
+        val uow = new UnitOfWork(_authenticated_context(fixture.context))
+        val interpreter = new UnitOfWorkInterpreter(uow, Some(new ProcessExecutionCompletionStore(root)))
+        val id = _execution_id()
+        val operation = UnitOfWorkOp.SbtExecDurable(fixture.target, SbtOperation.Compile, id, "candidate")
+        try {
+          When("the ordinary typed UoW retains the available process facts")
+          val status = interpreter.interpret(operation).toOption.get
+          Then("lookup preserves the disposition without presenting a passing completion")
+          status match {
+            case ProcessCompletionState.Unconfirmed(value) => value.termination shouldBe termination
+            case ProcessCompletionState.Partial(Some(value)) => value.termination shouldBe termination
+            case other => fail(s"Expected incomplete process evidence: $other")
+          }
+          interpreter.interpret(UnitOfWorkOp.ProcessCompletionLookup(id)).toOption shouldBe Some(status)
+          fixture.profile.driver.executions.size shouldBe 1
+        } finally { uow.dispose(); _close(fixture.root) }
+      }
+    }
+
+    "withhold completion when process output contradicts its admitted limit" in {
+      Given("a fake process completion with an over-budget capture")
+      val native = _result(ProcessExecutionTermination.Exited(1)).copy(safeProgramIdentity = _compile_capability.print)
+      val fixture = _fixture(native, limits = _limits.copy(stdoutBytes = Some(1L)))
+      val store = new ProcessExecutionCompletionStore(fixture.root.resolve("retained"))
+      val uow = new UnitOfWork(_authenticated_context(fixture.context))
+      val interpreter = new UnitOfWorkInterpreter(uow, Some(store))
+      val id = _execution_id()
+      val operation = UnitOfWorkOp.SbtExecDurable(fixture.target, SbtOperation.Compile, id, "candidate")
+      try {
+        When("the admitted driver returns a contradictory capture")
+        interpreter.interpret(operation).isFaillure shouldBe true
+        Then("the invalid capture creates no terminal result and lookup does not start the driver")
+        interpreter.interpret(UnitOfWorkOp.ProcessCompletionLookup(id)).toOption shouldBe Some(ProcessCompletionState.Absent)
+        fixture.profile.driver.executions.size shouldBe 1
+      } finally { uow.dispose(); _close(fixture.root) }
+    }
+
+    "withhold the terminal record if the second managed stream cannot be written" in {
+      val stdout = ProcessExecutionCapture(Vector[Byte](1, 2), 2L, truncated = false)
+      val native = _result(ProcessExecutionTermination.Exited(0)).copy(safeProgramIdentity = _compile_capability.print,
+        stdout = stdout)
+      val fixture = _fixture(native)
+      val context = _authenticated_context(fixture.context)
+      val uow = new UnitOfWork(context)
+      val store = new ProcessExecutionCompletionStore(fixture.root.resolve("retained"))
+      val interpreter = new UnitOfWorkInterpreter(uow, Some(store))
+      val id = _execution_id()
+      val owner = ProcessExecutionCompletionStore.ownerC(context).toOption.get
+      val directory = _record_directory(store, owner, id)
+      val mode = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
+      try {
+        val lookup = UnitOfWorkOp.ProcessCompletionLookup(id)
+        Files.createDirectories(directory, mode)
+        interpreter.interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Unfinished)
+        Files.createDirectory(directory.resolve("stderr"), mode)
+        interpreter.interpret(UnitOfWorkOp.SbtExecDurable(fixture.target, SbtOperation.Compile, id, "candidate"))
+          .isFaillure shouldBe true
+        Files.readAllBytes(directory.resolve("stdout")).toVector shouldBe stdout.content
+        Files.exists(directory.resolve("terminal.json")) shouldBe false
+        Files.delete(directory.resolve("stderr"))
+        interpreter.interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Partial(None))
+        fixture.profile.driver.executions.size shouldBe 1
+      } finally { uow.dispose(); _close(fixture.root) }
+    }
+
+    "reject retained zero-exit outcomes that contradict TestOnly or ADMISSION evidence" in {
+      Given("complete managed captures for a successful TestOnly and an empty ADMISSION")
+      val testonly = _selection_process(Vector("org.example.SelectedSpec"))
+        .copy(safeProgramIdentity = _test_only_capability.print)
+      val bytes = "CNCF-ADMISSION-V1 empty".getBytes(UTF_8).toVector
+      val admission = testonly.copy(safeProgramIdentity = _test_capability.print,
+        stdout = ProcessExecutionCapture(bytes, bytes.size.toLong, truncated = false))
+      val rejected = Json.obj("verified" -> Json.Null,
+        "rejected" -> Json.fromString(SbtTestSelectionFailure.SuiteMismatch.toString))
+      val emptyverified = Json.obj("verified" ->
+        Json.obj("classes" -> Json.arr(), "suites" -> Json.fromInt(0), "tests" -> Json.fromInt(0)),
+        "rejected" -> Json.Null)
+      val emptyadmission = Json.obj("selected" -> Json.arr(), "disposition" -> Json.Null)
+      def _mark_succeeded_(obj: JsonObject): JsonObject =
+        obj.add("outcome", Json.fromString("succeeded")).add("reason", Json.Null)
+      val testonlychanges: Vector[JsonObject => JsonObject] = Vector(
+        _.add("testSelection", Json.Null),
+        _.add("testSelection", rejected),
+        _.add("testSelection", emptyverified))
+      val admissionchanges: Vector[JsonObject => JsonObject] = Vector(
+        _mark_succeeded_,
+        payload => _mark_succeeded_(payload).add("admission", emptyadmission))
+      val cases = Vector(
+        (testonly, SbtOperation.TestOnly, SbtTestScope.Full, SbtExecutionOutcome.Succeeded, testonlychanges),
+        (admission, SbtOperation.Test, SbtTestScope.Admission,
+          SbtExecutionOutcome.UnverifiedTests(SbtTestSelectionFailure.ZeroTests), admissionchanges))
+
+      cases.foreach { case (native, operation, scope, outcome, changes) =>
+        val fixture = _fixture(native)
+        val context = _authenticated_context(fixture.context)
+        val writer = new UnitOfWork(context)
+        val reader = new UnitOfWork(context)
+        val store = new ProcessExecutionCompletionStore(fixture.root.resolve("retained"))
+        val producer = new UnitOfWorkInterpreter(writer, Some(store))
+        val consumer = new UnitOfWorkInterpreter(reader, Some(store))
+        val id = _execution_id()
+        val lookup = UnitOfWorkOp.ProcessCompletionLookup(id)
+        try {
+          val completed = producer.interpret(UnitOfWorkOp.SbtExecDurable(
+            fixture.target.copy(testScope = scope), operation, id, "candidate")).toOption match {
+            case Some(ProcessCompletionState.Completed(value)) => value
+            case other => fail(s"Unexpected completion: $other")
+          }
+          val owner = ProcessExecutionCompletionStore.ownerC(context).toOption
+            .getOrElse(fail("Could not resolve the fixture owner"))
+          val record = _record_directory(store, owner, id).resolve("terminal.json")
+          val body = io.circe.parser.parse(Files.readString(record)).fold(error => fail(error.message), identity)
+          val range = UnitOfWorkOp.ProcessOutputRead(completed.stdout.reference, 0L, 1)
+          SbtCompletionEvidence.fromC(completed).toOption.map(_.outcome) shouldBe Some(outcome)
+          consumer.interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Completed(completed))
+
+          When("only the sealed test selection or outcome fields are changed")
+          Then("the authorized reader classifies the contradictory record as corrupt without launching SBT")
+          changes.foreach { change =>
+            val changed = body.hcursor.downField("terminal").downField("evidence").downField("payload")
+              .withFocus(_.mapObject(change)).top.getOrElse(fail("Could not update the stored evidence payload"))
+            Files.writeString(record, changed.noSpaces)
+            consumer.interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Corrupt)
+            consumer.interpret(range).toOption shouldBe Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Corrupt))
+          }
+          fixture.profile.driver.executions.size shouldBe 1
+        } finally { writer.dispose(); reader.dispose(); _close(fixture.root) }
+      }
+    }
+
+    "reject retained Verified counts that contradict the original TestOnly target or observation" in {
+      Given("one exact scenario and a separate estimated selection with only partial suite headings")
+      val suite = "org.example.SelectedSpec"
+      val other = "org.example.OtherSpec"
+      val scenario = SbtScenarioSelection(suite, "selected case")
+      val estimate = SbtValidationEstimate("two selected leaves", "source-1",
+        Vector(suite, other).map(name => SbtValidationEstimate.Leaf(name, "selected case", 1000000000L, true)),
+        SbtValidationEstimate.Preparation(0, 0, 0, 0), BigDecimal("1.5"))
+      val cases = Vector(
+        (Vector(suite), Some(scenario), None, 1, SbtSuiteNameConfirmation.Complete),
+        (Vector(suite, other), None, Some(estimate), 2, SbtSuiteNameConfirmation.Partial))
+
+      def _payload_(body: Json): io.circe.ACursor =
+        body.hcursor.downField("terminal").downField("evidence").downField("payload")
+
+      def _change_(cursor: io.circe.ACursor, fields: (String, Json)*): Json =
+        cursor.withFocus(_.mapObject(obj => fields.foldLeft(obj) { case (value, (name, field)) =>
+          value.add(name, field)
+        })).top.getOrElse(fail("Could not update the stored evidence payload"))
+
+      cases.foreach { case (classes, selected, inventory, count, confirmation) =>
+        val native = _selection_process(classes, count, Some(Vector(suite)))
+          .copy(safeProgramIdentity = _test_only_capability.print)
+        val fixture = _fixture(native, testclasses = classes)
+        val context = _authenticated_context(fixture.context)
+        val writer = new UnitOfWork(context)
+        val reader = new UnitOfWork(context)
+        val store = new ProcessExecutionCompletionStore(fixture.root.resolve("retained"))
+        val producer = new UnitOfWorkInterpreter(writer, Some(store))
+        val consumer = new UnitOfWorkInterpreter(reader, Some(store))
+        val id = _execution_id()
+        val lookup = UnitOfWorkOp.ProcessCompletionLookup(id)
+        try {
+          val target = fixture.target.copy(scenario = selected, validationEstimate = inventory)
+          val completed = producer.interpret(UnitOfWorkOp.SbtExecDurable(
+            target, SbtOperation.TestOnly, id, "candidate")).toOption match {
+            case Some(ProcessCompletionState.Completed(value)) => value
+            case other => fail(s"Unexpected completion: $other")
+          }
+          val owner = ProcessExecutionCompletionStore.ownerC(context).toOption
+            .getOrElse(fail("Could not resolve the fixture owner"))
+          val record = _record_directory(store, owner, id).resolve("terminal.json")
+          val body = io.circe.parser.parse(Files.readString(record)).fold(error => fail(error.message), identity)
+          val range = UnitOfWorkOp.ProcessOutputRead(completed.stdout.reference, 0L, 1)
+          SbtCompletionEvidence.fromC(completed).toOption.flatMap(_.testObservation.map(_.nameConfirmation)) shouldBe
+            Some(confirmation)
+          consumer.interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Completed(completed))
+          consumer.interpret(range).toOption shouldBe Some(ProcessOutputRange.Bytes(native.stdout.content.take(1)))
+
+          When("the recorded counts disagree with the original request or the observation")
+          val verified = _payload_(body).downField("testSelection").downField("verified")
+          val observed = _payload_(body).downField("testObservation")
+          val highercount = Json.fromInt(count + 1)
+          val changedselection = _change_(verified, "tests" -> highercount)
+          val matchingchangedobservation = _change_(_payload_(changedselection).downField("testObservation"),
+            "testsRun" -> highercount, "succeeded" -> highercount)
+          val observationchanges = Vector("testsRun", "succeeded", "completedSuites",
+            "abortedSuites", "failed", "canceled").map(name => _change_(observed, name -> highercount))
+          val scenariochanges = selected.toVector.map(_ =>
+            _change_(verified, "classes" -> Json.arr(Json.fromString(other))))
+
+          Then("lookup and output read reject every contradiction without launching again")
+          (Vector(changedselection, matchingchangedobservation) ++ observationchanges ++ scenariochanges)
+            .foreach { changed =>
+              Files.writeString(record, changed.noSpaces)
+              consumer.interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Corrupt)
+              consumer.interpret(range).toOption shouldBe Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Corrupt))
+            }
+          fixture.profile.driver.executions.size shouldBe 1
+        } finally { writer.dispose(); reader.dispose(); _close(fixture.root) }
+      }
+    }
+
+    "distinguish wrong identity, contradictory evidence, unreadable, short and missing files" in {
+      Given("a complete typed Compile and an authorized fresh interpreter")
+      val native = _result(ProcessExecutionTermination.Exited(0)).copy(safeProgramIdentity = _compile_capability.print,
+        stdout = ProcessExecutionCapture(Vector[Byte](1, 2), 2L, truncated = false))
+      val fixture = _fixture(native)
+      val root = fixture.root.resolve("retained")
+      val writer = new UnitOfWork(_authenticated_context(fixture.context))
+      val reader = new UnitOfWork(_authenticated_context(fixture.context))
+      val producer = new UnitOfWorkInterpreter(writer, Some(new ProcessExecutionCompletionStore(root)))
+      val consumer = new UnitOfWorkInterpreter(reader, Some(new ProcessExecutionCompletionStore(root)))
+      val id = _execution_id()
+      val lookup = UnitOfWorkOp.ProcessCompletionLookup(id)
+      try {
+        val completed = producer.interpret(UnitOfWorkOp.SbtExecDurable(fixture.target, SbtOperation.Compile, id, "candidate"))
+          .toOption.get match {
+            case ProcessCompletionState.Completed(value) => value
+            case other => fail(s"Unexpected completion: $other")
+          }
+        writer.dispose()
+        val record = Using.resource(Files.walk(root)) { paths =>
+          paths.iterator().asScala.find(_.getFileName.toString == "terminal.json").get
+        }
+        val body = Files.readString(record)
+        val stdout = record.resolveSibling("stdout")
+        val stderr = record.resolveSibling("stderr")
+        val range = UnitOfWorkOp.ProcessOutputRead(completed.stdout.reference, 0L, 1)
+        Files.size(stdout) shouldBe native.stdout.content.size.toLong
+        Files.size(stderr) shouldBe native.stderr.content.size.toLong
+
+        When("the terminal record names a different execution")
+        Files.writeString(record, body.replace(s"\"executionId\":\"${id.value}\"", s"\"executionId\":\"${_execution_id().value}\""))
+        consumer.interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Mismatch)
+        consumer.interpret(range).toOption shouldBe Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Mismatch))
+
+        When("the typed SBT outcome contradicts the terminal exit")
+        Files.writeString(record, body.replace("\"kind\":\"exited\",\"exit\":0", "\"kind\":\"exited\",\"exit\":1"))
+        consumer.interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Corrupt)
+        Files.writeString(record, body)
+
+        When("a required stream is no longer readable under the store access policy")
+        val permissions = Files.getPosixFilePermissions(stderr)
+        Files.setPosixFilePermissions(stderr, PosixFilePermissions.fromString("-w-------"))
+        try {
+          consumer.interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Unreadable)
+          consumer.interpret(range).toOption shouldBe Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Unreadable))
+        } finally Files.setPosixFilePermissions(stderr, permissions)
+
+        When("the stream becomes shorter than its recorded length")
+        Files.write(stderr, Array[Byte](2), StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)
+        consumer.interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Corrupt)
+        consumer.interpret(range).toOption shouldBe Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Corrupt))
+
+        When("the stream is removed")
+        Files.delete(stderr)
+        consumer.interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Partial(None))
+        consumer.interpret(range).toOption shouldBe Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Partial(None)))
+        fixture.profile.driver.executions.size shouldBe 1
+      } finally { writer.dispose(); reader.dispose(); _close(fixture.root) }
+    }
+  }
 
   "Typed SBT internal DSL" should {
     "limit live BSP classpath adjustments to one verified cold physical own output" in {
@@ -1116,10 +1626,11 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
 
   private def _sbt_path: Path = Paths.get("/usr/bin/true")
 
-  private def _selection_process(classes: Vector[String]): ProcessExecutionResult = {
-    val report = (classes.map(x => s"[info] $x:") ++ Vector(
-      "[info] Total number of tests run: 7", s"[info] Suites: completed ${classes.size}, aborted 0",
-      "[info] Tests: succeeded 7, failed 0, canceled 0, ignored 0, pending 0", "[info] All tests passed.")).mkString("\n")
+  private def _selection_process(classes: Vector[String], count: Int = 7,
+    headers: Option[Vector[String]] = None): ProcessExecutionResult = {
+    val report = (headers.getOrElse(classes).map(x => s"[info] $x:") ++ Vector(
+      s"[info] Total number of tests run: $count", s"[info] Suites: completed ${classes.size}, aborted 0",
+      s"[info] Tests: succeeded $count, failed 0, canceled 0, ignored 0, pending 0", "[info] All tests passed.")).mkString("\n")
     val bytes = report.getBytes(java.nio.charset.StandardCharsets.UTF_8).toVector
     ProcessExecutionResult(ProcessExecutionTermination.Exited(0), ProcessExecutionCapture(bytes, bytes.size.toLong, false),
       ProcessExecutionCapture(Vector.empty, 0L, false), Vector.empty, 17L, "project-build")
@@ -1523,6 +2034,25 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
       "scope-1", "selection-1", path, Some(SbtScopedPublication("publication-1", repository, staging)))))
   }
 
+  private def _authenticated_context(context: ExecutionContext,
+    principalid: String = "completion-local-user", kind: SubjectKind = SubjectKind.User): ExecutionContext = {
+    val principal = new Principal {
+      val id: PrincipalId = PrincipalId(principalid)
+      val attributes: Map[String, String] = Map.empty
+    }
+    val security = context.security.copy(principal = principal, subjectKind = kind)
+    val authenticated = if (kind == SubjectKind.Service) SecurityAuthenticationProvenance.providerAuthenticated(security)
+      else SecurityAuthenticationProvenance.trustedLocalAuthenticated(security)
+    // Security rebinding selects the runtime scope. Keep the fixture's component and action scopes.
+    ExecutionContext.withSecurityContext(context, authenticated).withScope(context.scope)
+  }
+
+  private def _execution_id(): ProcessExecutionId =
+    ProcessExecutionId.parseC(UUID.randomUUID().toString).toOption.getOrElse(fail("Expected a canonical fixture UUID"))
+
+  private def _record_directory(store: ProcessExecutionCompletionStore, owner: ProcessExecutionOwner, id: ProcessExecutionId): Path =
+    store.recordDirectoryC(owner, id).toOption.getOrElse(fail("Expected a valid completion directory"))
+
   private def _fixture(
     result: ProcessExecutionResult,
     permission: WorkspacePermission = WorkspacePermission.Manage,
@@ -1647,6 +2177,13 @@ private final class SbtDslBehavior(val behaviorCore: Behavior.Core) extends Beha
   def testAttempt(target: SbtTarget, scope: SbtTestScope) = sbt_test_attempt(target, scope)
   def testOnlyAttempt(target: SbtTarget) = sbt_test_only_attempt(target)
   def fixCheckAttempt(target: SbtTarget) = sbt_fix_check_attempt(target)
+  def failAfterDurable(target: SbtTarget, operation: SbtOperation, executionId: ProcessExecutionId,
+    candidateIdentity: String, callerContext: Option[JsonObject]) =
+    sbt_exec_attempt(target, operation, executionId, candidateIdentity, callerContext).flatMap { _ =>
+      exec_from[ProcessCompletionState](Consequence.serviceUnavailable("Fixture interrupts before the caller receives the result"))
+    }
+  def outputRange(reference: ProcessOutputReference, offset: Long, length: Int) =
+    process_output_range(reference, offset, length)
   def generic(request: ProcessExecutionRequest) = process_exec(request)
 }
 
