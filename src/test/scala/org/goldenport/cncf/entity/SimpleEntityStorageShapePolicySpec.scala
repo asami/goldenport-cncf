@@ -1,6 +1,11 @@
 package org.goldenport.cncf.entity
 
 import org.goldenport.record.Record
+import org.goldenport.cncf.context.ExecutionContext
+import org.goldenport.cncf.datastore.{DataStore, EntityCreatePlan}
+import org.goldenport.cncf.datastore.sql.SqlDataStore
+import org.goldenport.cncf.security.AuthenticationProviderIdentity
+import org.simplemodeling.model.datatype.EntityCollectionId
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 import org.simplemodeling.model.value.SecurityAttributes
@@ -11,6 +16,62 @@ import org.simplemodeling.model.value.SecurityAttributes
  * @author  ASAMI, Tomoharu
  */
 final class SimpleEntityStorageShapePolicySpec extends AnyWordSpec with Matchers {
+  "Exact owner SQLite storage" should {
+    "retain typed row-bound identity across create, update and JDBC reopen" in {
+      given ExecutionContext = ExecutionContext.test()
+      val collection = EntityCollectionId("test", "owner", "owner_registration")
+      val id = org.goldenport.cncf.EntityIdFixtureBridge.fromParts("test", "one", collection, entropy = "one")
+      val cid = DataStore.CollectionId.EntityStore(collection)
+      val entry = DataStore.EntryId(id)
+      val path = java.nio.file.Files.createTempFile("cncf-exact-owner", ".db")
+      val config = SqlDataStore.Config(exactOwnerCollections = Set(collection.print))
+      val reference = EntityOwnerReference.V1(id.print, AuthenticationProviderIdentity("binding", "provider", "component"), "123")
+      val row = Record.dataAuto("id" -> id.print, "owner_id" -> "id_123", "name" -> "first",
+        EntityOwnerReference.field -> reference)
+      val first = SqlDataStore.sqlite(path.toString, config = config)
+      try {
+        first.createEntity(EntityCreatePlan(cid, entry, row)).toOption should not be empty
+        first.update(cid, entry, Record.dataAuto("name" -> "updated")).toOption should not be empty
+        first.load(cid, entry).toOption.flatten.flatMap(_.getAny(EntityOwnerReference.field)) shouldBe Some(reference)
+        first.update(cid, entry, Record.dataAuto(EntityOwnerReference.field -> reference.encode)).toOption shouldBe None
+        first.update(cid, entry, Record.dataAuto("cncfOwnerReferenceV1" -> reference.encode)).toOption shouldBe None
+        first.update(cid, entry, Record.dataAuto("owner_id" -> "other")).toOption shouldBe None
+      } finally first.closeC()
+      val reopened = SqlDataStore.sqlite(path.toString, config = config)
+      try {
+        val recovered = reopened.load(cid, entry).toOption.flatten.get
+        recovered.getString("name") shouldBe Some("updated")
+        recovered.getAny(EntityOwnerReference.field) shouldBe Some(reference)
+      } finally {
+        reopened.closeC()
+        java.nio.file.Files.deleteIfExists(path)
+      }
+    }
+
+    "refuse an existing legacy column with the reserved physical name" in {
+      given ExecutionContext = ExecutionContext.test()
+      val collection = EntityCollectionId("test", "owner", "collision_registration")
+      val id = org.goldenport.cncf.EntityIdFixtureBridge.fromParts("test", "two", collection, entropy = "two")
+      val path = java.nio.file.Files.createTempFile("cncf-owner-collision", ".db")
+      val jdbc = java.sql.DriverManager.getConnection(s"jdbc:sqlite:$path")
+      try {
+        val sql = jdbc.createStatement()
+        try sql.execute(s"CREATE TABLE \"${collection.name}\" (id TEXT PRIMARY KEY, cncf_owner_reference_v1 TEXT)")
+        finally sql.close()
+      } finally jdbc.close()
+      val store = SqlDataStore.sqlite(path.toString,
+        config = SqlDataStore.Config(exactOwnerCollections = Set(collection.print)))
+      try {
+        val result = store.createEntity(EntityCreatePlan(DataStore.CollectionId.EntityStore(collection), DataStore.EntryId(id),
+          Record.dataAuto("id" -> id.print, "owner_id" -> "alice")))
+        result.toOption shouldBe None
+      } finally {
+        store.closeC()
+        java.nio.file.Files.deleteIfExists(path)
+      }
+    }
+  }
+
   "SimpleEntityStorageShapePolicy" should {
     "roundtrip compact permission JSON without legacy rights fields" in {
       val source = SecurityAttributes.publicOwnedBy("owner").copy(

@@ -39,7 +39,7 @@ object OperationAccessPolicy {
       Consequence.unit
     else
       _security_attributes(record).map(_.ownerId.id.value) match {
-        case Some(owner) if owner == _subject.subjectId =>
+        case Some(_) if org.goldenport.cncf.entity.EntityOwnerReference.matchesRecord(record, None) =>
           Consequence.unit
         case Some(_) =>
           _permission_denied("Owner or manager privilege is required.", "owner-or-manager")
@@ -81,19 +81,20 @@ object OperationAccessPolicy {
     accesskind: String,
     securityattributes: Option[SecurityAttributes]
   )(using ctx: ExecutionContext): Consequence[Unit] =
-    _authorize_simple_entity(record, accesskind, securityattributes)
+    _authorize_simple_entity(record, accesskind, securityattributes, securityattributes.map(_.ownerId.id.value))
 
   private def _authorize_simple_entity(
     record: Record,
     accesskind: String,
-    securityattributes: Option[SecurityAttributes]
+    securityattributes: Option[SecurityAttributes],
+    trustedowner: Option[String] = None
   )(using ctx: ExecutionContext): Consequence[Unit] =
     if (_is_manager)
       Consequence.unit
     else if (_has_matching_privilege(record, securityattributes))
       Consequence.unit
     else
-      _role_for(record, securityattributes) match
+      _role_for(record, securityattributes, trustedowner) match
         case Some("owner") if _permission_for(record, "owner", accesskind, securityattributes) => Consequence.unit
         case Some("group") if _permission_for(record, "group", accesskind, securityattributes) => Consequence.unit
         case Some("other") if _permission_for(record, "other", accesskind, securityattributes) => Consequence.unit
@@ -367,6 +368,30 @@ object OperationAccessPolicy {
         }
     }
 
+  private def _authorize_visible_record(
+    record: Record,
+    id: EntityId,
+    securityattributes: Option[SecurityAttributes] = None
+  )(using ctx: ExecutionContext): Consequence[Unit] =
+    _authorize_simple_entity(record, "read", securityattributes, None) match
+      case s @ Consequence.Success(_) => s
+      case _ if _security_attributes(record, securityattributes).isEmpty =>
+        _load_raw_record(id).flatMap {
+          case Some(raw) => OperationAccessPolicy.authorizeSimpleEntity(raw, "read")
+          case None => Consequence.securityPermissionDenied(
+            "Security attributes are not available for authorization.",
+            Cause.Kind.Permission,
+            Seq(
+              Descriptor.Facet.Reason("security-attributes-missing"),
+              Descriptor.Facet.Permission("security-attributes-missing"),
+              Descriptor.Facet.Parameter.argument("access-kind"),
+              Descriptor.Facet.Value("read"),
+              Descriptor.Facet.Id(_subject.subjectId)
+            )
+          )
+        }
+      case f => f
+
   private def _visibility_evaluation[T](
     entity: T,
     tc: EntityPersistent[T],
@@ -611,9 +636,16 @@ object OperationAccessPolicy {
 
   private def _role_for(
     record: Record,
-    securityattributes: Option[SecurityAttributes] = None
+    securityattributes: Option[SecurityAttributes] = None,
+    trustedowner: Option[String] = None
   )(using ctx: ExecutionContext): Option[String] = {
-    _security_attributes(record, securityattributes).flatMap(SecurityAttributes.roleFor(_, _subject.subjectId, _matches_group))
+    _security_attributes(record, securityattributes).map { attributes =>
+      if (org.goldenport.cncf.entity.EntityOwnerReference.matchesRecord(record, trustedowner,
+          org.goldenport.cncf.entity.EntityOwnerReference.normalizedLegacyAllowed(record)))
+        "owner"
+      else if (_matches_group(attributes.groupId.id.value)) "group"
+      else "other"
+    }
   }
 
   private def _matches_group(
@@ -638,30 +670,6 @@ object OperationAccessPolicy {
     securityattributes: Option[SecurityAttributes] = None
   ): Boolean =
     _security_attributes(record, securityattributes).exists(_.permissionFor(role, accesskind))
-
-  private def _authorize_visible_record(
-    record: Record,
-    id: EntityId,
-    securityattributes: Option[SecurityAttributes] = None
-  )(using ctx: ExecutionContext): Consequence[Unit] =
-    OperationAccessPolicy.authorizeSimpleEntity(record, "read", securityattributes) match
-      case s @ Consequence.Success(_) => s
-      case _ if _security_attributes(record, securityattributes).isEmpty =>
-        _load_raw_record(id).flatMap {
-          case Some(raw) => OperationAccessPolicy.authorizeSimpleEntity(raw, "read")
-          case None => Consequence.securityPermissionDenied(
-            "Security attributes are not available for authorization.",
-            Cause.Kind.Permission,
-            Seq(
-              Descriptor.Facet.Reason("security-attributes-missing"),
-              Descriptor.Facet.Permission("security-attributes-missing"),
-              Descriptor.Facet.Parameter.argument("access-kind"),
-              Descriptor.Facet.Value("read"),
-              Descriptor.Facet.Id(_subject.subjectId)
-            )
-          )
-        }
-      case f => f
 
   private def _load_raw_record(
     id: EntityId

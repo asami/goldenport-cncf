@@ -3,7 +3,7 @@ package org.goldenport.cncf.action
 import cats.free.Free
 import org.goldenport.ConsequenceT
 import org.goldenport.cncf.unitofwork.{ExecUowM, UnitOfWorkOp}
-import org.goldenport.cncf.workspace.{FileDeleteResult, FileReadPolicy, FileWritePolicy, FileSnapshotLimits, FileReadSnapshotResult, FilePrepareDirectoryResult, FileReadBytesResult, FileReadTextResult, FileRepresentation, FileTarget, FileWriteBytesResult, FileWriteMode, FileWriteTextResult, WorkspaceFilePath}
+import org.goldenport.cncf.workspace.{FileDeleteResult, FileObservedReadResult, FileRootSeparationResult, FileReadPolicy, FileWritePolicy, FileSnapshotLimits, FileReadSnapshotResult, FilePrepareDirectoryResult, FileReadBytesResult, FileReadTextResult, FileRepresentation, FileTarget, FileWriteBytesResult, FileWriteMode, FileWriteTextResult, WorkspaceFilePath}
 
 import org.goldenport.cncf.resource.{ResourceTreeSelection, ResourceTreeQueryLimits}
 
@@ -11,10 +11,18 @@ import org.goldenport.cncf.resource.{ResourceTreeSelection, ResourceTreeQueryLim
  * @since   Oct. 15, 2026
  *  version Oct. 21, 2026
  *  version Oct. 29, 2026
- * @version Nov. 21, 2026
+ *  version Nov. 21, 2026
+ * @version Dec. 20, 2026
  * @author  ASAMI, Tomoharu
  */
 trait BehaviorFileExecutionPart extends BehaviorFeaturePart { self: Behavior.Core.Holder =>
+  protected final def file_read_observed(target: FileTarget, path: WorkspaceFilePath,
+    policy: FileReadPolicy): ExecUowM[FileObservedReadResult] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.FileReadObserved(target, path, policy)))
+
+  protected final def file_separate_roots(source: FileTarget, destination: FileTarget): ExecUowM[FileRootSeparationResult] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.FileSeparateRoots(source, destination)))
+
   protected final def file_read_snapshot(target: FileTarget, selection: ResourceTreeSelection,
     limits: ResourceTreeQueryLimits = FileSnapshotLimits.default): ExecUowM[FileReadSnapshotResult] =
     ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.FileReadSnapshot(target, selection, limits)))

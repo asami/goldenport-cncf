@@ -225,6 +225,14 @@ object EntityCreateDefaultsPolicy {
       add_if_missing("traceId", Some(ctx.observability.traceId.value))
       add_if_missing("correlationId", ctx.observability.correlationId.map(_.value))
 
+      val ownerWasDefaulted = SimpleEntityStorageShapePolicy.value(record, "ownerId")
+        .forall(_is_system_or_unknown) &&
+        !options.defaultValues.fields.exists(f =>
+          SimpleEntityStorageShapePolicy.targetName(f.key) == "owner_id")
+      if ((ownerIdSelector eq OwnerIdSelector.principal) && ownerWasDefaulted &&
+          EntityOwnerReference.enabled(id.collection))
+        EntityOwnerReference.current(id).foreach(ref => defaults += (EntityOwnerReference.field -> ref))
+
       val defaultvalues = defaults.result()
       val base = SimpleEntityStorageShapePolicy.withoutManagedFields(record)
       // Preserve values already admitted by the caller, including an explicit

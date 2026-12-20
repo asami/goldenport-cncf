@@ -864,7 +864,7 @@ final class EntityCollection[E](
     entity: E,
     scope: Option[EntityVisibilityScope]
   )(using ctx: ExecutionContext): Boolean = {
-    val record = descriptor.persistent.toRecord(entity)
+    val record = descriptor.persistent.authorizationRecord(entity)
     EntityAccessScopePolicy.visibilityRecordVisible(descriptor.collectionId, record, scope)
   }
 }
