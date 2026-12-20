@@ -5,7 +5,7 @@ Status: Proposal / 未採択（2026-12-19）。
 関連: [Display Model runtime design](../design/display-model-runtime.md)、
 [Logical UI generated ABI](../spec/logical-ui-generated-abi.md)、
 [Phase 96](../phase/phase-96.md)、[Phase 126](../phase/phase-126.md)、
-[Componentデータ連携基盤](../journal/2026/12/2026-12-19-component-data-integration-foundation.md)
+[Componentデータ連携基盤の設計案](component-data-integration-foundation-proposal.md)
 
 Phase 96で確定したDisplay（`cncf.logical-ui-generated.v1`／`cncf.display-model.v1`）を、
 2026-12-19のレビューに基づいて見直す候補をまとめる。本ノートは既存の契約を変更しない。

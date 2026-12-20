@@ -5,7 +5,7 @@ Status: Proposed（2026-12-19）。採択まではv1の契約（[Display Model r
 [Logical UI generated ABI](../spec/logical-ui-generated-abi.md)）が正。
 関連: [Display ABI v2候補](display-model-abi-v2-candidates.md)、[Textus Widget](../spec/textus-widget.md)、
 [Aggregate/View境界](../design/aggregate-view-semantic-boundary.md)、[Phase 126](../phase/phase-126.md)、
-[Componentデータ連携基盤](../journal/2026/12/2026-12-19-component-data-integration-foundation.md)
+[Componentデータ連携基盤の設計案](component-data-integration-foundation-proposal.md)
 
 ## 1. 目的
 

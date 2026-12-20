@@ -46,9 +46,12 @@ implementation remains owned by CNCF development in canonical main.
 
 [Phase 121 — Firebase notification delivery and ingress attestation](phase-121.md) is planned for later delivery. Progress is recorded in the [Phase 121 checklist](phase-121-checklist.md).
 
-Data/report/print integration allocated 2026-11-02:
+Report generation and print integration (scope revised 2026-12-19)
+
 [Phase 119](phase-119.md) / [checklist](phase-119-checklist.md) is PLANNED for
-data supply, specialist report-engine integration and print request/result contracts.
+specialist report-engine integration and print request/result contracts.
+[Phase 126](phase-126.md) owns data supply. Phase 119 uses an issued Document
+from Phase 126 as input for report generation.
 All items remain OPEN; this planning allocation starts no Session or implementation
 and preserves existing priorities.
 
