@@ -21,7 +21,7 @@ enum SbtTestScope {
  * @since   Oct. 15, 2026
  *  version Oct. 24, 2026
  *  version Nov. 30, 2026
- * @version Dec. 16, 2026
+ * @version Dec. 20, 2026
  * @author  ASAMI, Tomoharu
  */
 final case class SbtTarget(workspaceId: WorkspaceId, scenario: Option[SbtScenarioSelection] = None,
@@ -399,7 +399,8 @@ private[cncf] object SbtProgramDefinition {
     testClasses: Vector[String],
     validationMode: Option[SbtValidationMode.Binding],
     discovery: Option[SbtValidationDiscovery.Binding],
-    discoveredTests: Boolean, lintEnabled: Boolean = false, serialWrapper: Option[Path] = None
+    discoveredTests: Boolean, lintEnabled: Boolean = false, serialWrapper: Option[Path] = None,
+    hostJavaHome: Option[Path] = None
   ): Consequence[PreparedSbtProgram] =
     for {
       _ <- if (operation != null) Consequence.unit else _invalid_operation_c
@@ -417,8 +418,7 @@ private[cncf] object SbtProgramDefinition {
       _ <- if (!lintEnabled || operation == SbtOperation.FixCheck) Consequence.unit else Consequence.configurationInvalid("Lint input binding requires FixCheck")
       executable <- SbtExecutableLocation.resolveC(sbtExecutable, environment)
       wrapper <- _serial_wrapper_c(serialWrapper, executable)
-      basearguments = Vector(
-        "--batch",
+      basearguments = Vector("--batch") ++ hostJavaHome.toVector.flatMap(home => Vector("-java-home", home.toString)) ++ Vector(
         "-Dsbt.server.autostart=false",
         "-Dsbt.supershell=false",
         "-Dsbt.color=false",

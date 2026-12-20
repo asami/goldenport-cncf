@@ -1,6 +1,6 @@
 /**
  * @since   Dec. 11, 2026
- * @version Dec. 15, 2026
+ * @version Dec. 20, 2026
  */
 package org.goldenport.cncf.action
 
@@ -1358,6 +1358,10 @@ final class ScalaToolMetalsAutomaticLiveSpec extends AnyWordSpec with Matchers {
         Files.notExists(root.resolve(".metals")) shouldBe true
         val (compiler, process) = fixture.failedCompileCapture()
         compiler.disposition shouldBe SbtCompilerEvidenceDisposition.Authoritative
+        fixture.optionalText("expectedJavaHome").foreach { home =>
+          val output = new String((process.stdout.content ++ process.stderr.content).toArray, UTF_8)
+          output should include(s"P17-16 JAVA_HOME readback: ${home}")
+        }
         val other = fixture.reference(1)
         val binding = fixture.reference(0)
         val reference = fixture.run(UnitOfWorkOp.ScalaToolBindCompilerEvidence(binding.target, compiler, process))
@@ -1368,6 +1372,21 @@ final class ScalaToolMetalsAutomaticLiveSpec extends AnyWordSpec with Matchers {
         fixture.awaitFixtureSbtIdle("automatic-metals-discovery", discovered)
         val metals = discovered.targetDiscovery.get.selection.get.metalsTargetC(fixture.diagnostic).toOption.get
         val action = ScalaToolApplyTarget(metals, Vector(source), fixture.optionalText("metalsActionTitle"))
+        fixture.optionalText("wrongBspExecutable").foreach { wrong =>
+          val descriptor = root.resolve(".bsp/sbt.json")
+          val original = Files.readAllBytes(descriptor)
+          val json = io.circe.parser.parse(new String(original, UTF_8)).toOption.get
+          val argv = json.hcursor.get[Vector[String]]("argv").toOption.get
+          try {
+            Files.writeString(descriptor, json.mapObject(_.add("argv",
+              Json.fromValues((wrong +: argv.drop(1)).map(Json.fromString)))).noSpaces)
+            fixture.run(UnitOfWorkOp.ScalaToolExecAttempt(action, ScalaToolOperation.MetalsApply)) match {
+              case ScalaToolExecutionAttempt.AdmissionRejected(_, _, failure) =>
+                failure.show should include("unprovisioned-existing-bsp-connection")
+              case other => fail(s"An unrelated BSP Java alias must be rejected before launch: ${other}")
+            }
+          } finally Files.write(descriptor, original)
+        }
         val second = root.resolve(".bsp/alternate.json")
         val alternate = Json.obj("name" -> Json.fromString("sbt"), "version" -> Json.fromString("1"),
           "bspVersion" -> Json.fromString("2.1.0"), "languages" -> Json.arr(Json.fromString("scala")),
@@ -1389,6 +1408,10 @@ final class ScalaToolMetalsAutomaticLiveSpec extends AnyWordSpec with Matchers {
         }
         val result = fixture.observed(fixture.run(UnitOfWorkOp.ScalaToolExecAttempt(action, ScalaToolOperation.MetalsApply)))
         result.effectReceipt.foreach(effects += _)
+        fixture.optionalText("expectedJavaHome").foreach { home =>
+          val output = result.processReceipts.map(process => new String(process.stderr.content.toArray, UTF_8)).mkString
+          output should include(s"java.home = ${home}")
+        }
         withClue(s"${result.observation}, ${result.protocolFailure.map(_.show)}: ") {
           result.observation.disposition shouldBe ScalaToolDisposition.Proposed
           result.processReceipts.map(_.termination) shouldBe Vector.fill(2)(ProcessExecutionTermination.Exited(0))

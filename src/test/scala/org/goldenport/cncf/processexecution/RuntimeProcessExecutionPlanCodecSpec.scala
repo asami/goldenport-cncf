@@ -20,8 +20,7 @@ import org.scalacheck.{Gen, Prop, Test}
  * @since   Oct.  7, 2026
  *  version Oct. 29, 2026
  *  version Nov. 20, 2026
- *  version Dec. 12, 2026
- * @version Dec. 15, 2026
+ * @version Dec. 20, 2026
  * @author  ASAMI, Tomoharu
  */
 final class RuntimeProcessExecutionPlanCodecSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -139,6 +138,89 @@ final class RuntimeProcessExecutionPlanCodecSpec extends AnyWordSpec with Matche
     _.add("schema", Json.fromString("cncf.runtime-process-execution.v4"))
       .add("registeredSbtHost", Json.obj("requestFile" -> Json.fromString(root.resolve("request.json").toString),
         "responseFile" -> Json.fromString(root.resolve("response.json").toString))))
+
+  "Shared host Java in a v11 plan" should {
+    "resolve explicit and environment homes with one selection while preserving fixed registrations" in {
+      Given("a v11 plan with independently declared build, Metals, BSP discovery and fixed SBT programs")
+      val root = _directory()
+      def fakeJdk(name: String): Path = {
+        val home = Files.createDirectory(root.resolve(name))
+        val executable = Files.createDirectory(home.resolve("bin")).resolve("java")
+        Files.copy(Path.of("/usr/bin/true"), executable)
+        executable.toFile.setExecutable(true) shouldBe true
+        home
+      }
+      val first = fakeJdk("first")
+      val second = fakeJdk("second")
+      val stable = Files.createSymbolicLink(root.resolve("current"), first)
+        val unregistered = Files.createSymbolicLink(root.resolve("unregistered"), first)
+      val managed = _take(WorkspaceId.parseC("java-project"))
+      val build = _take(ProcessCapabilityId.parseC("java-build"))
+      val fixed = _take(ProcessCapabilityId.parseC("fixed-build"))
+      val metals = _take(ProcessCapabilityId.parseC("java-metals"))
+      val bsp = _take(ProcessCapabilityId.parseC("java-bsp"))
+      val limits = _limits.copy(argumentCount = Some(32L))
+      val environment = Map("JAVA_HOME" -> "/fixed/home", "JAVACMD" -> "/fixed/java", "BUILD_PROFILE" -> "preserved")
+      val launcher = Path.of("/usr/bin/true")
+      def tool(operation: ScalaToolOperation, capability: ProcessCapabilityId) =
+        ScalaToolRuntimeDeclaration(managed, "local", operation, capability, capability.print, launcher, launcher,
+          HostJava.executableSelector, Vector("-cp", "/fixed/cp", "example.Main"),
+          Some(HostJava.executableSelector), Vector("-jar", "/fixed/sbt-launch.jar"),
+          Vector.empty, Vector.empty, limits, environment)
+      val declaration = RuntimeProcessExecutionPlanDeclaration(Vector.empty,
+        Map(_owner -> Vector(build, fixed, metals, bsp).map(ProcessExecutionGrant(_))),
+        RuntimeProcessExecutionPlanCodec.SCHEMA_V11, Vector(WorkspaceRuntimeDeclaration(managed, root)),
+        Vector(WorkspaceGrant(_owner, managed, WorkspacePermission.Manage)),
+        Vector(
+          SbtRuntimeDeclaration(managed, SbtOperation.Compile, build, "java-build", launcher, limits, environment,
+            useHostJava = true),
+          SbtRuntimeDeclaration(managed, SbtOperation.Test, fixed, "fixed-build", launcher, limits, environment)),
+        scalaToolDeclarations = Vector(tool(ScalaToolOperation.MetalsApply, metals), tool(ScalaToolOperation.BspTargetDiscovery, bsp)))
+      try {
+        When("the declaration is round-tripped and bound with both Java sources available")
+        val wire = _take(RuntimeProcessExecutionPlanCodec.encodeDeclarationC(declaration))
+        val parsed = _take(RuntimeProcessExecutionPlanCodec.decodeDeclarationC(wire))
+        parsed shouldBe declaration
+        val prepared = _take(RuntimeProcessExecutionPlan.prepareSemanticC(parsed, Some(stable.toString), Some(second.toString)))
+        val java = first.toRealPath().resolve("bin/java")
+        Then("the explicitly selected home and executable reach only the opted-in programs")
+        prepared.sbt.head._2.definition._environment.values shouldBe environment.updated("JAVA_HOME", first.toRealPath().toString)
+          .updated("JAVACMD", java.toString)
+        prepared.sbt.head._2.definition.fixedArguments.take(3) shouldBe Vector("--batch", "-java-home", first.toRealPath().toString)
+        prepared.sbt(1)._2.definition._environment.values shouldBe environment
+        prepared.sbt(1)._2.definition.fixedArguments should not contain "-java-home"
+        prepared.scalaTools.foreach { case (_, program) =>
+          program.declaration.toolExecutable shouldBe java
+          program.declaration.bspExecutable shouldBe Some(java)
+          program.declaration.bspHostJavaAlias shouldBe Some(stable.resolve("bin/java"))
+          program.declaration.environment("JAVA_HOME") shouldBe first.toRealPath().toString
+          program.declaration.bspArguments shouldBe Vector("-jar", "/fixed/sbt-launch.jar")
+        }
+        _take(RuntimeProcessExecutionPlanCodec.encode(_take(RuntimeProcessExecutionPlan.bindPreparedC(prepared)))) shouldBe wire
+        val alias = stable.resolve("bin/java")
+        HostJava.matchesBspExecutable(java, alias, alias.toString) shouldBe true
+        HostJava.matchesBspExecutable(java, alias, unregistered.resolve("bin/java").toString) shouldBe false
+        HostJava.matchesBspExecutable(java, alias, second.resolve("bin/java").toString) shouldBe false
+
+        When("a routine install moves the stable JAVA_HOME link to a different installation")
+        Files.delete(stable)
+        Files.createSymbolicLink(stable, second)
+        val refreshed = _take(RuntimeProcessExecutionPlan.prepareSemanticC(parsed, None, Some(stable.toString)))
+        Then("the next plan uses the refreshed installation and refuses the old descriptor executable")
+        val newjava = second.toRealPath().resolve("bin/java")
+        refreshed.sbt.head._2.definition._environment.values("JAVACMD") shouldBe newjava.toString
+        refreshed.scalaTools.head._2.declaration.bspExecutable shouldBe Some(newjava)
+        HostJava.matchesBspExecutable(newjava, alias, java.toString) shouldBe false
+        RuntimeProcessExecutionPlan.prepareSemanticC(parsed, Some("/missing/host-jdk"), Some(stable.toString)).isFaillure shouldBe true
+        RuntimeProcessExecutionPlan.prepareSemanticC(parsed, None, None).isFaillure shouldBe true
+        RuntimeProcessExecutionPlan.prepareSemanticC(parsed, None, Some("relative-jdk")).isFaillure shouldBe true
+        RuntimeProcessExecutionPlanCodec.encodeDeclarationC(parsed.copy(schemaVersion = RuntimeProcessExecutionPlanCodec.SCHEMA_V10))
+          .isFaillure shouldBe true
+      } finally Using.resource(Files.walk(root)) { stream =>
+        stream.sorted(Comparator.reverseOrder[Path]()).iterator().asScala.foreach(path => Files.deleteIfExists(path))
+      }
+    }
+  }
 
   "Host-selected SBT serial wrapper in a v11 plan" should {
     "preserve the literal SBT executable, arguments and grants through a versioned round-trip" in {

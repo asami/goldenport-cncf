@@ -16,8 +16,7 @@ import org.goldenport.configuration.{ConfigurationValue, ConfigurationValueCodec
  * @since   Oct.  7, 2026
  *  version Oct. 28, 2026
  *  version Nov. 20, 2026
- *  version Dec. 12, 2026
- * @version Dec. 15, 2026
+ * @version Dec. 20, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValueCodec[RuntimeProcessExecutionPlan] {
@@ -91,7 +90,7 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
               else Right(Vector.empty[WorkspaceRootInitialization])
             flutter <- if (Set(SCHEMA_V9, SCHEMA_V10, SCHEMA_V11).contains(schema)) _array(root, "flutterPrograms").flatMap(xs => _sequence(xs.map(_flutter_program)))
               else Right(Vector.empty[FlutterRuntimeDeclaration])
-            scalatools <- if (Set(SCHEMA_V10, SCHEMA_V11).contains(schema)) _array(root, "scalaToolPrograms").flatMap(xs => _sequence(xs.map(_scala_tool_program)))
+            scalatools <- if (Set(SCHEMA_V10, SCHEMA_V11).contains(schema)) _array(root, "scalaToolPrograms").flatMap(xs => _sequence(xs.map(_scala_tool_program(_, schema == SCHEMA_V11))))
               else Right(Vector.empty[ScalaToolRuntimeDeclaration])
           } yield RuntimeProcessExecutionPlanDeclaration(programs, grants.toMap, schema, workspaces, workspacegrants,
             sbt, git, repositories, checks, candidates, initializations, flutterDeclarations = flutter, scalaToolDeclarations = scalatools)
@@ -106,6 +105,8 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
   def encodeDeclarationC(plan: RuntimeProcessExecutionPlanDeclaration): Consequence[ConfigurationValue] = {
     if (plan.schemaVersion != SCHEMA_V11 && plan.sbtDeclarations.exists(_.serialWrapper.nonEmpty))
       return Consequence.configurationInvalid("SBT serial wrapper selection requires runtime process schema v11")
+    if (plan.schemaVersion != SCHEMA_V11 && plan.usesHostJava)
+      return Consequence.configurationInvalid("Host Java selection requires runtime process schema v11")
     val programs = plan.programs.map { p => Json.obj(
       "capability" -> Json.fromString(p.capability.print), "identity" -> Json.fromString(p.safeProgramIdentity),
       "executable" -> Json.fromString(p._executable_location), "fixedArguments" -> _strings(p.fixedArguments),
@@ -240,7 +241,7 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
       }
     }
 
-  private def _scala_tool_program(json: Json): Either[String, ScalaToolRuntimeDeclaration] = {
+  private def _scala_tool_program(json: Json, allowHostJava: Boolean): Either[String, ScalaToolRuntimeDeclaration] = {
     // Direct-workspace operations do not consume deprecated bridge fields. Preserve the old wire shape.
     val normalized = if (json.hcursor.get[String]("operation").toOption.exists(name =>
       ScalaToolOperation.values.exists(op => op.usesDirectWorkspace && op.wireName == name)))
@@ -268,11 +269,12 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
       case _ => Left("Missing Scala tool sandbox field")
     }
     tooltext <- _string(obj, "toolExecutable")
-    tool <- _absolute_path(tooltext)
+    tool <- _scala_tool_executable(tooltext, allowHostJava && operation.usesDirectWorkspace)
     arguments <- _string_array(obj, "toolArguments")
     bsp <- obj("bspExecutable") match {
       case Some(value) if value.isNull => Right(None)
-      case Some(value) => value.asString.toRight("BSP executable requires an absolute path or null").flatMap(_absolute_path).map(Some(_))
+      case Some(value) => value.asString.toRight("BSP executable requires a path or null")
+        .flatMap(_scala_tool_executable(_, allowHostJava && operation.usesDirectWorkspace)).map(Some(_))
       case _ => Left("Missing BSP executable")
     }
     bsparguments <- _string_array(obj, "bspArguments")
@@ -289,6 +291,10 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
   } yield ScalaToolRuntimeDeclaration(target, profile, operation, capability, identity, python, sandbox,
     tool, arguments, bsp, bsparguments, rules, caches, limits, environment)
   }
+
+  private def _scala_tool_executable(value: String, allowHostJava: Boolean) =
+    if (allowHostJava && value == HostJava.executableSelector.toString) Right(HostJava.executableSelector)
+    else _absolute_path(value)
 
   private def _scala_tool_json(x: ScalaToolRuntimeDeclaration): Json = Json.obj(
     "target" -> Json.fromString(x.target.print), "profile" -> Json.fromString(x.profile),
@@ -382,7 +388,8 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
       "artifactRevision" -> Json.fromString(binding.artifactRevision), "packagePrefix" -> Json.fromString(binding.packagePrefix)))))
     val dynamic = if (x.discoveredTests) discovery.mapObject(_.add("discoveredTests", Json.True)) else discovery
     val lint = if (x.lintInput) dynamic.mapObject(_.add("lintInput", Json.True)) else dynamic
-    x.serialWrapper.fold(lint)(path => lint.mapObject(_.add("serialWrapper", Json.fromString(path.toString))))
+    val wrapped = x.serialWrapper.fold(lint)(path => lint.mapObject(_.add("serialWrapper", Json.fromString(path.toString))))
+    if (x.useHostJava) wrapped.mapObject(_.add("useHostJava", Json.True)) else wrapped
   }
 
   private def _workspace(json: Json, gitroot: Boolean): Either[String, WorkspaceRuntimeDeclaration] = for {
@@ -415,7 +422,8 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
     names = Set("target", "operation", "capability", "identity", "sbtExecutable", "limits", "environment") ++
       (if (operationtext == "test-only") Set("testClasses") else Set.empty[String]) ++
       (if (json.asObject.exists(_.contains("validationMode"))) Set("validationMode") else Set.empty[String]) ++
-      (Set("validationDiscovery", "discoveredTests", "lintInput") ++ Option.when(allowserialwrapper)("serialWrapper"))
+      (Set("validationDiscovery", "discoveredTests", "lintInput") ++
+        (if (allowserialwrapper) Set("serialWrapper", "useHostJava") else Set.empty[String]))
         .filter(name => json.asObject.exists(_.contains(name)))
     obj <- _fields(json, names)
     targettext <- _string(obj, "target")
@@ -438,6 +446,10 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
     wrapper <- obj("serialWrapper") match {
       case None => Right(None)
       case Some(_) => _string(obj, "serialWrapper").flatMap(_absolute_path).map(Some(_))
+    }
+    usehostjava <- obj("useHostJava") match {
+      case None => Right(false)
+      case Some(value) => value.asBoolean.filter(_ == true).toRight("useHostJava must be absent or true")
     }
     limits <- _decode_limits(obj("limits").get)
     environment <- _string_map(obj("environment").get)
@@ -476,7 +488,7 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
       } yield Some(binding)
     }
   } yield SbtRuntimeDeclaration(target, operation, capability, identity, executable, limits,
-    environment, classes, mode, discovery, dynamic, lint, wrapper)
+    environment, classes, mode, discovery, dynamic, lint, wrapper, usehostjava)
 
   private def _git_program(json: Json): Either[String, GitRuntimeDeclaration] = for {
     operationtext <- json.hcursor.get[String]("operation").left.map(_ => "Invalid typed Git operation")

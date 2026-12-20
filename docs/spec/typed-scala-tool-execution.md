@@ -536,6 +536,36 @@ Generic `ProcessExec`, `admitC` and `resolveC` cannot invoke tagged Scala tools.
 Candidate validation rebinding retains existing tool declarations; read-only
 candidate observation does not acquire them.
 
+### Shared host Java
+
+In a `cncf.runtime-process-execution.v11` plan, opt a typed `sbtPrograms`
+entry into shared Java with `"useHostJava": true`. Use the exact string
+`"host-java"` for each direct-operation JVM `toolExecutable` or `bspExecutable` that
+should use the same selection. For direct Metals, set both executable
+fields. For a JVM-based read-only BSP discovery declaration, set both fields
+to the same selector and use the registered BSP arguments in both entries.
+Keep shell launchers and other provisioned executable paths literal.
+
+Set `textus.subsystem.process-execution.java-home` in the selected host's
+file configuration to override its effective `JAVA_HOME`. Both name a JDK
+home and may name a stable installation symlink. CNCF validates the home
+and its executable `bin/java` when admitting the plan. An explicit invalid
+property is a configuration error even if `JAVA_HOME` is valid. The opted-in
+sbt launcher receives the fixed `-java-home` argument and the resolved
+`JAVA_HOME` and `JAVACMD` environment. The opted-in launcher must support this
+standard option. Registered JVM tools use the same executable and home with their existing fixed
+arguments. A plan with only literal registrations keeps its existing
+executables and environment.
+
+The BSP connection descriptor must still use the exact registered argument
+vector and languages. For a `"host-java"` BSP declaration, its absolute argv
+executable can use the alias from the selected host setting when it resolves
+to the same Java executable. If a
+routine JDK update leaves a descriptor naming an old installation, regenerate
+it using the selected home before retrying discovery or Metals. An executable
+from another installation or a different argument vector is rejected before
+the Scala tool operates on the workspace.
+
 The first supported platform uses `/usr/bin/sandbox-exec` on Darwin. The fixed
 adapter and every child run with network denied and filesystem writes denied
 except the fresh WorkArea and explicit cache roots. The admitted original

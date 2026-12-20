@@ -11,8 +11,7 @@ import org.goldenport.cncf.workspace.*
  * @since   Oct.  7, 2026
  *  version Oct. 28, 2026
  *  version Nov. 20, 2026
- *  version Dec. 11, 2026
- * @version Dec. 15, 2026
+ * @version Dec. 20, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cncf] final case class WorkspaceRuntimeDeclaration(identity: WorkspaceId, root: Path)
@@ -21,7 +20,11 @@ private[cncf] final case class ScalaToolRuntimeDeclaration(target: WorkspaceId, 
   operation: ScalaToolOperation, capability: ProcessCapabilityId, identity: String,
   pythonExecutable: Path, sandboxExecutable: Path, toolExecutable: Path, toolArguments: Vector[String],
   bspExecutable: Option[Path], bspArguments: Vector[String], rules: Vector[ScalaToolRule],
-  writableCaches: Vector[Path], limits: ProcessExecutionLimits, environment: Map[String, String])
+  writableCaches: Vector[Path], limits: ProcessExecutionLimits, environment: Map[String, String],
+  bspHostJavaAlias: Option[Path] = None) {
+  def usesHostJava: Boolean =
+    toolExecutable == HostJava.executableSelector || bspExecutable.contains(HostJava.executableSelector)
+}
 
 private[cncf] final case class FlutterRuntimeDeclaration(target: WorkspaceId, profile: String,
   operation: FlutterOperation, capability: ProcessCapabilityId, identity: String,
@@ -52,7 +55,8 @@ private[cncf] final case class SbtRuntimeDeclaration(
   validationMode: Option[SbtValidationMode.Binding] = None,
   validationDiscovery: Option[SbtValidationDiscovery.Binding] = None, discoveredTests: Boolean = false,
   lintInput: Boolean = false,
-  serialWrapper: Option[Path] = None
+  serialWrapper: Option[Path] = None,
+  useHostJava: Boolean = false
 )
 
 private[cncf] final case class GitRuntimeDeclaration(
@@ -236,7 +240,9 @@ private[cncf] object RuntimeProcessExecutionPlan {
       workspacedeclarations, workspacegrants, sbtdeclarations, gitdeclarations, gitrepositories,
       validationchecks, candidatepolicies)).flatMap(bindPreparedC)
 
-  def prepareSemanticC(declaration: RuntimeProcessExecutionPlanDeclaration): Consequence[RuntimeSemanticPreparation] = {
+  def prepareSemanticC(declaration: RuntimeProcessExecutionPlanDeclaration,
+    configuredJavaHome: Option[String] = None,
+    environmentJavaHome: Option[String] = sys.env.get("JAVA_HOME")): Consequence[RuntimeSemanticPreparation] = {
     val programs = declaration.programs
     val grants = declaration.grants
     val workspacedeclarations = declaration.workspaceDeclarations
@@ -260,6 +266,10 @@ private[cncf] object RuntimeProcessExecutionPlan {
       else Consequence.configurationInvalid("Runtime process V1 requires complete templates and path declarations without resource-tree or grant-limit extensions")
     _ <- if (schema == RuntimeProcessExecutionPlanCodec.SCHEMA_V11 || sbtdeclarations.forall(_.serialWrapper.isEmpty))
       Consequence.unit else Consequence.configurationInvalid("SBT serial wrapper selection requires runtime process schema v11")
+    _ <- if (!declaration.usesHostJava || schema == RuntimeProcessExecutionPlanCodec.SCHEMA_V11)
+      Consequence.unit else Consequence.configurationInvalid("Host Java selection requires runtime process schema v11")
+    _ <- if (scalatooldeclarations.forall(tool => !tool.usesHostJava || tool.operation.usesDirectWorkspace))
+      Consequence.unit else Consequence.configurationInvalid("Host Java selection requires direct Scala tool operations")
     _ <- if (!Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9, RuntimeProcessExecutionPlanCodec.SCHEMA_V10, RuntimeProcessExecutionPlanCodec.SCHEMA_V11).contains(schema) || programs.forall { p =>
       val path = Paths.get(p._executable_location)
       path.isAbsolute && Files.isRegularFile(path) && Files.isExecutable(path)
@@ -334,6 +344,8 @@ private[cncf] object RuntimeProcessExecutionPlan {
     _ <- if ((sbtdeclarations.map(_.target) ++ allgit.map(_.target) ++ validationchecks.map(_.target) ++ flutterdeclarations.map(_.target) ++ scalatooldeclarations.map(_.target))
         .forall(id => workspacedeclarations.exists(_.identity == id))) Consequence.unit
       else Consequence.argumentPolicyViolation("workspaceId", "workspace.execution.binding", "registered logical workspace", "unknown")
+    hostjava <- if (declaration.usesHostJava) HostJava.resolveC(configuredJavaHome, environmentJavaHome).map(Some(_))
+      else Consequence.success(None)
     sbttagged <- sbtdeclarations.foldLeft(Consequence.success(Vector.empty[(WorkspaceId, PreparedSbtProgram)])) { (prior, declaration) => for {
       values <- prior
       discovery <- if (!declaration.discoveredTests) Consequence.success(declaration.validationDiscovery)
@@ -342,9 +354,13 @@ private[cncf] object RuntimeProcessExecutionPlan {
             case Vector(value) if declaration.validationDiscovery.isEmpty => Consequence.success(Some(value))
             case _ => Consequence.configurationInvalid("Dynamic TestOnly requires exactly one same-workspace opted-in TestCompile owner")
           }
+      java = hostjava.filter(_ => declaration.useHostJava)
       definition <- SbtProgramDefinition.prepareC(declaration.operation, declaration.capability,
-        declaration.identity, declaration.sbtExecutable, declaration.limits, declaration.environment, declaration.testClasses,
-        declaration.validationMode, discovery, declaration.discoveredTests, declaration.lintInput, declaration.serialWrapper)
+        declaration.identity, declaration.sbtExecutable, declaration.limits,
+        java.fold(declaration.environment)(_.sbtEnvironment(declaration.environment)),
+        declaration.testClasses,
+        declaration.validationMode, discovery, declaration.discoveredTests, declaration.lintInput, declaration.serialWrapper,
+        java.map(_.home))
     } yield values :+ (declaration.target -> definition) }
     gittagged <- allgit.foldLeft(Consequence.success(Vector.empty[(WorkspaceId, PreparedGitProgram)])) { (prior, declaration) => for {
       values <- prior
@@ -375,7 +391,8 @@ private[cncf] object RuntimeProcessExecutionPlan {
           !actual.startsWith(root) && !root.startsWith(actual)
         } catch { case NonFatal(_) => false }
       } }) Consequence.unit else Consequence.configurationInvalid("Scala tool caches must be outside every admitted workspace")
-      definition <- ScalaToolProgramDefinition.prepareC(declaration)
+      definition <- ScalaToolProgramDefinition.prepareC(
+        hostjava.filter(_ => declaration.usesHostJava).fold(declaration)(_.scalaTool(declaration)))
     } yield values :+ (declaration.target -> definition) }
     tagged = sbttagged.map(_._2.definition) ++ gittagged.map(_._2.definition) ++ checktagged.map(_._2.definition) ++ fluttertagged.map(_._2.definition) ++ scalatooltagged.map(_._2.definition)
     _ <- if (Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9, RuntimeProcessExecutionPlanCodec.SCHEMA_V10, RuntimeProcessExecutionPlanCodec.SCHEMA_V11).contains(schema))

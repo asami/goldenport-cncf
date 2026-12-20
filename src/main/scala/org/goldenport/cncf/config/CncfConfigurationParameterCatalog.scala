@@ -17,7 +17,8 @@ import org.goldenport.configuration.{CanonicalParameterId, ConfigurationParamete
  * @since   Aug.  3, 2026
  *  version Aug.  4, 2026
  *  version Oct. 31, 2026
- * @version Nov. 21, 2026
+ *  version Nov. 21, 2026
+ * @version Dec. 20, 2026
  * @author  ASAMI, Tomoharu
  */
 final class CncfConfigurationParameterCatalog private[config] (
@@ -68,6 +69,7 @@ object CncfConfigurationParameterCatalog {
   val SYSTEM_NODE_SHUTDOWN_DRAIN_TIMEOUT_MILLIS_KEY = "textus.system-node.shutdown.drain-timeout-millis"
   val SUBSYSTEM_STORAGE_PLAN_KEY = "textus.subsystem.storage.plan"
   val SUBSYSTEM_PROCESS_EXECUTION_PLAN_KEY = "textus.subsystem.process-execution.plan"
+  val SUBSYSTEM_PROCESS_JAVA_HOME_KEY = org.goldenport.cncf.processexecution.HostJava.property
   val PACKAGED_SCALA_TOOLS_KEY = "textus.subsystem.process-execution.packaged-scala-tools"
   val SUBSYSTEM_HTTP_EXECUTION_PLAN_KEY = "textus.subsystem.http-execution.plan"
   val SUBSYSTEM_OPERATIONAL_OBSERVATION_PLAN_KEY = "textus.subsystem.operational-observation.plan"
@@ -499,6 +501,7 @@ object CncfConfigurationParameterCatalog {
     _take(CanonicalParameterId.parse(SUBSYSTEM_STORAGE_PLAN_KEY)), SubsystemStoragePlanCodec))
   private val _subsystem_process_execution_plan_parameter = _take(ConfigurationParameter.create(
     _take(CanonicalParameterId.parse(SUBSYSTEM_PROCESS_EXECUTION_PLAN_KEY)), RuntimeProcessExecutionPlanDeclarationCodec))
+  private val _subsystem_process_java_home_parameter = _profile_string_parameter(SUBSYSTEM_PROCESS_JAVA_HOME_KEY)
   private val _packaged_scala_tools_parameter = _profile_string_parameter(PACKAGED_SCALA_TOOLS_KEY)
   private val _subsystem_http_execution_plan_parameter = _take(ConfigurationParameter.create(
     _take(CanonicalParameterId.parse(SUBSYSTEM_HTTP_EXECUTION_PLAN_KEY)), RuntimeHttpExecutionPlanCodec))
@@ -562,6 +565,10 @@ object CncfConfigurationParameterCatalog {
       _take(CncfConfigurationParameterDefinition.registered(
         SUBSYSTEM_PROCESS_EXECUTION_PLAN_KEY, Vector.empty, _subsystem_process_execution_plan_parameter,
         Vector("runtime-owned Process Execution bootstrap"), isConfidential = true,
+        Set(CncfConfigurationTargetKind.SubsystemInstance))),
+      _take(CncfConfigurationParameterDefinition.registered(
+        SUBSYSTEM_PROCESS_JAVA_HOME_KEY, Vector.empty, _subsystem_process_java_home_parameter,
+        Vector("host Java selection for typed build tools"), isConfidential = false,
         Set(CncfConfigurationTargetKind.SubsystemInstance))),
       _take(CncfConfigurationParameterDefinition.registered(
         PACKAGED_SCALA_TOOLS_KEY, Vector.empty, _packaged_scala_tools_parameter,
@@ -651,6 +658,7 @@ object CncfConfigurationParameterCatalog {
     _subsystem_storage_plan_parameter
   private[cncf] val subsystemProcessExecutionPlan: ConfigurationParameter[RuntimeProcessExecutionPlanDeclaration] =
     _subsystem_process_execution_plan_parameter
+  private[cncf] val subsystemProcessJavaHome: ConfigurationParameter[String] = _subsystem_process_java_home_parameter
   private[cncf] val packagedScalaTools: ConfigurationParameter[String] = _packaged_scala_tools_parameter
   private[cncf] val subsystemHttpExecutionPlan: ConfigurationParameter[RuntimeHttpExecutionPlan] =
     _subsystem_http_execution_plan_parameter
