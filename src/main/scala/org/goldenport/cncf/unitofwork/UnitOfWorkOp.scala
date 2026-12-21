@@ -1,7 +1,6 @@
 package org.goldenport.cncf.unitofwork
 
 import java.nio.file.Path
-import io.circe.JsonObject
 import org.goldenport.http.HttpResponse
 import org.goldenport.id.UniversalId
 import org.goldenport.process.{ShellCommand, ShellCommandResult}
@@ -22,7 +21,9 @@ import org.goldenport.cncf.blob.{
 }
 import org.goldenport.cncf.embedded.{EmbeddedDataStore, EmbeddedStatement, EmbeddedUpdateResult}
 import org.goldenport.cncf.processexecution.{GitExecutionResult, GitOperation, GitTarget, ProcessExecutionResult, ResolvedProcessExecution, SbtCompilerEvidence, SbtExecutionAttempt, SbtExecutionResult, SbtOperation, SbtTarget}
-import org.goldenport.cncf.processexecution.{ProcessCompletionState, ProcessExecutionId, ProcessExecutionStream, ProcessOutputRange, ProcessOutputReference, SbtDurableExecutionAttempt}
+import org.goldenport.cncf.processexecution.{ProcessCompletionContextCodec, ProcessCompletionState, ProcessExecutionId,
+  ProcessExecutionStream, ProcessOutputRange, ProcessOutputReference, SbtCompletionState, SbtDurableExecutionAttempt,
+  StoredProcessExecutionId}
 import org.goldenport.cncf.processexecution.{ValidationCheckExecutionAttempt, ValidationCheckExecutionResult, ValidationCheckOperation, ValidationCheckTarget}
 import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceTarget, ScalaToolWorkspaceReference, ScalaToolTarget, ScalaToolOperation, ScalaToolExecutionResult, ScalaToolExecutionAttempt, ScalaToolEffectReceipt, ScalaToolRestorationResult}
 import org.goldenport.cncf.processexecution.{FlutterTarget, FlutterOperation, FlutterExecutionResult, FlutterExecutionAttempt}
@@ -193,14 +194,22 @@ object UnitOfWorkOp {
     operation: SbtOperation
   ) extends UnitOfWorkOp[SbtExecutionAttempt]
 
-  final case class SbtExecDurable(target: SbtTarget, operation: SbtOperation, executionId: ProcessExecutionId,
-    candidateIdentity: String, callerContext: Option[JsonObject] = None) extends UnitOfWorkOp[ProcessCompletionState]
-  final case class SbtExecDurableAttempt(target: SbtTarget, operation: SbtOperation, executionId: ProcessExecutionId,
-    candidateIdentity: String, callerContext: Option[JsonObject] = None) extends UnitOfWorkOp[SbtDurableExecutionAttempt]
-  final case class ProcessCompletionLookup(executionId: ProcessExecutionId) extends UnitOfWorkOp[ProcessCompletionState]
+  final case class SbtExecDurableAttempt[C](target: SbtTarget, operation: SbtOperation, executionId: ProcessExecutionId,
+    candidateIdentity: String, callerContext: Option[C], codec: ProcessCompletionContextCodec[C])
+    extends UnitOfWorkOp[SbtDurableExecutionAttempt[C]]
+
+  final case class ProcessCompletionSave[C](executionId: ProcessExecutionId, result: ProcessExecutionResult,
+    callerContext: Option[C], codec: ProcessCompletionContextCodec[C]) extends UnitOfWorkOp[ProcessCompletionState[C]]
+
+  final case class ProcessCompletionLookup[C](executionId: StoredProcessExecutionId, codec: ProcessCompletionContextCodec[C])
+    extends UnitOfWorkOp[ProcessCompletionState[C]]
+
+  final case class SbtCompletionLookup[C](executionId: StoredProcessExecutionId, codec: ProcessCompletionContextCodec[C])
+    extends UnitOfWorkOp[SbtCompletionState[C]]
+
   final case class ProcessOutputRead(reference: ProcessOutputReference, offset: Long, length: Int)
     extends UnitOfWorkOp[ProcessOutputRange]
-  final case class ProcessOutputReadById(executionId: ProcessExecutionId, stream: ProcessExecutionStream,
+  final case class ProcessOutputReadById(executionId: StoredProcessExecutionId, stream: ProcessExecutionStream,
     offset: Long, length: Int) extends UnitOfWorkOp[ProcessOutputRange]
 
   final case class ScalaToolRestore(receipt: ScalaToolEffectReceipt) extends UnitOfWorkOp[ScalaToolRestorationResult]

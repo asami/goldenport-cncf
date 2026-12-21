@@ -6,7 +6,7 @@ import java.time.{Clock, Duration, Instant, ZonedDateTime}
 import cats.free.Free
 import cats.syntax.flatMap.*
 import cats.syntax.functor.*
-import io.circe.{Json, JsonObject}
+import io.circe.Json
 import org.goldenport.Consequence
 import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceTarget, ScalaToolWorkspaceReference, ScalaToolTarget, ScalaToolOperation, ScalaToolExecutionResult, ScalaToolExecutionAttempt, ScalaToolBspDiscoveryTarget, MetalsCodeActionsTarget, ScalafixPreviewTarget, ScalafmtPreviewTarget, ScalafmtEffectivePreviewTarget, ScalaToolApplyTarget, ScalaToolEffectReceipt, ScalaToolRestorationResult, SbtCompilerEvidence}
 import org.goldenport.ConsequenceT
@@ -142,12 +142,15 @@ import org.goldenport.cncf.processexecution.{
   ProcessExecutionResult,
   HostSourceRead, HostSourceTarget, HostSourcePayload, HostSourceReadResult,
   ResolvedProcessExecution,
+  ProcessCompletionContextCodec,
   ProcessCompletionState,
   ProcessExecutionId,
   ProcessExecutionStream,
   ProcessOutputRange,
   ProcessOutputReference,
+  SbtCompletionState,
   SbtDurableExecutionAttempt,
+  StoredProcessExecutionId,
   SbtExecutionAttempt,
   SbtExecutionResult,
   SbtOperation,
@@ -443,29 +446,30 @@ trait BehaviorProcessExecutionPart extends BehaviorFeaturePart { self: Behavior.
     ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.SbtExecAttempt(target, operation)))
 
   /** Opt in using an identity retained before launch. The workflow owns the single invocation and retry decisions. */
-  protected final def sbt_exec_attempt(target: SbtTarget, operation: SbtOperation,
-    executionId: ProcessExecutionId, candidateIdentity: String): ExecUowM[ProcessCompletionState] =
-    sbt_exec_attempt(target, operation, executionId, candidateIdentity, None)
+  protected final def sbt_exec_durable_attempt[C](target: SbtTarget, operation: SbtOperation,
+    executionId: ProcessExecutionId, candidateIdentity: String, callerContext: Option[C]
+  )(using codec: ProcessCompletionContextCodec[C]): ExecUowM[SbtDurableExecutionAttempt[C]] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.SbtExecDurableAttempt(target, operation, executionId,
+      candidateIdentity, callerContext, codec)))
 
-  /** Optional caller context is retained in terminal provenance, independent of the execution ID. */
-  protected final def sbt_exec_attempt(target: SbtTarget, operation: SbtOperation,
-    executionId: ProcessExecutionId, candidateIdentity: String,
-    callerContext: Option[JsonObject]): ExecUowM[ProcessCompletionState] =
-    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.SbtExecDurable(target, operation, executionId, candidateIdentity, callerContext)))
+  protected final def process_save_completion[C](executionId: ProcessExecutionId, result: ProcessExecutionResult,
+    callerContext: Option[C]
+  )(using codec: ProcessCompletionContextCodec[C]): ExecUowM[ProcessCompletionState[C]] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ProcessCompletionSave(executionId, result, callerContext, codec)))
 
-  protected final def sbt_exec_durable_attempt(target: SbtTarget, operation: SbtOperation,
-    executionId: ProcessExecutionId, candidateIdentity: String,
-    callerContext: Option[JsonObject] = None): ExecUowM[SbtDurableExecutionAttempt] =
-    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.SbtExecDurableAttempt(target, operation, executionId, candidateIdentity, callerContext)))
+  protected final def process_completion[C](executionId: StoredProcessExecutionId
+  )(using codec: ProcessCompletionContextCodec[C]): ExecUowM[ProcessCompletionState[C]] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ProcessCompletionLookup(executionId, codec)))
 
-  protected final def process_completion(executionId: ProcessExecutionId): ExecUowM[ProcessCompletionState] =
-    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ProcessCompletionLookup(executionId)))
+  protected final def sbt_completion[C](executionId: StoredProcessExecutionId
+  )(using codec: ProcessCompletionContextCodec[C]): ExecUowM[SbtCompletionState[C]] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.SbtCompletionLookup(executionId, codec)))
 
   protected final def process_output_range(reference: ProcessOutputReference, offset: Long,
     length: Int): ExecUowM[ProcessOutputRange] =
     ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ProcessOutputRead(reference, offset, length)))
 
-  protected final def process_output_range(executionId: ProcessExecutionId, stream: ProcessExecutionStream,
+  protected final def process_output_range(executionId: StoredProcessExecutionId, stream: ProcessExecutionStream,
     offset: Long, length: Int): ExecUowM[ProcessOutputRange] =
     ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ProcessOutputReadById(executionId, stream, offset, length)))
 

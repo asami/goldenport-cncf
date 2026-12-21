@@ -1,6 +1,7 @@
 package org.goldenport.cncf.processexecution
 
 import java.io.IOException
+import java.time.Instant
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.charset.CharacterCodingException
@@ -11,32 +12,78 @@ import java.util.{HexFormat, UUID}
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
 import scala.util.control.NonFatal
-import io.circe.{Decoder, Encoder, Json, JsonObject}
-import io.circe.generic.semiauto.{deriveDecoder, deriveEncoder}
-import io.circe.jawn.JawnParser
+import io.circe.{Json, JsonObject}
+import org.goldenport.id.UniversalId
 import org.goldenport.Consequence
 import org.goldenport.cncf.component.Component
-import org.goldenport.cncf.context.{ExecutionContext, ScopeContext, SecurityContext, SubjectKind}
+import org.goldenport.cncf.context.{ExecutionContext, IdGenerationContext, ScopeContext, SecurityContext, SubjectKind}
 import org.goldenport.cncf.security.SecurityAuthenticationProvenance
 
 /*
  * @since   Dec. 21, 2026
  * @version Dec. 21, 2026
  */
-/** The caller retains a UUID before launch, for example from UUID.randomUUID().toString. */
-final case class ProcessExecutionId private (value: String)
+/** A new execution ID, issued once before launch. Persist its canonical value. */
+final class ProcessExecutionId private (idparts: UniversalId.Parts)
+  extends UniversalId(idparts.major, idparts.minor, "process_execution", Some(idparts.timestamp), Some(idparts.entropy))
+    with StoredProcessExecutionId
 
 object ProcessExecutionId {
-  def parseC(value: String): Consequence[ProcessExecutionId] =
-    if (Option(value).exists(_canonical_uuid)) Consequence.success(new ProcessExecutionId(value))
-    else Consequence.argumentFormatError("executionId", "canonical lowercase UUID", "invalid")
+  def generateC(timestamp: Instant, idGeneration: IdGenerationContext): Consequence[ProcessExecutionId] =
+    Consequence {
+      val namespace = idGeneration.namespace
+      val entropy = idGeneration.opaqueId("process_execution")
+      UniversalId.Parts(namespace.major, namespace.minor, "process_execution", None, timestamp, entropy).value
+    }.flatMap(parseC)
 
-  private[cncf] def validateC(id: ProcessExecutionId): Consequence[ProcessExecutionId] =
-    parseC(Option(id).map(_.value).getOrElse(""))
+  def parseC(value: String): Consequence[ProcessExecutionId] = {
+    if (!Option(value).exists(v => v.length <= 255 && v.matches("[a-z0-9_-]+")))
+      _invalid_c
+    else UniversalId.parseParts(value, "process_execution").flatMap { parts =>
+      if (parts.subkind.isEmpty && parts.value == value)
+        Consequence.success(new ProcessExecutionId(parts))
+      else _invalid_c
+    }
+  }
+
+  private def _invalid_c: Consequence[ProcessExecutionId] =
+    Consequence.argumentFormatError("executionId", "canonical path-safe process_execution UniversalId", "invalid")
+}
+
+sealed trait StoredProcessExecutionId derives CanEqual {
+  def value: String
+}
+
+object StoredProcessExecutionId {
+  final case class LegacyUuid private[processexecution] (value: String) extends StoredProcessExecutionId
+
+  def parseC(value: String): Consequence[StoredProcessExecutionId] =
+    if (Option(value).exists(_canonical_uuid)) Consequence.success(LegacyUuid(value))
+    else ProcessExecutionId.parseC(value)
 
   private def _canonical_uuid(value: String): Boolean =
     value.length == 36 && (try UUID.fromString(value).toString == value
       catch { case _: IllegalArgumentException => false })
+}
+
+/** The caller supplies the schema and boundary conversion for its context. */
+trait ProcessCompletionContextCodec[C] {
+  def schema: String
+  def encode(value: C): Consequence[Json]
+  def decode(value: Json): Consequence[C]
+  def decodeLegacy(value: JsonObject): Consequence[C] =
+    Consequence.argumentFormatError("callerContext", "explicit v2 caller-context decoder", "unavailable")
+}
+
+object ProcessCompletionContextCodec {
+  val empty: ProcessCompletionContextCodec[Unit] = new ProcessCompletionContextCodec[Unit] {
+    def schema: String = "cncf.no-context.v1"
+    def encode(value: Unit): Consequence[Json] = _missing_c
+    def decode(value: Json): Consequence[Unit] = _missing_c
+
+    private def _missing_c[A]: Consequence[A] =
+      Consequence.argumentFormatError("callerContext", "absent caller context", "present")
+  }
 }
 
 private[processexecution] object ProcessCompletionIdentity {
@@ -65,9 +112,12 @@ object ProcessExecutionOwner {
 
 final case class ProcessExecutionWorkspace(identity: String, root: String)
 
-/** Original admitted intent. The optional caller context is opaque JSON limited to 16 KiB in UTF-8. */
+enum ProcessCompletionOrigin {
+  case SuppliedResult, IntegratedSbt, LegacyProcess
+}
+
 final case class ProcessExecutionProvenance(
-  executionId: ProcessExecutionId,
+  executionId: StoredProcessExecutionId,
   owner: ProcessExecutionOwner,
   programIdentity: String,
   capability: String,
@@ -75,12 +125,11 @@ final case class ProcessExecutionProvenance(
   operation: String,
   workspace: Option[ProcessExecutionWorkspace],
   candidateIdentity: Option[String],
-  target: Json,
-  callerContext: Option[JsonObject] = None
+  origin: ProcessCompletionOrigin
 )
 
 final case class ProcessOutputReference private[processexecution] (
-  executionId: ProcessExecutionId,
+  executionId: StoredProcessExecutionId,
   stream: ProcessExecutionStream,
   private[processexecution] val owner: ProcessExecutionOwner
 )
@@ -89,36 +138,40 @@ final case class ProcessCompletionOutput(
   reference: ProcessOutputReference, retainedBytes: Long, byteCount: Long, complete: Boolean
 )
 
-/** The typed operation owns the interpretation of its versioned extension. */
-final case class ProcessCompletionEvidence(schema: String, payload: Json)
-
-final case class ProcessExecutionCompletion(
+final case class ProcessExecutionCompletion[+C](
   provenance: ProcessExecutionProvenance,
   termination: ProcessExecutionTermination,
   stdout: ProcessCompletionOutput,
   stderr: ProcessCompletionOutput,
   artifacts: Vector[ProcessExecutionArtifact],
   elapsedMillis: Long,
-  evidence: Option[ProcessCompletionEvidence]
+  callerContext: Option[C]
 )
 
-enum ProcessCompletionState {
+enum ProcessCompletionState[+C] {
   case Absent, Unfinished, Corrupt, Mismatch, Unreadable
-  case Partial(completion: Option[ProcessExecutionCompletion])
-  case Unconfirmed(completion: ProcessExecutionCompletion)
-  case Completed(completion: ProcessExecutionCompletion)
+  case Partial(completion: Option[ProcessExecutionCompletion[C]])
+  case Unconfirmed(completion: ProcessExecutionCompletion[C])
+  case Completed(completion: ProcessExecutionCompletion[C])
+
+  def retained: Option[ProcessExecutionCompletion[C]] = this match {
+    case Partial(value) => value
+    case Unconfirmed(value) => Some(value)
+    case Completed(value) => Some(value)
+    case _ => None
+  }
 }
 
 enum ProcessOutputRange {
   case Bytes(content: Vector[Byte])
-  case Unavailable(state: ProcessCompletionState)
+  case Unavailable(state: ProcessCompletionState[?])
 }
 
 object ProcessOutputRange {
   val maximumBytes: Int = 1024 * 1024
 }
 
-/** Each record is <root>/<owner-id>/<execution-uuid>/{stdout,stderr,terminal.json}.
+/** Each record is <root>/<owner-id>/<execution-id>/{stdout,stderr,terminal.json}.
   * The workflow assigns one writer per execution ID. Write terminal.json after both output
   * files have closed. Reads use the recorded state independent of current launch settings.
   */
@@ -137,41 +190,89 @@ private[cncf] final class ProcessExecutionCompletionStore(root: Path) {
   private val _terminal_name = "terminal.json"
   private val _stream_names = Vector("stdout", "stderr")
 
-  def sealC(provenance: ProcessExecutionProvenance, result: ProcessExecutionResult, limits: ProcessExecutionLimits,
-    evidence: Option[ProcessCompletionEvidence],
-    verify: ProcessExecutionCompletion => Boolean = _ => true): Consequence[ProcessCompletionState] =
-    recordDirectoryC(provenance.owner, provenance.executionId).flatMap { directory =>
-      Consequence {
-        val interrupted = Thread.interrupted()
-        try {
-          require(result.safeProgramIdentity == provenance.programIdentity && result.elapsedMillis >= 0L)
-          val stdout = _capture(result.stdout, limits.stdoutBytes.get, result.termination)
-          val stderr = _capture(result.stderr, limits.stderrBytes.get, result.termination)
-          val artifacts = result.artifacts.map(value => RetainedArtifact(value.name.value, value.kind.toString, value.byteCount))
-          val record = TerminalRecord(provenance, terminal(result.termination), stdout, stderr,
-            artifacts, result.elapsedMillis, evidence)
-          val (status, completion) = state(record)
-          require(verify(completion))
-          val body = terminalEvidence(record).noSpaces.getBytes(UTF_8)
-          require(body.length <= maximumMetadataBytes)
+  def saveC[C](owner: ProcessExecutionOwner, executionId: ProcessExecutionId,
+    result: ProcessExecutionResult, callerContext: Option[C], codec: ProcessCompletionContextCodec[C]
+  ): Consequence[ProcessCompletionState[C]] = {
+    val provenance = ProcessExecutionProvenance(executionId, owner, result.safeProgramIdentity, "",
+      "process", "saved-result", None, None, ProcessCompletionOrigin.SuppliedResult)
+    prepareSealC(provenance, callerContext, codec, None).flatMap { seal =>
+      seal(result, maximumStreamBytes.toLong, maximumStreamBytes.toLong, None)
+    }
+  }
 
-          Vector(root.getParent, root, directory.getParent, directory).foreach(_make_directory)
+  def prepareSealC[C](provenance: ProcessExecutionProvenance, callerContext: Option[C],
+    codec: ProcessCompletionContextCodec[C], target: Option[SbtCompletionTargetIdentity]
+  ): Consequence[(ProcessExecutionResult, Long, Long, Option[SbtCompletionEvidence]) => Consequence[ProcessCompletionState[C]]] =
+    for {
+      directory <- recordDirectoryC(provenance.owner, provenance.executionId)
+      _ <- Consequence {
+        val exists = Vector(root.getParent, root, directory.getParent, directory)
+          .forall(_directory_exists(_, _directory_traverse))
+        if (exists) {
           val terminalpath = directory.resolve(_terminal_name)
-          require(_regular(terminalpath, _file_write).isEmpty, "A terminal record already exists for this execution")
-          _write_capture(directory.resolve("stdout"), result.stdout)
-          _write_capture(directory.resolve("stderr"), result.stderr)
-          _write(terminalpath)(_write_bytes(_, body))
-          status
-        } finally if (interrupted) Thread.currentThread().interrupt()
+          require(_regular(terminalpath, Set.empty).isEmpty, "A terminal record already exists for this execution")
+        }
       }
+      context <- encodeContextC(callerContext, codec)
+    } yield (result, stdoutlimit, stderrlimit, evidence) =>
+      _seal_c(directory, provenance, callerContext, context, target, result, stdoutlimit, stderrlimit, evidence)
+
+  private def _seal_c[C](directory: Path, provenance: ProcessExecutionProvenance, callercontext: Option[C],
+    context: Option[EncodedContext], target: Option[SbtCompletionTargetIdentity], result: ProcessExecutionResult,
+    stdoutlimit: Long, stderrlimit: Long, evidence: Option[SbtCompletionEvidence]
+  ): Consequence[ProcessCompletionState[C]] = Consequence {
+    val interrupted = Thread.interrupted()
+    try {
+      require(ProcessCompletionIdentity.validText(result.safeProgramIdentity) &&
+        result.safeProgramIdentity == provenance.programIdentity && result.elapsedMillis >= 0L)
+      val stdout = _capture(result.stdout, stdoutlimit, result.termination)
+      val stderr = _capture(result.stderr, stderrlimit, result.termination)
+      val artifacts = result.artifacts.map(value => RetainedArtifact(value.name.value, value.kind.toString, value.byteCount))
+      val record = newRecord(provenance, context, target, result.termination, stdout, stderr,
+        artifacts, result.elapsedMillis, evidence)
+      val status = state(record, provenance, callercontext)
+      for (sbttarget <- target; sbtevidence <- evidence; completion <- status.retained) {
+        SbtCompletionEvidence.verifyC(completion, sbttarget, sbtevidence).TAKE
+      }
+      val body = terminalBytes(record)
+      require(body.length <= maximumMetadataBytes)
+
+      Vector(root.getParent, root, directory.getParent, directory).foreach(_make_directory)
+      val terminalpath = directory.resolve(_terminal_name)
+      require(_regular(terminalpath, _file_write).isEmpty, "A terminal record already exists for this execution")
+      _write_capture(directory.resolve("stdout"), result.stdout)
+      _write_capture(directory.resolve("stderr"), result.stderr)
+      _write(terminalpath)(_write_bytes(_, body))
+      status
+    } finally if (interrupted) Thread.currentThread().interrupt()
+  }
+
+  def lookupC[C](owner: ProcessExecutionOwner, executionId: StoredProcessExecutionId,
+    codec: ProcessCompletionContextCodec[C]): Consequence[ProcessCompletionState[C]] =
+    _lookup_c[C, ProcessCompletionState[C]](owner, executionId, codec)(Consequence.success) {
+      (_, status) => Consequence.success(status)
     }
 
-  def lookupC(owner: ProcessExecutionOwner, executionId: ProcessExecutionId): Consequence[ProcessCompletionState] =
-    recordDirectoryC(owner, executionId).map { directory =>
-      _read[ProcessCompletionState](directory, owner, executionId)(identity) { (record, status) =>
+  def sbtLookupC[C](owner: ProcessExecutionOwner, executionId: StoredProcessExecutionId,
+    codec: ProcessCompletionContextCodec[C]): Consequence[SbtCompletionState[C]] =
+    _lookup_c[C, SbtCompletionState[C]](owner, executionId, codec)(status => Consequence.success(SbtCompletionState(status, None))) {
+      (record, status) =>
+        status.retained match {
+          case Some(completion) => sbtFactsC(record, completion).map(facts => SbtCompletionState(status, Some(facts)))
+          case None => Consequence.success(SbtCompletionState(status, None))
+        }
+    }
+
+  private def _lookup_c[C, A](owner: ProcessExecutionOwner, id: StoredProcessExecutionId,
+    codec: ProcessCompletionContextCodec[C])(result: ProcessCompletionState[C] => Consequence[A])(
+    read: (TerminalRecord, ProcessCompletionState[C]) => Consequence[A]
+  ): Consequence[A] =
+    recordDirectoryC(owner, id).flatMap { directory =>
+      _read[Consequence[A]](directory, owner, id)(result) { (record, provenance) =>
         val stdout = _has_expected_size(directory.resolve("stdout"), record.stdout)
         val stderr = _has_expected_size(directory.resolve("stderr"), record.stderr)
-        if (stdout && stderr) status else Partial(None)
+        if (!stdout || !stderr) result(Partial(None))
+        else decodeContextC(record, codec).flatMap(value => read(record, state(record, provenance, value)))
       }
     }
 
@@ -185,7 +286,7 @@ private[cncf] final class ProcessExecutionCompletionStore(root: Path) {
       else _read_range_c(owner, reference.executionId, reference.stream, offset, length, _stream_names)
     }
 
-  def readRangeC(owner: ProcessExecutionOwner, executionId: ProcessExecutionId, stream: ProcessExecutionStream,
+  def readRangeC(owner: ProcessExecutionOwner, executionId: StoredProcessExecutionId, stream: ProcessExecutionStream,
     offset: Long, length: Int): Consequence[ProcessOutputRange] =
     _validate_range_c(offset, length).flatMap { _ =>
       Option(stream).fold(
@@ -202,33 +303,36 @@ private[cncf] final class ProcessExecutionCompletionStore(root: Path) {
     case ProcessExecutionStream.Stderr => "stderr"
   }
 
-  private def _read_range_c(owner: ProcessExecutionOwner, id: ProcessExecutionId, stream: ProcessExecutionStream,
+  private def _read_range_c(owner: ProcessExecutionOwner, id: StoredProcessExecutionId, stream: ProcessExecutionStream,
     offset: Long, length: Int, partialfiles: Vector[String]): Consequence[ProcessOutputRange] =
     recordDirectoryC(owner, id).map { directory =>
       _read[ProcessOutputRange](directory, owner, id, partialfiles)(ProcessOutputRange.Unavailable.apply) {
-        case (record, Completed(_)) =>
-          val path = directory.resolve(_stream_name(stream))
-          val retained = stream match {
-            case ProcessExecutionStream.Stdout => record.stdout
-            case ProcessExecutionStream.Stderr => record.stderr
+        (record, provenance) =>
+          state[Nothing](record, provenance, None) match {
+            case Completed(_) =>
+              val path = directory.resolve(_stream_name(stream))
+              val retained = stream match {
+                case ProcessExecutionStream.Stdout => record.stdout
+                case ProcessExecutionStream.Stderr => record.stderr
+              }
+              if (offset > retained.length) ProcessOutputRange.Unavailable(Mismatch)
+              else if (_regular(path, _file_read).isEmpty) ProcessOutputRange.Unavailable(Partial(None))
+              else {
+                val count = math.min(length.toLong, retained.length - offset).toInt
+                val content = Using.resource(FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) { channel =>
+                  require(channel.size() == retained.length)
+                  _read_bytes(channel, offset, count).toVector
+                }
+                ProcessOutputRange.Bytes(content)
+              }
+            case status => ProcessOutputRange.Unavailable(status)
           }
-          if (offset > retained.length) ProcessOutputRange.Unavailable(Mismatch)
-          else if (_regular(path, _file_read).isEmpty) ProcessOutputRange.Unavailable(Partial(None))
-          else {
-            val count = math.min(length.toLong, retained.length - offset).toInt
-            val content = Using.resource(FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) { channel =>
-              require(channel.size() == retained.length)
-              _read_bytes(channel, offset, count).toVector
-            }
-            ProcessOutputRange.Bytes(content)
-          }
-        case (_, status) => ProcessOutputRange.Unavailable(status)
       }
     }
 
-  private def _read[A](directory: Path, owner: ProcessExecutionOwner, id: ProcessExecutionId,
+  private def _read[A](directory: Path, owner: ProcessExecutionOwner, id: StoredProcessExecutionId,
     partialfiles: Vector[String] = _stream_names)(
-    otherwise: ProcessCompletionState => A)(read: (TerminalRecord, ProcessCompletionState) => A
+    otherwise: ProcessCompletionState[Nothing] => A)(read: (TerminalRecord, ProcessExecutionProvenance) => A
   ): A = {
     try {
       val terminalpath = directory.resolve(_terminal_name)
@@ -240,8 +344,9 @@ private[cncf] final class ProcessExecutionCompletionStore(root: Path) {
           otherwise(if (partial) Partial(None) else Unfinished)
         case Some(attrs) =>
           val record = readTerminal(_read_metadata(terminalpath, attrs.size()))
-          if (record.provenance.owner != owner || record.provenance.executionId != id) otherwise(Mismatch)
-          else read(record, state(record)._1)
+          val provenance = readProvenance(record)
+          if (provenance.owner != owner || provenance.executionId != id) otherwise(Mismatch)
+          else read(record, provenance)
       }
     } catch {
       case _: CharacterCodingException => otherwise(Corrupt)
@@ -250,9 +355,9 @@ private[cncf] final class ProcessExecutionCompletionStore(root: Path) {
     }
   }
 
-  private[cncf] def recordDirectoryC(owner: ProcessExecutionOwner, id: ProcessExecutionId): Consequence[Path] =
+  private[cncf] def recordDirectoryC(owner: ProcessExecutionOwner, id: StoredProcessExecutionId): Consequence[Path] =
     for {
-      executionid <- ProcessExecutionId.validateC(id)
+      executionid <- StoredProcessExecutionId.parseC(Option(id).fold("")(_.value))
       ownerid <- ProcessExecutionOwner.directoryIdC(owner)
     } yield root.resolve(ownerid).resolve(executionid.value)
 
@@ -307,12 +412,12 @@ private[cncf] final class ProcessExecutionCompletionStore(root: Path) {
     buffer.array()
   }
 
-  private def _read_metadata(path: Path, size: Long): Json = {
+  private def _read_metadata(path: Path, size: Long): String = {
     require(size > 0 && size <= maximumMetadataBytes)
     Using.resource(FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) { channel =>
       val body = _read_bytes(channel, 0, size.toInt)
       require(channel.size() == size)
-      parse(UTF_8.newDecoder().decode(ByteBuffer.wrap(body)).toString)
+      UTF_8.newDecoder().decode(ByteBuffer.wrap(body)).toString
     }
   }
 
@@ -371,117 +476,5 @@ private[cncf] object ProcessExecutionCompletionStore {
     case current: Component.Context => Consequence.success(current.component.instanceId.canonicalKey)
     case current => current.parent.map(_component_c).getOrElse(
       Consequence.securityPermissionDenied("Actual component instance required for Process Execution completion"))
-  }
-}
-
-private[processexecution] object ProcessCompletionWire {
-  val maximumMetadataBytes: Int = 16 * 1024 * 1024
-  val maximumStreamBytes: Int = 128 * 1024 * 1024
-  private val _maximum_caller_context_bytes = 16 * 1024
-  private val _parser = JawnParser(allowDuplicateKeys = false)
-
-  final case class RetainedCapture(length: Long, byteCount: Long, complete: Boolean)
-
-  final case class Terminal(kind: String, exit: Option[Int] = None, stream: Option[String] = None)
-  final case class RetainedArtifact(name: String, kind: String, byteCount: Long)
-  final case class TerminalRecord(provenance: ProcessExecutionProvenance, termination: Terminal, stdout: RetainedCapture,
-    stderr: RetainedCapture, artifacts: Vector[RetainedArtifact], elapsedMillis: Long,
-    evidence: Option[ProcessCompletionEvidence])
-
-  private given Encoder[ProcessExecutionId] = Encoder.encodeString.contramap(_.value)
-  private given Decoder[ProcessExecutionId] = Decoder.decodeString.emap(value =>
-    ProcessExecutionId.parseC(value).toOption.toRight("Invalid Process Execution ID"))
-  private given Encoder[ProcessExecutionOwner] = deriveEncoder
-  private given Decoder[ProcessExecutionOwner] = deriveDecoder
-  private given Encoder[ProcessExecutionWorkspace] = deriveEncoder
-  private given Decoder[ProcessExecutionWorkspace] = deriveDecoder
-  private given Encoder[ProcessExecutionProvenance] = deriveEncoder
-  private given Decoder[ProcessExecutionProvenance] = deriveDecoder
-  private given Encoder[RetainedCapture] = deriveEncoder
-  private given Decoder[RetainedCapture] = deriveDecoder
-  private given Encoder[Terminal] = deriveEncoder
-  private given Decoder[Terminal] = deriveDecoder
-  private given Encoder[ProcessCompletionEvidence] = deriveEncoder
-  private given Decoder[ProcessCompletionEvidence] = deriveDecoder
-  private given Encoder[RetainedArtifact] = deriveEncoder
-  private given Decoder[RetainedArtifact] = deriveDecoder
-  private given Encoder[TerminalRecord] = deriveEncoder
-  private given Decoder[TerminalRecord] = deriveDecoder
-
-  def validCallerContext(value: Option[JsonObject]): Boolean =
-    value.forall(context => Json.fromJsonObject(context).noSpaces.getBytes(UTF_8).length <= _maximum_caller_context_bytes)
-
-  def parse(text: String): Json = _parser.parse(text).toOption.get
-
-  def completeCapture(value: ProcessExecutionTermination): Boolean = value match {
-    case ProcessExecutionTermination.Exited(_) | ProcessExecutionTermination.NotStarted => true
-    case _ => false
-  }
-
-  def validateCapture(value: RetainedCapture): Unit =
-    require(value.length >= 0L && value.length <= maximumStreamBytes && value.byteCount >= value.length &&
-      (!value.complete || value.length == value.byteCount))
-
-  def terminalEvidence(record: TerminalRecord): Json =
-    Json.obj("schema" -> Json.fromString("cncf.process-execution-terminal.v2"), "terminal" ->
-      summon[Encoder[TerminalRecord]].apply(record))
-
-  def readTerminal(json: Json): TerminalRecord = {
-    val cursor = json.hcursor
-    require(cursor.get[String]("schema").toOption.contains("cncf.process-execution-terminal.v2"))
-    val record = cursor.get[TerminalRecord]("terminal").toOption.get
-    require(record.elapsedMillis >= 0L)
-    record
-  }
-
-  def terminal(value: ProcessExecutionTermination): Terminal = value match {
-    case ProcessExecutionTermination.Exited(code) => Terminal("exited", exit = Some(code))
-    case ProcessExecutionTermination.OutputLimitExceeded(stream) => Terminal("output-limit", stream = Some(stream.toString))
-    case ProcessExecutionTermination.ArtifactLimitExceeded => Terminal("artifact-limit")
-    case ProcessExecutionTermination.NotStarted => Terminal("not-started")
-    case ProcessExecutionTermination.LaunchFailed => Terminal("launch-failed")
-    case ProcessExecutionTermination.TimedOut => Terminal("timed-out")
-    case ProcessExecutionTermination.Cancelled => Terminal("cancelled")
-    case ProcessExecutionTermination.TerminationUnconfirmed => Terminal("unconfirmed")
-  }
-
-  def state(record: TerminalRecord): (ProcessCompletionState, ProcessExecutionCompletion) = {
-    val provenance = record.provenance
-    require(validCallerContext(provenance.callerContext))
-    validateCapture(record.stdout)
-    validateCapture(record.stderr)
-    def _output_(stream: ProcessExecutionStream, capture: RetainedCapture) =
-      ProcessCompletionOutput(ProcessOutputReference(provenance.executionId, stream, provenance.owner),
-        capture.length, capture.byteCount, capture.complete)
-    val termination = record.termination match {
-      case Terminal("exited", Some(code), None) => ProcessExecutionTermination.Exited(code)
-      case Terminal("output-limit", None, Some(stream)) =>
-        ProcessExecutionTermination.OutputLimitExceeded(ProcessExecutionStream.valueOf(stream))
-      case Terminal("artifact-limit", None, None) => ProcessExecutionTermination.ArtifactLimitExceeded
-      case Terminal("not-started", None, None) => ProcessExecutionTermination.NotStarted
-      case Terminal("launch-failed", None, None) => ProcessExecutionTermination.LaunchFailed
-      case Terminal("timed-out", None, None) => ProcessExecutionTermination.TimedOut
-      case Terminal("cancelled", None, None) => ProcessExecutionTermination.Cancelled
-      case Terminal("unconfirmed", None, None) => ProcessExecutionTermination.TerminationUnconfirmed
-      case _ => throw new IllegalArgumentException("Invalid retained termination")
-    }
-    require(completeCapture(termination) || (!record.stdout.complete && !record.stderr.complete))
-    if (termination == ProcessExecutionTermination.NotStarted)
-      require(record.stdout.byteCount == 0L && record.stderr.byteCount == 0L && record.artifacts.isEmpty)
-    val artifacts = record.artifacts.map { value =>
-      require(value.byteCount >= 0L)
-      ProcessExecutionArtifact(ProcessArtifactName.parseC(value.name).toOption.get,
-        ProcessArtifactKind.valueOf(value.kind), value.byteCount)
-    }
-    val completion = ProcessExecutionCompletion(provenance, termination,
-      _output_(ProcessExecutionStream.Stdout, record.stdout), _output_(ProcessExecutionStream.Stderr, record.stderr),
-      artifacts, record.elapsedMillis, record.evidence)
-    val status = termination match {
-      case ProcessExecutionTermination.TerminationUnconfirmed | ProcessExecutionTermination.LaunchFailed =>
-        ProcessCompletionState.Unconfirmed(completion)
-      case _ if !record.stdout.complete || !record.stderr.complete => ProcessCompletionState.Partial(Some(completion))
-      case _ => ProcessCompletionState.Completed(completion)
-    }
-    status -> completion
   }
 }

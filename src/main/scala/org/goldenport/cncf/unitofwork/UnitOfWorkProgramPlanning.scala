@@ -39,9 +39,10 @@ private[cncf] object UnitOfWorkOperationClassifier {
           UnitOfWorkOp.ValidationCheckExecAttempt(_, _) |
           UnitOfWorkOp.SbtExec(_, _) |
           UnitOfWorkOp.SbtExecAttempt(_, _) |
-          UnitOfWorkOp.SbtExecDurable(_, _, _, _, _) |
-          UnitOfWorkOp.SbtExecDurableAttempt(_, _, _, _, _) |
-          UnitOfWorkOp.ProcessCompletionLookup(_) |
+          UnitOfWorkOp.SbtExecDurableAttempt(_, _, _, _, _, _) |
+          UnitOfWorkOp.ProcessCompletionSave(_, _, _, _) |
+          UnitOfWorkOp.ProcessCompletionLookup(_, _) |
+          UnitOfWorkOp.SbtCompletionLookup(_, _) |
           UnitOfWorkOp.ProcessOutputRead(_, _, _) |
           UnitOfWorkOp.ProcessOutputReadById(_, _, _, _) |
           UnitOfWorkOp.ScalaToolRestore(_) |

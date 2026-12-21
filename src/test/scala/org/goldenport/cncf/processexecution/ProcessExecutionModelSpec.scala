@@ -2,7 +2,8 @@ package org.goldenport.cncf.processexecution
 
 import java.nio.file.{Files, Path}
 import java.nio.file.attribute.PosixFilePermissions
-import java.util.UUID
+import java.time.Instant
+import org.goldenport.cncf.context.IdGenerationContext
 import org.goldenport.Consequence
 import org.goldenport.cncf.resource.{
   ResourceTreeAccess,
@@ -29,6 +30,32 @@ final class ProcessExecutionModelSpec extends AnyWordSpec with Matchers with Giv
   private val _capabilities =
     Gen.nonEmptyListOf(Gen.alphaLowerChar).map(_.mkString.take(24))
 
+  "Process execution identity" should {
+    "round-trip allocated IDs and keep legacy UUIDs separate from launch identities" in {
+      Given("a context generator in a fixed namespace and a supplied instant")
+      val time = Instant.ofEpochMilli(1767225600123L)
+      val ids = Vector.fill(3)(ProcessExecutionId.generateC(time, _id_generation).toOption.get)
+      When("the issued IDs are parsed from their canonical string values")
+      Then("kind, timestamp and namespace round-trip without replacing any execution key")
+      ids.distinct shouldBe ids
+      ids.foreach { id =>
+        id.parts.kind shouldBe "process_execution"
+        id.parts.timestamp shouldBe time
+        id.parts.major shouldBe IdGenerationContext.DEFAULT_NAMESPACE.major
+        ProcessExecutionId.parseC(id.value).toOption shouldBe Some(id)
+        StoredProcessExecutionId.parseC(id.value).toOption shouldBe Some(id)
+      }
+      val value = ids.head.value
+      Vector(value.replace("process_execution", "job"), value + "/.", value + "A", value + "-",
+        value.replace("-1767225600123-", "-01767225600123-"), value + "_".repeat(256)).foreach { unsafe =>
+        StoredProcessExecutionId.parseC(unsafe).isFaillure shouldBe true
+      }
+      val uuid = "a1b2c3d4-e5f6-4789-abcd-0123456789ab"
+      StoredProcessExecutionId.parseC(uuid).toOption.get shouldBe a[StoredProcessExecutionId.LegacyUuid]
+      ProcessExecutionId.parseC(uuid).isFaillure shouldBe true
+    }
+  }
+
   "Process Execution completion storage" should {
     "withhold the terminal record until both streams have been written" in {
       val base = Files.createDirectories(Path.of("target", "process-completion-model-spec"))
@@ -37,9 +64,7 @@ final class ProcessExecutionModelSpec extends AnyWordSpec with Matchers with Giv
       val owner = ProcessExecutionOwner("fixture@default", "User", "principal")
       val storepath = root.resolve("store")
       val store = new ProcessExecutionCompletionStore(storepath)
-      val limits = ProcessExecutionLimits.empty.copy(stdoutBytes = Some(128L), stderrBytes = Some(128L))
-      val provenance = _provenance(owner)
-      val id = provenance.executionId
+      val id = _execution_id()
       val directory = store.recordDirectoryC(owner, id).toOption.getOrElse(fail("Expected a valid completion directory"))
       val mode = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
       val stdout = Vector[Byte](0, -1, 13, 10)
@@ -47,26 +72,26 @@ final class ProcessExecutionModelSpec extends AnyWordSpec with Matchers with Giv
       val process = ProcessExecutionResult(ProcessExecutionTermination.Exited(0),
         ProcessExecutionCapture(stdout, stdout.size.toLong, truncated = false),
         ProcessExecutionCapture(stderr, stderr.size.toLong, truncated = false),
-        Vector.empty, 11L, provenance.programIdentity)
+        Vector.empty, 11L, "model-fixture")
       try {
-        store.lookupC(owner, id).toOption shouldBe Some(ProcessCompletionState.Absent)
+        store.lookupC(owner, id, _empty_codec).toOption shouldBe Some(ProcessCompletionState.Absent)
         Files.createDirectories(directory, mode)
-        store.lookupC(owner, id).toOption shouldBe Some(ProcessCompletionState.Unfinished)
+        store.lookupC(owner, id, _empty_codec).toOption shouldBe Some(ProcessCompletionState.Unfinished)
         Files.createDirectory(directory.resolve("stderr"), mode)
-        store.sealC(provenance, process, limits, None).isFaillure shouldBe true
+        store.saveC(owner, id, process, None, _empty_codec).isFaillure shouldBe true
         Files.readAllBytes(directory.resolve("stdout")).toVector shouldBe stdout
         Files.exists(directory.resolve("terminal.json")) shouldBe false
         Files.delete(directory.resolve("stderr"))
-        store.lookupC(owner, id).toOption shouldBe Some(ProcessCompletionState.Partial(None))
+        store.lookupC(owner, id, _empty_codec).toOption shouldBe Some(ProcessCompletionState.Partial(None))
 
-        val complete = _provenance(owner)
-        val status = store.sealC(complete, process, limits, None).toOption.get
+        val complete = _execution_id()
+        val status = store.saveC(owner, complete, process, None, _empty_codec).toOption.get
         val result = status match {
           case ProcessCompletionState.Completed(value) => value
           case other => fail(s"Expected a terminal record: $other")
         }
         val reopened = new ProcessExecutionCompletionStore(storepath)
-        reopened.lookupC(owner, complete.executionId).toOption shouldBe Some(status)
+        reopened.lookupC(owner, complete, _empty_codec).toOption shouldBe Some(status)
         reopened.readRangeC(owner, result.stdout.reference, 0L, 4).toOption shouldBe Some(ProcessOutputRange.Bytes(stdout))
         reopened.readRangeC(owner, result.stderr.reference, 1L, 3).toOption shouldBe Some(ProcessOutputRange.Bytes(stderr.drop(1)))
         reopened.readRangeC(owner, result.stderr.reference, 3L, 1).toOption shouldBe Some(ProcessOutputRange.Bytes(Vector.empty))
@@ -85,18 +110,17 @@ final class ProcessExecutionModelSpec extends AnyWordSpec with Matchers with Giv
       val owner = ProcessExecutionOwner("fixture@default", "User", "principal")
       val storepath = root.resolve("store")
       val store = new ProcessExecutionCompletionStore(storepath)
-      val limits = ProcessExecutionLimits.empty.copy(stdoutBytes = Some(128L), stderrBytes = Some(128L))
-      val provenance = _provenance(owner)
-      val writer = _provenance(owner)
-      val directory = store.recordDirectoryC(owner, provenance.executionId).toOption.get
-      val writable = store.recordDirectoryC(owner, writer.executionId).toOption.get
+      val id = _execution_id()
+      val writer = _execution_id()
+      val directory = store.recordDirectoryC(owner, id).toOption.get
+      val writable = store.recordDirectoryC(owner, writer).toOption.get
       val capture = ProcessExecutionCapture(Vector[Byte](3, 4, 5), 3L, truncated = false)
       val process = ProcessExecutionResult(ProcessExecutionTermination.Exited(0), capture, capture,
-        Vector.empty, 11L, provenance.programIdentity)
+        Vector.empty, 11L, "model-fixture")
       val dirs = Vector(storepath, directory.getParent, directory)
       val files = Vector("terminal.json", "stdout", "stderr").map(directory.resolve(_))
       try {
-        val status = store.sealC(provenance, process, limits, None).toOption.get
+        val status = store.saveC(owner, id, process, None, _empty_codec).toOption.get
         val result = status match {
           case ProcessCompletionState.Completed(value) => value
           case other => fail(s"Expected completion: $other")
@@ -110,24 +134,24 @@ final class ProcessExecutionModelSpec extends AnyWordSpec with Matchers with Giv
         files.foreach(path => _set_mode(path, "r--------"))
         val reference = result.stdout.reference
         Then("lookup and range reads succeed without write permissions")
-        store.lookupC(owner, provenance.executionId).toOption shouldBe Some(status)
+        store.lookupC(owner, id, _empty_codec).toOption shouldBe Some(status)
         store.readRangeC(owner, reference, 1L, 2).toOption shouldBe Some(ProcessOutputRange.Bytes(Vector[Byte](4, 5)))
-        store.sealC(writer, process, limits, None).isFaillure shouldBe true
+        store.saveC(owner, writer, process, None, _empty_codec).isFaillure shouldBe true
         Files.exists(writable) shouldBe false
         _set_mode(writable.getParent, "rwx------")
         _set_mode(directory, "rwx------")
         Files.createDirectory(writable, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")))
         val existing = Files.createFile(writable.resolve("stdout"))
         _set_mode(existing, "r--------")
-        store.sealC(writer, process, limits, None).isFaillure shouldBe true
+        store.saveC(owner, writer, process, None, _empty_codec).isFaillure shouldBe true
         Files.exists(writable.resolve("terminal.json")) shouldBe false
         _set_mode(existing, "-w-------")
         _set_mode(writable, "-wx------")
-        store.sealC(writer, process, limits, None).toOption.get shouldBe a[ProcessCompletionState.Completed]
+        store.saveC(owner, writer, process, None, _empty_codec).toOption.get shouldBe a[ProcessCompletionState.Completed[?]]
         _set_mode(writable, "rwx------")
-        store.lookupC(owner, writer.executionId).toOption shouldBe Some(ProcessCompletionState.Unreadable)
+        store.lookupC(owner, writer, _empty_codec).toOption shouldBe Some(ProcessCompletionState.Unreadable)
         _set_mode(existing, "rw-------")
-        store.lookupC(owner, writer.executionId).toOption.get shouldBe a[ProcessCompletionState.Completed]
+        store.lookupC(owner, writer, _empty_codec).toOption.get shouldBe a[ProcessCompletionState.Completed[?]]
 
         When("a managed path lacks required owner rights or grants group or other access")
         Then("both lookup and selected ranges refuse access")
@@ -135,13 +159,13 @@ final class ProcessExecutionModelSpec extends AnyWordSpec with Matchers with Giv
         val unavailable = Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Unreadable))
         Vector("r--------", "--x------", "r-xr-x---", "r-x-----x").foreach { mode =>
           _set_mode(directory, mode)
-          store.lookupC(owner, provenance.executionId).toOption shouldBe denied
+          store.lookupC(owner, id, _empty_codec).toOption shouldBe denied
           store.readRangeC(owner, reference, 0L, 1).toOption shouldBe unavailable
         }
         _set_mode(directory, "rwx------")
         Vector("-w-------", "r--r-----", "r-----r--").foreach { mode =>
           _set_mode(directory.resolve("stdout"), mode)
-          store.lookupC(owner, provenance.executionId).toOption shouldBe denied
+          store.lookupC(owner, id, _empty_codec).toOption shouldBe denied
           store.readRangeC(owner, reference, 0L, 1).toOption shouldBe unavailable
         }
       } finally {
@@ -158,14 +182,13 @@ final class ProcessExecutionModelSpec extends AnyWordSpec with Matchers with Giv
       val cleanup = new ProcessExecutionWorkArea(root)
       val owner = ProcessExecutionOwner("fixture@default", "User", "principal")
       val store = new ProcessExecutionCompletionStore(root.resolve("store"))
-      val limits = ProcessExecutionLimits.empty.copy(stdoutBytes = Some(128L), stderrBytes = Some(128L))
-      val provenance = _provenance(owner)
+      val id = _execution_id()
       val capture = ProcessExecutionCapture(Vector[Byte](4), 1L, truncated = false)
       val process = ProcessExecutionResult(ProcessExecutionTermination.Exited(0), capture, capture,
-        Vector.empty, 11L, provenance.programIdentity)
-      val directory = store.recordDirectoryC(owner, provenance.executionId).toOption.get
+        Vector.empty, 11L, "model-fixture")
+      val directory = store.recordDirectoryC(owner, id).toOption.get
       try {
-        val result = store.sealC(provenance, process, limits, None).toOption.get match {
+        val result = store.saveC(owner, id, process, None, _empty_codec).toOption.get match {
           case ProcessCompletionState.Completed(value) => value
           case other => fail(s"Expected completion: $other")
         }
@@ -176,7 +199,7 @@ final class ProcessExecutionModelSpec extends AnyWordSpec with Matchers with Giv
         Then("neither lookup nor the range operation follows the link")
         val corrupt = Some(ProcessCompletionState.Corrupt)
         val unavailable = Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Corrupt))
-        store.lookupC(owner, provenance.executionId).toOption shouldBe corrupt
+        store.lookupC(owner, id, _empty_codec).toOption shouldBe corrupt
         store.readRangeC(owner, result.stdout.reference, 0L, 1).toOption shouldBe unavailable
         Files.delete(stdout)
         Files.move(displaced, stdout)
@@ -185,7 +208,7 @@ final class ProcessExecutionModelSpec extends AnyWordSpec with Matchers with Giv
         val moved = Files.move(directory, root.resolve("displaced-execution"))
         Files.createSymbolicLink(directory, moved)
         Then("both operations again refuse to follow it")
-        store.lookupC(owner, provenance.executionId).toOption shouldBe corrupt
+        store.lookupC(owner, id, _empty_codec).toOption shouldBe corrupt
         store.readRangeC(owner, result.stdout.reference, 0L, 1).toOption shouldBe unavailable
       } finally cleanup.close()
     }
@@ -195,11 +218,12 @@ final class ProcessExecutionModelSpec extends AnyWordSpec with Matchers with Giv
     Files.setPosixFilePermissions(path, PosixFilePermissions.fromString(mode))
   }
 
-  private def _provenance(owner: ProcessExecutionOwner): ProcessExecutionProvenance =
-    ProcessExecutionProvenance(ProcessExecutionId.parseC(UUID.randomUUID().toString).toOption
-      .getOrElse(fail("Expected a canonical fixture UUID")),
-      owner, "deterministic-test-program", "completion-fixture", "fixture", "capture", None, None,
-      io.circe.Json.fromString("fixture capture"))
+  private val _empty_codec = ProcessCompletionContextCodec.empty
+  private val _id_generation = IdGenerationContext.deterministic(IdGenerationContext.DEFAULT_NAMESPACE, "completion-model")
+
+  private def _execution_id(): ProcessExecutionId =
+    ProcessExecutionId.generateC(Instant.EPOCH, _id_generation).toOption.getOrElse(fail("Expected a canonical fixture execution ID"))
+
 
   "Fixed selected Git stage programs" should {
     "apply the fixed capability's actual grant while the broader capability is also granted" in {

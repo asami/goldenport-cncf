@@ -70,30 +70,35 @@ final class SbtExecutionBinaryCompatibilitySpec extends AnyWordSpec with Matcher
       }
     }
 
-    "preserve the existing durable and range JVM descriptors alongside the new overloads" in {
-      Given("the protected Behavior DSL and its erased JVM parameter types")
+    "expose typed completion descriptors for the coordinated producer and consumer pair" in {
+      Given("the registered Behavior DSL and its erased JVM parameter types")
       val behavior = classOf[BehaviorProcessExecutionPart]
-      val durableparameters = Vector(classOf[SbtTarget], classOf[SbtOperation], classOf[ProcessExecutionId], classOf[String])
+      val codec = classOf[ProcessCompletionContextCodec[?]]
+      val durable = Vector(classOf[SbtTarget], classOf[SbtOperation], classOf[ProcessExecutionId], classOf[String],
+        classOf[Option[?]], codec)
+      val lookup = Vector(classOf[StoredProcessExecutionId], codec)
       val rangetypes = Vector(java.lang.Long.TYPE, java.lang.Integer.TYPE)
-      val referenceparameters = Vector(classOf[ProcessOutputReference]) ++ rangetypes
-      val uuidparameters = Vector(classOf[ProcessExecutionId], classOf[ProcessExecutionStream]) ++ rangetypes
+      val reference = Vector(classOf[ProcessOutputReference]) ++ rangetypes
+      val storedid = Vector(classOf[StoredProcessExecutionId], classOf[ProcessExecutionStream]) ++ rangetypes
       def _result_type_(name: String, parameters: Vector[Class[?]]): String = {
         val method = behavior.getMethod(name, parameters*)
         method.getReturnType.getName shouldBe "org.goldenport.ConsequenceT"
         method.getGenericReturnType.getTypeName
       }
-      When("the original signatures and both additions are read from the JVM")
-      Then("the old entries retain their return types and the additions use separate signatures")
-      _result_type_("sbt_exec_attempt", durableparameters) should include(classOf[ProcessCompletionState].getName)
-      _result_type_("sbt_exec_attempt", durableparameters :+ classOf[Option[?]]) should include(classOf[ProcessCompletionState].getName)
-      _result_type_("process_completion", Vector(classOf[ProcessExecutionId])) should include(classOf[ProcessCompletionState].getName)
-      _result_type_("process_output_range", referenceparameters) should include(classOf[ProcessOutputRange].getName)
-      _result_type_("sbt_exec_durable_attempt", durableparameters :+ classOf[Option[?]]) should include(classOf[SbtDurableExecutionAttempt].getName)
-      _result_type_("process_output_range", uuidparameters) should include(classOf[ProcessOutputRange].getName)
-      classOf[UnitOfWorkOp.SbtExecDurable].getConstructors.exists(
-        _.getParameterTypes.toVector == (durableparameters :+ classOf[Option[?]])) shouldBe true
+      When("the completion descriptors are read from the JVM")
+      Then("typed context travels with the save, launch and lookup while range reads remain independent")
+      _result_type_("process_save_completion",
+        Vector(classOf[ProcessExecutionId], classOf[ProcessExecutionResult], classOf[Option[?]], codec)) should include(
+        classOf[ProcessCompletionState[?]].getName)
+      _result_type_("process_completion", lookup) should include(classOf[ProcessCompletionState[?]].getName)
+      _result_type_("sbt_completion", lookup) should include(classOf[SbtCompletionState[?]].getName)
+      _result_type_("sbt_exec_durable_attempt", durable) should include(classOf[SbtDurableExecutionAttempt[?]].getName)
+      _result_type_("process_output_range", reference) should include(classOf[ProcessOutputRange].getName)
+      _result_type_("process_output_range", storedid) should include(classOf[ProcessOutputRange].getName)
+      classOf[UnitOfWorkOp.SbtExecDurableAttempt[?]].getConstructors.exists(
+        _.getParameterTypes.toVector == durable) shouldBe true
       classOf[UnitOfWorkOp.ProcessOutputRead].getConstructors.exists(
-        _.getParameterTypes.toVector == referenceparameters) shouldBe true
+        _.getParameterTypes.toVector == reference) shouldBe true
     }
 
     "retain the observation version without changing the evidence constructor" in {

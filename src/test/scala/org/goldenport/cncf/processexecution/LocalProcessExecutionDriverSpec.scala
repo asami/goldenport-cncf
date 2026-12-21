@@ -1016,17 +1016,17 @@ wait
           result.stderr.byteCount shouldBe 16L
           result.stderr.truncated shouldBe false
           val owner = ProcessExecutionOwner("capture-fixture@default", "User", "fixture")
-          val id = ProcessExecutionId.parseC(java.util.UUID.randomUUID().toString).toOption
-            .getOrElse(fail("Expected a canonical fixture UUID"))
-          val provenance = ProcessExecutionProvenance(id, owner, result.safeProgramIdentity,
-            execution.definition.capability.print, "fixture", "capture", None, None,
-            io.circe.Json.fromLong(bytes))
+          val id = ProcessExecutionId.generateC(java.time.Instant.EPOCH,
+            org.goldenport.cncf.context.IdGenerationContext.default(
+              org.goldenport.cncf.context.IdGenerationContext.DEFAULT_NAMESPACE)).toOption
+            .getOrElse(fail("Expected a canonical fixture execution ID"))
           val directory = root.resolve("retained")
           val store = new ProcessExecutionCompletionStore(directory)
+          val codec = ProcessCompletionContextCodec.empty
           When("a fresh store reads a bounded interval within the large output")
-          store.sealC(provenance, result, execution.effectiveLimits, None).isSuccess shouldBe true
+          store.saveC(owner, id, result, None, codec).isSuccess shouldBe true
           val reader = new ProcessExecutionCompletionStore(directory)
-          val retained = reader.lookupC(owner, id).toOption.get match {
+          val retained = reader.lookupC(owner, id, codec).toOption.get match {
             case ProcessCompletionState.Completed(value) => value
             case other => fail(s"Expected a complete retained capture: $other")
           }
