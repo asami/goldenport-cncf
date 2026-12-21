@@ -1,5 +1,6 @@
 package org.goldenport.cncf.projection
 
+import org.goldenport.cncf.dataintegration.{ExchangeDescriptor, ExchangeSchemaProjection}
 import org.goldenport.cncf.component.Component
 import org.goldenport.cncf.naming.NamingConventions
 import org.goldenport.datatype.I18nString
@@ -12,6 +13,9 @@ import org.goldenport.protocol.spec.{ServiceDefinition, OperationDefinition}
  * @author  ASAMI, Tomoharu
  */
 object OpenApiProjection {
+  private[cncf] def internalExchangeOpenApi(descriptor: ExchangeDescriptor.Descriptor): io.circe.Json =
+    ExchangeSchemaProjection.openApi(descriptor)
+
   import MetaProjectionSupport._
 
   def projectComponent(component: Component): String = {

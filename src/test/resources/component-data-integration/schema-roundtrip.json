@@ -1,0 +1,12 @@
+{
+  "orderId": "SO-001",
+  "total": {"amount": 2900.00010000000000000000001, "currency": "JPY"},
+  "orderDate": "2026-12-22",
+  "observedAt": "2026-12-22T23:15:30.123456789Z",
+  "status": {"code": "OPEN", "system": "sales-order-status"},
+  "customer": {"id": "C-014", "target": "sales.Customer"},
+  "lines": [
+    {"lineId": "002", "quantity": {"amount": 1, "unit": "EA"}},
+    {"lineId": "001", "quantity": {"amount": 2.50, "unit": "EA"}}
+  ]
+}
