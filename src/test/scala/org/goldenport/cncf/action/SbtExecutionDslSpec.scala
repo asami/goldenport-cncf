@@ -298,12 +298,15 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
           When("the ordinary typed UoW retains the available process facts")
           val status = interpreter.interpret(operation).toOption.get
           Then("lookup preserves the disposition without presenting a passing completion")
-          status match {
-            case ProcessCompletionState.Unconfirmed(value) => value.termination shouldBe termination
-            case ProcessCompletionState.Partial(Some(value)) => value.termination shouldBe termination
+          val completion = status match {
+            case ProcessCompletionState.Unconfirmed(value) => value
+            case ProcessCompletionState.Partial(Some(value)) => value
             case other => fail(s"Expected incomplete process evidence: $other")
           }
+          completion.termination shouldBe termination
           interpreter.interpret(UnitOfWorkOp.ProcessCompletionLookup(id)).toOption shouldBe Some(status)
+          interpreter.interpret(UnitOfWorkOp.ProcessOutputRead(completion.stdout.reference, 0L, 1)).toOption shouldBe
+            Some(ProcessOutputRange.Unavailable(status))
           fixture.profile.driver.executions.size shouldBe 1
         } finally { uow.dispose(); _close(fixture.root) }
       }
@@ -355,7 +358,7 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
       } finally { uow.dispose(); _close(fixture.root) }
     }
 
-    "reject retained zero-exit outcomes that contradict TestOnly or ADMISSION evidence" in {
+    "reject contradictory zero-exit TestOnly or ADMISSION evidence at typed adoption" in {
       Given("complete managed captures for a successful TestOnly and an empty ADMISSION")
       val testonly = _selection_process(Vector("org.example.SelectedSpec"))
         .copy(safeProgramIdentity = _test_only_capability.print)
@@ -407,13 +410,16 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
           consumer.interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Completed(completed))
 
           When("only the sealed test selection or outcome fields are changed")
-          Then("the authorized reader classifies the contradictory record as corrupt without launching SBT")
+          Then("generic lookup and repeated range reads succeed while SBT adoption rejects the evidence")
           changes.foreach { change =>
             val changed = body.hcursor.downField("terminal").downField("evidence").downField("payload")
               .withFocus(_.mapObject(change)).top.getOrElse(fail("Could not update the stored evidence payload"))
             Files.writeString(record, changed.noSpaces)
-            consumer.interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Corrupt)
-            consumer.interpret(range).toOption shouldBe Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Corrupt))
+            val recovered = _completed(consumer, lookup)
+            SbtCompletionEvidence.fromC(recovered).isFaillure shouldBe true
+            (1 to 2).foreach { _ =>
+              consumer.interpret(range).toOption shouldBe Some(ProcessOutputRange.Bytes(native.stdout.content.take(1)))
+            }
           }
           fixture.profile.driver.executions.size shouldBe 1
         } finally { writer.dispose(); reader.dispose(); _close(fixture.root) }
@@ -481,19 +487,51 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
           val scenariochanges = selected.toVector.map(_ =>
             _change_(verified, "classes" -> Json.arr(Json.fromString(other))))
 
-          Then("lookup and output read reject every contradiction without launching again")
+          Then("SBT adoption rejects every contradiction and authorized output remains readable")
           (Vector(changedselection, matchingchangedobservation) ++ observationchanges ++ scenariochanges)
             .foreach { changed =>
               Files.writeString(record, changed.noSpaces)
-              consumer.interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Corrupt)
-              consumer.interpret(range).toOption shouldBe Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Corrupt))
+              val recovered = _completed(consumer, lookup)
+              SbtCompletionEvidence.fromC(recovered).isFaillure shouldBe true
+              consumer.interpret(range).toOption shouldBe Some(ProcessOutputRange.Bytes(native.stdout.content.take(1)))
             }
           fixture.profile.driver.executions.size shouldBe 1
         } finally { writer.dispose(); reader.dispose(); _close(fixture.root) }
       }
     }
 
-    "distinguish wrong identity, contradictory evidence, unreadable, short and missing files" in {
+    "recover non-SBT completion data and opaque evidence through ordinary typed operations" in {
+      Given("a generic terminal record owned by an authenticated component principal")
+      val native = _result(ProcessExecutionTermination.Exited(0)).copy(safeProgramIdentity = "generic-fixture",
+        stdout = ProcessExecutionCapture(Vector[Byte](7, 8, 9), 3L, truncated = false))
+      val fixture = _fixture(native)
+      val context = _authenticated_context(fixture.context)
+      val uow = new UnitOfWork(context)
+      val root = fixture.root.resolve("retained")
+      val store = new ProcessExecutionCompletionStore(root)
+      val owner = ProcessExecutionCompletionStore.ownerC(context).toOption.get
+      val id = _execution_id()
+      val provenance = ProcessExecutionProvenance(id, owner, native.safeProgramIdentity, "fixture-capability",
+        "fixture", "capture", None, None, Json.fromString("fixed-target"))
+      val evidence = ProcessCompletionEvidence("fixture.v1", Json.obj("opaque" -> Json.arr(Json.fromInt(42))))
+      try {
+        val status = store.sealC(provenance, native, _limits, Some(evidence)).toOption.get
+        When("a fresh UnitOfWork reads the original execution through the generic lookup and range operations")
+        val interpreter = new UnitOfWorkInterpreter(uow, Some(new ProcessExecutionCompletionStore(root)))
+        val lookup = UnitOfWorkOp.ProcessCompletionLookup(id)
+        val completed = _completed(interpreter, lookup)
+        Then("the original facts and bytes are available without launching a process or interpreting the extension")
+        ProcessCompletionState.Completed(completed) shouldBe status
+        completed.provenance shouldBe provenance
+        completed.evidence shouldBe Some(evidence)
+        interpreter.interpret(UnitOfWorkOp.ProcessOutputRead(completed.stdout.reference, 1L, 2)).toOption shouldBe
+          Some(ProcessOutputRange.Bytes(Vector[Byte](8, 9)))
+        SbtCompletionEvidence.fromC(completed).isFaillure shouldBe true
+        fixture.profile.driver.executions shouldBe empty
+      } finally { uow.dispose(); _close(fixture.root) }
+    }
+
+    "distinguish crossed identity and inconsistent storage while reading streams independently" in {
       Given("a complete typed Compile and an authorized fresh interpreter")
       val native = _result(ProcessExecutionTermination.Exited(0)).copy(safeProgramIdentity = _compile_capability.print,
         stdout = ProcessExecutionCapture(Vector[Byte](1, 2), 2L, truncated = false))
@@ -519,6 +557,8 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
         val stdout = record.resolveSibling("stdout")
         val stderr = record.resolveSibling("stderr")
         val range = UnitOfWorkOp.ProcessOutputRead(completed.stdout.reference, 0L, 1)
+        val errorrange = UnitOfWorkOp.ProcessOutputRead(completed.stderr.reference, 0L, 1)
+        val bytes = Some(ProcessOutputRange.Bytes(Vector[Byte](1)))
         Files.size(stdout) shouldBe native.stdout.content.size.toLong
         Files.size(stderr) shouldBe native.stderr.content.size.toLong
 
@@ -526,10 +566,24 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
         Files.writeString(record, body.replace(s"\"executionId\":\"${id.value}\"", s"\"executionId\":\"${_execution_id().value}\""))
         consumer.interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Mismatch)
         consumer.interpret(range).toOption shouldBe Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Mismatch))
+        Files.writeString(record, body.replace("\"principal\":\"completion-local-user\"", "\"principal\":\"crossed-user\""))
+        consumer.interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Mismatch)
+        consumer.interpret(range).toOption shouldBe Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Mismatch))
 
         When("the typed SBT outcome contradicts the terminal exit")
         Files.writeString(record, body.replace("\"kind\":\"exited\",\"exit\":0", "\"kind\":\"exited\",\"exit\":1"))
+        val recovered = _completed(consumer, lookup)
+        recovered.termination shouldBe ProcessExecutionTermination.Exited(1)
+        SbtCompletionEvidence.fromC(recovered).isFaillure shouldBe true
+        consumer.interpret(range).toOption shouldBe bytes
+
+        When("the terminal encoding itself exceeds its size limit or is invalid")
+        Files.write(record, Array.fill[Byte](16 * 1024 * 1024 + 1)(0))
         consumer.interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Corrupt)
+        consumer.interpret(range).toOption shouldBe Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Corrupt))
+        Files.writeString(record, "{")
+        consumer.interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Corrupt)
+        consumer.interpret(range).toOption shouldBe Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Corrupt))
         Files.writeString(record, body)
 
         When("a required stream is no longer readable under the store access policy")
@@ -537,18 +591,21 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
         Files.setPosixFilePermissions(stderr, PosixFilePermissions.fromString("-w-------"))
         try {
           consumer.interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Unreadable)
-          consumer.interpret(range).toOption shouldBe Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Unreadable))
+          consumer.interpret(errorrange).toOption shouldBe Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Unreadable))
+          consumer.interpret(range).toOption shouldBe bytes
         } finally Files.setPosixFilePermissions(stderr, permissions)
 
         When("the stream becomes shorter than its recorded length")
         Files.write(stderr, Array[Byte](2), StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)
         consumer.interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Corrupt)
-        consumer.interpret(range).toOption shouldBe Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Corrupt))
+        consumer.interpret(errorrange).toOption shouldBe Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Corrupt))
+        consumer.interpret(range).toOption shouldBe bytes
 
         When("the stream is removed")
         Files.delete(stderr)
         consumer.interpret(lookup).toOption shouldBe Some(ProcessCompletionState.Partial(None))
-        consumer.interpret(range).toOption shouldBe Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Partial(None)))
+        consumer.interpret(errorrange).toOption shouldBe Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Partial(None)))
+        consumer.interpret(range).toOption shouldBe bytes
         fixture.profile.driver.executions.size shouldBe 1
       } finally { writer.dispose(); reader.dispose(); _close(fixture.root) }
     }
@@ -2052,6 +2109,13 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
 
   private def _record_directory(store: ProcessExecutionCompletionStore, owner: ProcessExecutionOwner, id: ProcessExecutionId): Path =
     store.recordDirectoryC(owner, id).toOption.getOrElse(fail("Expected a valid completion directory"))
+
+  private def _completed(interpreter: UnitOfWorkInterpreter,
+    lookup: UnitOfWorkOp.ProcessCompletionLookup): ProcessExecutionCompletion =
+    interpreter.interpret(lookup).toOption match {
+      case Some(ProcessCompletionState.Completed(value)) => value
+      case other => fail(s"Expected a generic completion: $other")
+    }
 
   private def _fixture(
     result: ProcessExecutionResult,

@@ -353,6 +353,41 @@ in [Typed SBT execution](typed-sbt-execution.md). The reusable ExternalEffect
 vocabulary describes Build on a logical workspace without granting authority
 or implying rollback or hard OS containment.
 
+### Retained Process Completion
+
+The authenticated component instance and principal identify the owner of a
+retained execution. The caller retains a canonical execution UUID before
+launch. The completion store uses
+`<completion-root>/<owner-id>/<execution-uuid>/{stdout,stderr,terminal.json}`.
+The single writer closes both output streams before writing the bounded
+terminal record. The record includes the original provenance, termination,
+output lengths and completeness, and any typed evidence extension.
+
+Managed directories and files are created with private modes `0700` and
+`0600`. A reader needs owner read and traverse permissions on each managed
+directory and owner read permission on each file it consults. Modes `0500`
+and `0400` suffice for reads. Writers need traverse permission on existing
+managed ancestors, write and traverse permissions on a managed directory
+where they create an entry, and owner write permission on existing output
+files. Managed entries must have the storage owner's identity and
+the expected directory or regular file type. Entries exposed to group or
+other users and symbolic links are refused.
+
+`process_completion` checks the owner and UUID, generic terminal
+consistency, and both retained file lengths. `Completed` means a consistent
+generic terminal record with complete captures. Each typed consumer
+interprets its own evidence once when adopting it. For SBT, this is
+`SbtCompletionEvidence.fromC`, which can reject contradictory SBT evidence in
+a generically complete record.
+
+`process_output_range` verifies the authenticated output reference and
+generic terminal state, then checks the selected stream's recorded and
+actual length and reads only the requested bytes. Each call permits at most
+1 MiB and returns the available suffix when the range reaches EOF. It can
+return bytes even if typed evidence is rejected or the other stream cannot
+be read. Incomplete or unconfirmed terminal states remain unavailable for
+range reads. Lookup and range reads never start the original process.
+
 ## Cancellation And Job Contract
 
 The interpreter registers an active process handle with the active execution

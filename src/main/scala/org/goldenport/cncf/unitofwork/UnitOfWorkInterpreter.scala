@@ -1615,23 +1615,23 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
           prepared <- SbtExecutionAdmission.prepareC(context, target, operation, bound)
           limits <- ProcessExecutionCompletionStore.boundLimitsC(prepared.effectiveLimits)
           execution = prepared.copy(effectiveLimits = limits)
-          state <- _execute_durable_process_c(store, provenance, execution) { native =>
-            SbtCompletionEvidence.sealEvidence(SbtExecutionAdmission.decode(target, operation, execution, native))
-          }
+          state <- _execute_durable_process_c(store, provenance, execution)(
+            native => SbtCompletionEvidence.sealEvidence(SbtExecutionAdmission.decode(target, operation, execution, native)),
+            completion => SbtCompletionEvidence.fromC(completion).isSuccess)
         } yield state
       }
 
     case UnitOfWorkOp.ProcessCompletionLookup(executionid) =>
       _with_calltree("uow:process:completion-lookup") {
         _completion_store_c.flatMap { store =>
-          ProcessExecutionCompletionStore.ownerC(uow.executionContext).flatMap(store.lookupC(_, executionid, _verify_completion_evidence))
+          ProcessExecutionCompletionStore.ownerC(uow.executionContext).flatMap(store.lookupC(_, executionid))
         }
       }
 
     case UnitOfWorkOp.ProcessOutputRead(reference, offset, length) =>
       _with_calltree("uow:process:output-read") {
         _completion_store_c.flatMap { store =>
-          ProcessExecutionCompletionStore.ownerC(uow.executionContext).flatMap(store.readRangeC(_, reference, offset, length, _verify_completion_evidence))
+          ProcessExecutionCompletionStore.ownerC(uow.executionContext).flatMap(store.readRangeC(_, reference, offset, length))
         }
       }
 
@@ -2657,22 +2657,20 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
   private def _completion_store_c: Consequence[ProcessExecutionCompletionStore] =
     completionStore.fold(ProcessExecutionCompletionStore.systemC)(Consequence.success(_))
 
-  private def _verify_completion_evidence(value: ProcessExecutionCompletion): Boolean =
-    value.provenance.family == "sbt" && SbtCompletionEvidence.fromC(value).isSuccess
-
   private def _execute_durable_process_c(
     store: ProcessExecutionCompletionStore,
     provenance: ProcessExecutionProvenance,
     execution: ResolvedProcessExecution
   )(
-    evidence: ProcessExecutionResult => org.goldenport.cncf.processexecution.ProcessCompletionEvidence
+    evidence: ProcessExecutionResult => org.goldenport.cncf.processexecution.ProcessCompletionEvidence,
+    verify: ProcessExecutionCompletion => Boolean
   ): Consequence[ProcessCompletionState] = {
     var sealedstate = Option.empty[ProcessCompletionState]
     _with_process_execution_calltree(execution) {
       _execute_process_c(execution, Some { result =>
         val interrupted = Thread.interrupted()
         try Consequence(evidence(result)).flatMap { observed =>
-          store.sealC(provenance, result, execution.effectiveLimits, Some(observed), _verify_completion_evidence).map { state =>
+          store.sealC(provenance, result, execution.effectiveLimits, Some(observed), verify).map { state =>
             sealedstate = Some(state)
           }
         } finally if (interrupted) Thread.currentThread().interrupt()

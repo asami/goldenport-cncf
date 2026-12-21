@@ -6,7 +6,7 @@ import java.nio.channels.FileChannel
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{AccessDeniedException, Files, LinkOption, NoSuchFileException, OpenOption, Path, StandardOpenOption}
-import java.nio.file.attribute.{PosixFileAttributes, PosixFilePermissions}
+import java.nio.file.attribute.{PosixFileAttributes, PosixFilePermission, PosixFilePermissions}
 import java.util.{HexFormat, UUID}
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
@@ -125,9 +125,15 @@ object ProcessOutputRange {
 private[cncf] final class ProcessExecutionCompletionStore(root: Path) {
   import ProcessCompletionState.*
   import ProcessCompletionWire.*
+  import PosixFilePermission.{OWNER_EXECUTE, OWNER_READ, OWNER_WRITE}
 
   private val _directory_mode = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------"))
   private val _file_mode = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
+  private val _directory_read = Set(OWNER_READ, OWNER_EXECUTE)
+  private val _directory_traverse = Set(OWNER_EXECUTE)
+  private val _directory_write = Set(OWNER_WRITE, OWNER_EXECUTE)
+  private val _file_read = Set(OWNER_READ)
+  private val _file_write = Set(OWNER_WRITE)
   private val _terminal_name = "terminal.json"
 
   def sealC(provenance: ProcessExecutionProvenance, result: ProcessExecutionResult, limits: ProcessExecutionLimits,
@@ -150,7 +156,7 @@ private[cncf] final class ProcessExecutionCompletionStore(root: Path) {
 
           Vector(root.getParent, root, directory.getParent, directory).foreach(_make_directory)
           val terminalpath = directory.resolve(_terminal_name)
-          require(_regular(terminalpath).isEmpty, "A terminal record already exists for this execution")
+          require(_regular(terminalpath, _file_write).isEmpty, "A terminal record already exists for this execution")
           _write_capture(directory.resolve("stdout"), result.stdout)
           _write_capture(directory.resolve("stderr"), result.stderr)
           _write(terminalpath)(_write_bytes(_, body))
@@ -159,14 +165,17 @@ private[cncf] final class ProcessExecutionCompletionStore(root: Path) {
       }
     }
 
-  def lookupC(owner: ProcessExecutionOwner, executionId: ProcessExecutionId,
-    verify: ProcessExecutionCompletion => Boolean = _ => true): Consequence[ProcessCompletionState] =
+  def lookupC(owner: ProcessExecutionOwner, executionId: ProcessExecutionId): Consequence[ProcessCompletionState] =
     recordDirectoryC(owner, executionId).map { directory =>
-      _read[ProcessCompletionState](directory, owner, executionId, verify)(identity)((_, value) => Completed(value))
+      _read[ProcessCompletionState](directory, owner, executionId)(identity) { (record, status) =>
+        val stdout = _has_expected_size(directory.resolve("stdout"), record.stdout)
+        val stderr = _has_expected_size(directory.resolve("stderr"), record.stderr)
+        if (stdout && stderr) status else Partial(None)
+      }
     }
 
   def readRangeC(owner: ProcessExecutionOwner, reference: ProcessOutputReference, offset: Long,
-    length: Int, verify: ProcessExecutionCompletion => Boolean = _ => true): Consequence[ProcessOutputRange] =
+    length: Int): Consequence[ProcessOutputRange] =
     if (offset < 0L || length <= 0 || length > ProcessOutputRange.maximumBytes)
       Consequence.argumentFormatError("range", "nonnegative offset and length between 1 and 1048576 bytes", "invalid")
     else if (reference == null || reference.stream == null)
@@ -174,48 +183,41 @@ private[cncf] final class ProcessExecutionCompletionStore(root: Path) {
     else if (reference.owner != owner)
       Consequence.securityPermissionDenied("Process Execution output reference belongs to another owner")
     else recordDirectoryC(owner, reference.executionId).map { directory =>
-      _read[ProcessOutputRange](directory, owner, reference.executionId, verify)(ProcessOutputRange.Unavailable.apply) { (record, _) =>
-        val (path, retained) = reference.stream match {
-          case ProcessExecutionStream.Stdout => (directory.resolve("stdout"), record.stdout)
-          case ProcessExecutionStream.Stderr => (directory.resolve("stderr"), record.stderr)
-        }
-        if (offset > retained.length) ProcessOutputRange.Unavailable(Mismatch)
-        else {
-          val count = math.min(length.toLong, retained.length - offset).toInt
-          val content = Using.resource(FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) { channel =>
-            require(channel.size() == retained.length)
-            _read_bytes(channel, offset, count).toVector
+      _read[ProcessOutputRange](directory, owner, reference.executionId)(ProcessOutputRange.Unavailable.apply) {
+        case (record, Completed(_)) =>
+          val (path, retained) = reference.stream match {
+            case ProcessExecutionStream.Stdout => (directory.resolve("stdout"), record.stdout)
+            case ProcessExecutionStream.Stderr => (directory.resolve("stderr"), record.stderr)
           }
-          ProcessOutputRange.Bytes(content)
-        }
+          if (offset > retained.length) ProcessOutputRange.Unavailable(Mismatch)
+          else if (_regular(path, _file_read).isEmpty) ProcessOutputRange.Unavailable(Partial(None))
+          else {
+            val count = math.min(length.toLong, retained.length - offset).toInt
+            val content = Using.resource(FileChannel.open(path, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) { channel =>
+              require(channel.size() == retained.length)
+              _read_bytes(channel, offset, count).toVector
+            }
+            ProcessOutputRange.Bytes(content)
+          }
+        case (_, status) => ProcessOutputRange.Unavailable(status)
       }
     }
 
-  private def _read[A](directory: Path, owner: ProcessExecutionOwner, id: ProcessExecutionId,
-    verify: ProcessExecutionCompletion => Boolean)(otherwise: ProcessCompletionState => A)(
-    complete: (TerminalRecord, ProcessExecutionCompletion) => A
+  private def _read[A](directory: Path, owner: ProcessExecutionOwner, id: ProcessExecutionId)(
+    otherwise: ProcessCompletionState => A)(read: (TerminalRecord, ProcessCompletionState) => A
   ): A = {
     try {
       val terminalpath = directory.resolve(_terminal_name)
-      if (!Vector(root.getParent, root, directory.getParent, directory).forall(_directory_exists)) otherwise(Absent)
-      else _regular(terminalpath) match {
+      if (!Vector(root.getParent, root, directory.getParent, directory).forall(_directory_exists(_, _directory_read)))
+        otherwise(Absent)
+      else _regular(terminalpath, _file_read) match {
         case None =>
-          val partial = Vector("stdout", "stderr").exists(name => _regular(directory.resolve(name)).nonEmpty)
+          val partial = Vector("stdout", "stderr").exists(name => _regular(directory.resolve(name), _file_read).nonEmpty)
           otherwise(if (partial) Partial(None) else Unfinished)
         case Some(attrs) =>
           val record = readTerminal(_read_metadata(terminalpath, attrs.size()))
           if (record.provenance.owner != owner || record.provenance.executionId != id) otherwise(Mismatch)
-          else {
-            val (status, completion) = state(record)
-            require(verify(completion))
-            val stdout = _has_expected_size(directory.resolve("stdout"), record.stdout)
-            val stderr = _has_expected_size(directory.resolve("stderr"), record.stderr)
-            if (!stdout || !stderr) otherwise(Partial(None))
-            else status match {
-              case Completed(value) => complete(record, value)
-              case _ => otherwise(status)
-            }
-          }
+          else read(record, state(record)._1)
       }
     } catch {
       case _: CharacterCodingException => otherwise(Corrupt)
@@ -230,32 +232,40 @@ private[cncf] final class ProcessExecutionCompletionStore(root: Path) {
       ownerid <- ProcessExecutionOwner.directoryIdC(owner)
     } yield root.resolve(ownerid).resolve(executionid.value)
 
-  private def _directory_exists(path: Path): Boolean = try {
+  private def _directory_exists(path: Path, rights: Set[PosixFilePermission]): Boolean = try {
     val attrs = Files.readAttributes(path, classOf[PosixFileAttributes], LinkOption.NOFOLLOW_LINKS)
     require(attrs.isDirectory)
-    if (path.startsWith(root) && (attrs.permissions() != _directory_mode.value() ||
-      attrs.owner() != Files.getOwner(root.getParent, LinkOption.NOFOLLOW_LINKS)))
-      throw new AccessDeniedException(path.toString)
+    if (path.startsWith(root)) _check_private_access(path, attrs, rights)
     true
   } catch { case _: NoSuchFileException => false }
 
   private def _make_directory(path: Path): Unit =
-    if (!_directory_exists(path)) {
-      Files.createDirectories(path, _directory_mode)
-      require(_directory_exists(path))
+    if (!_directory_exists(path, _directory_traverse)) {
+      if (path == root.getParent) Files.createDirectories(path, _directory_mode)
+      else {
+        require(_directory_exists(path.getParent, _directory_write))
+        Files.createDirectory(path, _directory_mode)
+      }
+      require(_directory_exists(path, _directory_traverse))
     }
 
-  private def _regular(path: Path): Option[PosixFileAttributes] = try {
+  private def _regular(path: Path, rights: Set[PosixFilePermission]): Option[PosixFileAttributes] = try {
     val attrs = Files.readAttributes(path, classOf[PosixFileAttributes], LinkOption.NOFOLLOW_LINKS)
     require(attrs.isRegularFile)
-    if (attrs.permissions() != _file_mode.value() ||
-      attrs.owner() != Files.getOwner(root.getParent, LinkOption.NOFOLLOW_LINKS))
-      throw new AccessDeniedException(path.toString)
+    _check_private_access(path, attrs, rights)
     Some(attrs)
   } catch { case _: NoSuchFileException => None }
 
+  private def _check_private_access(path: Path, attrs: PosixFileAttributes, rights: Set[PosixFilePermission]): Unit = {
+    val permissions = attrs.permissions()
+    if (!rights.forall(permissions.contains) || !_directory_mode.value().containsAll(permissions) ||
+      attrs.owner() != Files.getOwner(root.getParent, LinkOption.NOFOLLOW_LINKS))
+      throw new AccessDeniedException(path.toString)
+  }
+
   private def _write(path: Path)(write: FileChannel => Unit): Unit = {
-    _regular(path)
+    if (_regular(path, _file_write).isEmpty)
+      require(_directory_exists(path.getParent, _directory_write))
     Using.resource(FileChannel.open(path,
       Set[OpenOption](StandardOpenOption.WRITE, StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING,
         LinkOption.NOFOLLOW_LINKS).asJava, _file_mode))(write)
@@ -298,7 +308,7 @@ private[cncf] final class ProcessExecutionCompletionStore(root: Path) {
     }
 
   private def _has_expected_size(path: Path, capture: RetainedCapture): Boolean =
-    _regular(path).exists { attrs =>
+    _regular(path, _file_read).exists { attrs =>
       require(attrs.size() == capture.length)
       true
     }

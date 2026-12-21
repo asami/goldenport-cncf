@@ -72,8 +72,127 @@ final class ProcessExecutionModelSpec extends AnyWordSpec with Matchers with Giv
         reopened.readRangeC(owner, result.stderr.reference, 3L, 1).toOption shouldBe Some(ProcessOutputRange.Bytes(Vector.empty))
         reopened.readRangeC(owner, result.stderr.reference, 4L, 1).toOption shouldBe
           Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Mismatch))
+        reopened.readRangeC(owner, result.stdout.reference, -1L, 1).isFaillure shouldBe true
+        reopened.readRangeC(owner, result.stdout.reference, 0L, 0).isFaillure shouldBe true
       } finally cleanup.close()
     }
+
+    "separate private creation modes from the rights needed to read and write" in {
+      Given("a store with distinct read and write fixtures below a private test directory")
+      val base = Files.createDirectories(Path.of("target", "process-completion-model-spec"))
+      val root = Files.createTempDirectory(base, "access-").toAbsolutePath
+      val cleanup = new ProcessExecutionWorkArea(root)
+      val owner = ProcessExecutionOwner("fixture@default", "User", "principal")
+      val storepath = root.resolve("store")
+      val store = new ProcessExecutionCompletionStore(storepath)
+      val limits = ProcessExecutionLimits.empty.copy(stdoutBytes = Some(128L), stderrBytes = Some(128L))
+      val provenance = _provenance(owner)
+      val writer = _provenance(owner)
+      val directory = store.recordDirectoryC(owner, provenance.executionId).toOption.get
+      val writable = store.recordDirectoryC(owner, writer.executionId).toOption.get
+      val capture = ProcessExecutionCapture(Vector[Byte](3, 4, 5), 3L, truncated = false)
+      val process = ProcessExecutionResult(ProcessExecutionTermination.Exited(0), capture, capture,
+        Vector.empty, 11L, provenance.programIdentity)
+      val dirs = Vector(storepath, directory.getParent, directory)
+      val files = Vector("terminal.json", "stdout", "stderr").map(directory.resolve(_))
+      try {
+        val status = store.sealC(provenance, process, limits, None).toOption.get
+        val result = status match {
+          case ProcessCompletionState.Completed(value) => value
+          case other => fail(s"Expected completion: $other")
+        }
+        Then("newly written directory and file entries are private by default")
+        dirs.map(path => PosixFilePermissions.toString(Files.getPosixFilePermissions(path))).distinct shouldBe Vector("rwx------")
+        files.map(path => PosixFilePermissions.toString(Files.getPosixFilePermissions(path))).distinct shouldBe Vector("rw-------")
+
+        When("the terminal and both streams are read-only under private read and traverse directories")
+        dirs.foreach(path => _set_mode(path, "r-x------"))
+        files.foreach(path => _set_mode(path, "r--------"))
+        val reference = result.stdout.reference
+        Then("lookup and range reads succeed without write permissions")
+        store.lookupC(owner, provenance.executionId).toOption shouldBe Some(status)
+        store.readRangeC(owner, reference, 1L, 2).toOption shouldBe Some(ProcessOutputRange.Bytes(Vector[Byte](4, 5)))
+        store.sealC(writer, process, limits, None).isFaillure shouldBe true
+        Files.exists(writable) shouldBe false
+        _set_mode(writable.getParent, "rwx------")
+        _set_mode(directory, "rwx------")
+        Files.createDirectory(writable, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")))
+        val existing = Files.createFile(writable.resolve("stdout"))
+        _set_mode(existing, "r--------")
+        store.sealC(writer, process, limits, None).isFaillure shouldBe true
+        Files.exists(writable.resolve("terminal.json")) shouldBe false
+        _set_mode(existing, "-w-------")
+        _set_mode(writable, "-wx------")
+        store.sealC(writer, process, limits, None).toOption.get shouldBe a[ProcessCompletionState.Completed]
+        _set_mode(writable, "rwx------")
+        store.lookupC(owner, writer.executionId).toOption shouldBe Some(ProcessCompletionState.Unreadable)
+        _set_mode(existing, "rw-------")
+        store.lookupC(owner, writer.executionId).toOption.get shouldBe a[ProcessCompletionState.Completed]
+
+        When("a managed path lacks required owner rights or grants group or other access")
+        Then("both lookup and selected ranges refuse access")
+        val denied = Some(ProcessCompletionState.Unreadable)
+        val unavailable = Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Unreadable))
+        Vector("r--------", "--x------", "r-xr-x---", "r-x-----x").foreach { mode =>
+          _set_mode(directory, mode)
+          store.lookupC(owner, provenance.executionId).toOption shouldBe denied
+          store.readRangeC(owner, reference, 0L, 1).toOption shouldBe unavailable
+        }
+        _set_mode(directory, "rwx------")
+        Vector("-w-------", "r--r-----", "r-----r--").foreach { mode =>
+          _set_mode(directory.resolve("stdout"), mode)
+          store.lookupC(owner, provenance.executionId).toOption shouldBe denied
+          store.readRangeC(owner, reference, 0L, 1).toOption shouldBe unavailable
+        }
+      } finally {
+        dirs.filter(Files.isDirectory(_)).foreach(path => _set_mode(path, "rwx------"))
+        if (Files.isDirectory(writable)) _set_mode(writable, "rwx------")
+        cleanup.close()
+      }
+    }
+
+    "refuse links in the managed directory and stream paths" in {
+      Given("a complete record and an ordinary file with the same bytes outside its stream paths")
+      val base = Files.createDirectories(Path.of("target", "process-completion-model-spec"))
+      val root = Files.createTempDirectory(base, "links-").toAbsolutePath
+      val cleanup = new ProcessExecutionWorkArea(root)
+      val owner = ProcessExecutionOwner("fixture@default", "User", "principal")
+      val store = new ProcessExecutionCompletionStore(root.resolve("store"))
+      val limits = ProcessExecutionLimits.empty.copy(stdoutBytes = Some(128L), stderrBytes = Some(128L))
+      val provenance = _provenance(owner)
+      val capture = ProcessExecutionCapture(Vector[Byte](4), 1L, truncated = false)
+      val process = ProcessExecutionResult(ProcessExecutionTermination.Exited(0), capture, capture,
+        Vector.empty, 11L, provenance.programIdentity)
+      val directory = store.recordDirectoryC(owner, provenance.executionId).toOption.get
+      try {
+        val result = store.sealC(provenance, process, limits, None).toOption.get match {
+          case ProcessCompletionState.Completed(value) => value
+          case other => fail(s"Expected completion: $other")
+        }
+        When("a stream entry is replaced with a link to the original file")
+        val stdout = directory.resolve("stdout")
+        val displaced = Files.move(stdout, root.resolve("displaced-stdout"))
+        Files.createSymbolicLink(stdout, displaced)
+        Then("neither lookup nor the range operation follows the link")
+        val corrupt = Some(ProcessCompletionState.Corrupt)
+        val unavailable = Some(ProcessOutputRange.Unavailable(ProcessCompletionState.Corrupt))
+        store.lookupC(owner, provenance.executionId).toOption shouldBe corrupt
+        store.readRangeC(owner, result.stdout.reference, 0L, 1).toOption shouldBe unavailable
+        Files.delete(stdout)
+        Files.move(displaced, stdout)
+
+        When("the record directory itself links to the original record")
+        val moved = Files.move(directory, root.resolve("displaced-execution"))
+        Files.createSymbolicLink(directory, moved)
+        Then("both operations again refuse to follow it")
+        store.lookupC(owner, provenance.executionId).toOption shouldBe corrupt
+        store.readRangeC(owner, result.stdout.reference, 0L, 1).toOption shouldBe unavailable
+      } finally cleanup.close()
+    }
+  }
+
+  private def _set_mode(path: Path, mode: String): Unit = {
+    Files.setPosixFilePermissions(path, PosixFilePermissions.fromString(mode))
   }
 
   private def _provenance(owner: ProcessExecutionOwner): ProcessExecutionProvenance =
