@@ -373,6 +373,18 @@ files. Managed entries must have the storage owner's identity and
 the expected directory or regular file type. Entries exposed to group or
 other users and symbolic links are refused.
 
+`sbt_exec_durable_attempt(target, operation, executionId, candidateIdentity, callerContext)`
+uses the same execution path as the existing durable `sbt_exec_attempt`
+overloads. `PreLaunchRejected` carries the original conclusion when admission
+or preparation refuses the request before the driver is invoked. `Observed`
+carries the sealed process state, including an actual `NotStarted` receipt
+when the driver returned one. A failure at or after driver invocation without
+a returned sealed state is `Uncertain` and carries the execution UUID and
+original conclusion. The old overloads expose both refusals as failures with
+the original conclusion. If the caller loses the response, it looks up the
+original UUID. A missing or unreadable record does not establish that the
+process never ran.
+
 `process_completion` checks the owner and UUID, generic terminal
 consistency, and both retained file lengths. `Completed` means a consistent
 generic terminal record with complete captures. Each typed consumer
@@ -380,13 +392,18 @@ interprets its own evidence once when adopting it. For SBT, this is
 `SbtCompletionEvidence.fromC`, which can reject contradictory SBT evidence in
 a generically complete record.
 
-`process_output_range` verifies the authenticated output reference and
-generic terminal state, then checks the selected stream's recorded and
-actual length and reads only the requested bytes. Each call permits at most
-1 MiB and returns the available suffix when the range reaches EOF. It can
-return bytes even if typed evidence is rejected or the other stream cannot
-be read. Incomplete or unconfirmed terminal states remain unavailable for
-range reads. Lookup and range reads never start the original process.
+`process_output_range(executionId, stream, offset, length)` resolves the owner
+from the authenticated UnitOfWork and reads that owner's selected stream
+using the saved UUID. It can run in a fresh UnitOfWork without the original
+launch configuration or a completion lookup. The reference overload still
+verifies that the retained reference belongs to the current owner. Both
+check generic terminal consistency, the selected stream's recorded and
+actual length, and the requested bounds. Each call permits at most 1 MiB
+and returns the available suffix when the range reaches EOF. The UUID
+overload can return bytes when the other stream is missing, short or
+unreadable, and neither overload interprets SBT evidence. Incomplete or
+unconfirmed terminal states remain unavailable for range reads. Lookup and
+range reads never start the original process.
 
 ## Cancellation And Job Contract
 

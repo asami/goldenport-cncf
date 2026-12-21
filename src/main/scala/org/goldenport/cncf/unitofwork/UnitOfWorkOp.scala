@@ -22,7 +22,7 @@ import org.goldenport.cncf.blob.{
 }
 import org.goldenport.cncf.embedded.{EmbeddedDataStore, EmbeddedStatement, EmbeddedUpdateResult}
 import org.goldenport.cncf.processexecution.{GitExecutionResult, GitOperation, GitTarget, ProcessExecutionResult, ResolvedProcessExecution, SbtCompilerEvidence, SbtExecutionAttempt, SbtExecutionResult, SbtOperation, SbtTarget}
-import org.goldenport.cncf.processexecution.{ProcessCompletionState, ProcessExecutionId, ProcessOutputRange, ProcessOutputReference}
+import org.goldenport.cncf.processexecution.{ProcessCompletionState, ProcessExecutionId, ProcessExecutionStream, ProcessOutputRange, ProcessOutputReference, SbtDurableExecutionAttempt}
 import org.goldenport.cncf.processexecution.{ValidationCheckExecutionAttempt, ValidationCheckExecutionResult, ValidationCheckOperation, ValidationCheckTarget}
 import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceTarget, ScalaToolWorkspaceReference, ScalaToolTarget, ScalaToolOperation, ScalaToolExecutionResult, ScalaToolExecutionAttempt, ScalaToolEffectReceipt, ScalaToolRestorationResult}
 import org.goldenport.cncf.processexecution.{FlutterTarget, FlutterOperation, FlutterExecutionResult, FlutterExecutionAttempt}
@@ -195,9 +195,13 @@ object UnitOfWorkOp {
 
   final case class SbtExecDurable(target: SbtTarget, operation: SbtOperation, executionId: ProcessExecutionId,
     candidateIdentity: String, callerContext: Option[JsonObject] = None) extends UnitOfWorkOp[ProcessCompletionState]
+  final case class SbtExecDurableAttempt(target: SbtTarget, operation: SbtOperation, executionId: ProcessExecutionId,
+    candidateIdentity: String, callerContext: Option[JsonObject] = None) extends UnitOfWorkOp[SbtDurableExecutionAttempt]
   final case class ProcessCompletionLookup(executionId: ProcessExecutionId) extends UnitOfWorkOp[ProcessCompletionState]
   final case class ProcessOutputRead(reference: ProcessOutputReference, offset: Long, length: Int)
     extends UnitOfWorkOp[ProcessOutputRange]
+  final case class ProcessOutputReadById(executionId: ProcessExecutionId, stream: ProcessExecutionStream,
+    offset: Long, length: Int) extends UnitOfWorkOp[ProcessOutputRange]
 
   final case class ScalaToolRestore(receipt: ScalaToolEffectReceipt) extends UnitOfWorkOp[ScalaToolRestorationResult]
   final case class ScalaToolBind(target: ScalaToolWorkspaceTarget) extends UnitOfWorkOp[ScalaToolWorkspaceReference]

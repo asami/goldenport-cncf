@@ -144,8 +144,10 @@ import org.goldenport.cncf.processexecution.{
   ResolvedProcessExecution,
   ProcessCompletionState,
   ProcessExecutionId,
+  ProcessExecutionStream,
   ProcessOutputRange,
   ProcessOutputReference,
+  SbtDurableExecutionAttempt,
   SbtExecutionAttempt,
   SbtExecutionResult,
   SbtOperation,
@@ -451,12 +453,21 @@ trait BehaviorProcessExecutionPart extends BehaviorFeaturePart { self: Behavior.
     callerContext: Option[JsonObject]): ExecUowM[ProcessCompletionState] =
     ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.SbtExecDurable(target, operation, executionId, candidateIdentity, callerContext)))
 
+  protected final def sbt_exec_durable_attempt(target: SbtTarget, operation: SbtOperation,
+    executionId: ProcessExecutionId, candidateIdentity: String,
+    callerContext: Option[JsonObject] = None): ExecUowM[SbtDurableExecutionAttempt] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.SbtExecDurableAttempt(target, operation, executionId, candidateIdentity, callerContext)))
+
   protected final def process_completion(executionId: ProcessExecutionId): ExecUowM[ProcessCompletionState] =
     ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ProcessCompletionLookup(executionId)))
 
   protected final def process_output_range(reference: ProcessOutputReference, offset: Long,
     length: Int): ExecUowM[ProcessOutputRange] =
     ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ProcessOutputRead(reference, offset, length)))
+
+  protected final def process_output_range(executionId: ProcessExecutionId, stream: ProcessExecutionStream,
+    offset: Long, length: Int): ExecUowM[ProcessOutputRange] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ProcessOutputReadById(executionId, stream, offset, length)))
 
   /** Resolves a provider's logical request through the runtime-owned admission service before
     * creating the resolved-only UnitOfWork operation.

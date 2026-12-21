@@ -135,6 +135,7 @@ private[cncf] final class ProcessExecutionCompletionStore(root: Path) {
   private val _file_read = Set(OWNER_READ)
   private val _file_write = Set(OWNER_WRITE)
   private val _terminal_name = "terminal.json"
+  private val _stream_names = Vector("stdout", "stderr")
 
   def sealC(provenance: ProcessExecutionProvenance, result: ProcessExecutionResult, limits: ProcessExecutionLimits,
     evidence: Option[ProcessCompletionEvidence],
@@ -176,18 +177,40 @@ private[cncf] final class ProcessExecutionCompletionStore(root: Path) {
 
   def readRangeC(owner: ProcessExecutionOwner, reference: ProcessOutputReference, offset: Long,
     length: Int): Consequence[ProcessOutputRange] =
-    if (offset < 0L || length <= 0 || length > ProcessOutputRange.maximumBytes)
-      Consequence.argumentFormatError("range", "nonnegative offset and length between 1 and 1048576 bytes", "invalid")
-    else if (reference == null || reference.stream == null)
-      Consequence.argumentFormatError("outputReference", "valid durable process output reference", "invalid")
-    else if (reference.owner != owner)
-      Consequence.securityPermissionDenied("Process Execution output reference belongs to another owner")
-    else recordDirectoryC(owner, reference.executionId).map { directory =>
-      _read[ProcessOutputRange](directory, owner, reference.executionId)(ProcessOutputRange.Unavailable.apply) {
+    _validate_range_c(offset, length).flatMap { _ =>
+      if (reference == null || reference.stream == null)
+        Consequence.argumentFormatError("outputReference", "valid durable process output reference", "invalid")
+      else if (reference.owner != owner)
+        Consequence.securityPermissionDenied("Process Execution output reference belongs to another owner")
+      else _read_range_c(owner, reference.executionId, reference.stream, offset, length, _stream_names)
+    }
+
+  def readRangeC(owner: ProcessExecutionOwner, executionId: ProcessExecutionId, stream: ProcessExecutionStream,
+    offset: Long, length: Int): Consequence[ProcessOutputRange] =
+    _validate_range_c(offset, length).flatMap { _ =>
+      Option(stream).fold(
+        Consequence.argumentFormatError[ProcessOutputRange]("stream", "stdout or stderr", "invalid")
+      )(selected => _read_range_c(owner, executionId, selected, offset, length, Vector(_stream_name(selected))))
+    }
+
+  private def _validate_range_c(offset: Long, length: Int): Consequence[Unit] =
+    if (offset >= 0L && length > 0 && length <= ProcessOutputRange.maximumBytes) Consequence.unit
+    else Consequence.argumentFormatError("range", "nonnegative offset and length between 1 and 1048576 bytes", "invalid")
+
+  private def _stream_name(stream: ProcessExecutionStream): String = stream match {
+    case ProcessExecutionStream.Stdout => "stdout"
+    case ProcessExecutionStream.Stderr => "stderr"
+  }
+
+  private def _read_range_c(owner: ProcessExecutionOwner, id: ProcessExecutionId, stream: ProcessExecutionStream,
+    offset: Long, length: Int, partialfiles: Vector[String]): Consequence[ProcessOutputRange] =
+    recordDirectoryC(owner, id).map { directory =>
+      _read[ProcessOutputRange](directory, owner, id, partialfiles)(ProcessOutputRange.Unavailable.apply) {
         case (record, Completed(_)) =>
-          val (path, retained) = reference.stream match {
-            case ProcessExecutionStream.Stdout => (directory.resolve("stdout"), record.stdout)
-            case ProcessExecutionStream.Stderr => (directory.resolve("stderr"), record.stderr)
+          val path = directory.resolve(_stream_name(stream))
+          val retained = stream match {
+            case ProcessExecutionStream.Stdout => record.stdout
+            case ProcessExecutionStream.Stderr => record.stderr
           }
           if (offset > retained.length) ProcessOutputRange.Unavailable(Mismatch)
           else if (_regular(path, _file_read).isEmpty) ProcessOutputRange.Unavailable(Partial(None))
@@ -203,7 +226,8 @@ private[cncf] final class ProcessExecutionCompletionStore(root: Path) {
       }
     }
 
-  private def _read[A](directory: Path, owner: ProcessExecutionOwner, id: ProcessExecutionId)(
+  private def _read[A](directory: Path, owner: ProcessExecutionOwner, id: ProcessExecutionId,
+    partialfiles: Vector[String] = _stream_names)(
     otherwise: ProcessCompletionState => A)(read: (TerminalRecord, ProcessCompletionState) => A
   ): A = {
     try {
@@ -212,7 +236,7 @@ private[cncf] final class ProcessExecutionCompletionStore(root: Path) {
         otherwise(Absent)
       else _regular(terminalpath, _file_read) match {
         case None =>
-          val partial = Vector("stdout", "stderr").exists(name => _regular(directory.resolve(name), _file_read).nonEmpty)
+          val partial = partialfiles.exists(name => _regular(directory.resolve(name), _file_read).nonEmpty)
           otherwise(if (partial) Partial(None) else Unfinished)
         case Some(attrs) =>
           val record = readTerminal(_read_metadata(terminalpath, attrs.size()))

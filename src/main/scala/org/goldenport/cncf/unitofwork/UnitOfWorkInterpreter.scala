@@ -44,12 +44,16 @@ import org.goldenport.cncf.processexecution.{
   SbtCompilerResourceAudit,
   ProcessCompletionState,
   ProcessExecutionCompletion,
+  ProcessExecutionId,
   ProcessExecutionProvenance,
   ProcessExecutionCompletionStore,
   SbtCompletionEvidence,
+  SbtDurableExecutionAttempt,
   SbtExecutionAdmission,
   SbtExecutionAttempt,
   SbtExecutionResult,
+  SbtOperation,
+  SbtTarget,
   ValidationCheckExecutionAdmission,
   ValidationCheckExecutionAttempt,
   GitExecutionAdmission, GitTarget, GitManagedWorktreeSelection, GitObjectId, GitManagedWorktreeAttempt, GitManagedWorktreeInstance, GitManagedWorktreeRetirementAttempt, GitIdentifiedManagedWorktreeAttempt, GitOperation
@@ -1605,21 +1609,14 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
       }
 
     case UnitOfWorkOp.SbtExecDurable(target, operation, executionid, candidate, callercontext) =>
-      _with_calltree("uow:sbt:durable-execution") {
-        val context = uow.executionContext
-        for {
-          store <- _completion_store_c
-          owner <- ProcessExecutionCompletionStore.ownerC(context)
-          bound <- SbtExecutionAdmission.boundC(context, target, operation)
-          provenance <- SbtCompletionEvidence.provenanceC(owner, executionid, candidate, target, operation, bound, callercontext)
-          prepared <- SbtExecutionAdmission.prepareC(context, target, operation, bound)
-          limits <- ProcessExecutionCompletionStore.boundLimitsC(prepared.effectiveLimits)
-          execution = prepared.copy(effectiveLimits = limits)
-          state <- _execute_durable_process_c(store, provenance, execution)(
-            native => SbtCompletionEvidence.sealEvidence(SbtExecutionAdmission.decode(target, operation, execution, native)),
-            completion => SbtCompletionEvidence.fromC(completion).isSuccess)
-        } yield state
+      _sbt_durable_attempt(target, operation, executionid, candidate, callercontext) match {
+        case SbtDurableExecutionAttempt.Observed(state) => Consequence.success(state)
+        case SbtDurableExecutionAttempt.PreLaunchRejected(conclusion) => Consequence.Failure(conclusion)
+        case SbtDurableExecutionAttempt.Uncertain(_, conclusion) => Consequence.Failure(conclusion)
       }
+
+    case UnitOfWorkOp.SbtExecDurableAttempt(target, operation, executionid, candidate, callercontext) =>
+      Consequence.success(_sbt_durable_attempt(target, operation, executionid, candidate, callercontext))
 
     case UnitOfWorkOp.ProcessCompletionLookup(executionid) =>
       _with_calltree("uow:process:completion-lookup") {
@@ -1632,6 +1629,14 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
       _with_calltree("uow:process:output-read") {
         _completion_store_c.flatMap { store =>
           ProcessExecutionCompletionStore.ownerC(uow.executionContext).flatMap(store.readRangeC(_, reference, offset, length))
+        }
+      }
+
+    case UnitOfWorkOp.ProcessOutputReadById(executionid, stream, offset, length) =>
+      _with_calltree("uow:process:output-read") {
+        _completion_store_c.flatMap { store =>
+          ProcessExecutionCompletionStore.ownerC(uow.executionContext)
+            .flatMap(store.readRangeC(_, executionid, stream, offset, length))
         }
       }
 
@@ -2657,10 +2662,42 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
   private def _completion_store_c: Consequence[ProcessExecutionCompletionStore] =
     completionStore.fold(ProcessExecutionCompletionStore.systemC)(Consequence.success(_))
 
+  private def _sbt_durable_attempt(
+    target: SbtTarget,
+    operation: SbtOperation,
+    executionid: ProcessExecutionId,
+    candidate: String,
+    callercontext: Option[io.circe.JsonObject]
+  ): SbtDurableExecutionAttempt = {
+    var startattempted = false
+    val result =
+      try _with_calltree("uow:sbt:durable-execution") {
+        val context = uow.executionContext
+        for {
+          store <- _completion_store_c
+          owner <- ProcessExecutionCompletionStore.ownerC(context)
+          bound <- SbtExecutionAdmission.boundC(context, target, operation)
+          provenance <- SbtCompletionEvidence.provenanceC(owner, executionid, candidate, target, operation, bound, callercontext)
+          prepared <- SbtExecutionAdmission.prepareC(context, target, operation, bound)
+          limits <- ProcessExecutionCompletionStore.boundLimitsC(prepared.effectiveLimits)
+          execution = prepared.copy(effectiveLimits = limits)
+          state <- _execute_durable_process_c(store, provenance, execution, () => startattempted = true)(
+            native => SbtCompletionEvidence.sealEvidence(SbtExecutionAdmission.decode(target, operation, execution, native)),
+            completion => SbtCompletionEvidence.fromC(completion).isSuccess)
+        } yield state
+      } catch { case NonFatal(e) => Consequence.Failure(Conclusion.from(e)) }
+    result match {
+      case Consequence.Success(state) => SbtDurableExecutionAttempt.Observed(state)
+      case Consequence.Failure(conclusion) if startattempted => SbtDurableExecutionAttempt.Uncertain(executionid, conclusion)
+      case Consequence.Failure(conclusion) => SbtDurableExecutionAttempt.PreLaunchRejected(conclusion)
+    }
+  }
+
   private def _execute_durable_process_c(
     store: ProcessExecutionCompletionStore,
     provenance: ProcessExecutionProvenance,
-    execution: ResolvedProcessExecution
+    execution: ResolvedProcessExecution,
+    beforestart: () => Unit
   )(
     evidence: ProcessExecutionResult => org.goldenport.cncf.processexecution.ProcessCompletionEvidence,
     verify: ProcessExecutionCompletion => Boolean
@@ -2674,7 +2711,7 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
             sealedstate = Some(state)
           }
         } finally if (interrupted) Thread.currentThread().interrupt()
-      })
+      }, beforestart)
     }.flatMap { _ =>
       sealedstate.map(Consequence.success).getOrElse(
         Consequence.serviceUnavailable("Owned Process Execution did not seal its completion"))
@@ -2686,16 +2723,20 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
     execution: ResolvedProcessExecution,
     workspace: ProcessExecutionWorkArea,
     beforeclose: (ProcessExecutionWorkArea, ProcessExecutionResult) => Unit = (_, _) => (),
-    seal: Option[ProcessExecutionResult => Consequence[Unit]] = None
+    seal: Option[ProcessExecutionResult => Consequence[Unit]] = None,
+    beforestart: () => Unit = () => ()
   ): Consequence[ProcessExecutionResult] = {
     var registration = Option.empty[UnitOfWorkResourceRegistration]
     try
       for {
         _ <- workspace.materializeInputsC(execution)
         _ <- workspace.prepareOutputsC(execution)
-        handle <- driver match {
-          case local: LocalProcessExecutionDriver if seal.nonEmpty => local.startDurableC(execution, workspace)
-          case _ => driver.startC(execution, workspace)
+        handle <- {
+          beforestart()
+          driver match {
+            case local: LocalProcessExecutionDriver if seal.nonEmpty => local.startDurableC(execution, workspace)
+            case _ => driver.startC(execution, workspace)
+          }
         }
         result <- {
         val jobregistration = uow.executionContext.jobContext.cancellationScope.map(
@@ -2766,7 +2807,8 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
 
   private def _execute_process_c(
     execution: ResolvedProcessExecution,
-    seal: Option[ProcessExecutionResult => Consequence[Unit]] = None
+    seal: Option[ProcessExecutionResult => Consequence[Unit]] = None,
+    beforestart: () => Unit = () => ()
   ): Consequence[ProcessExecutionResult] = {
     val startednanos = System.nanoTime()
     var driver = Option.empty[ProcessExecutionDriver]
@@ -2775,7 +2817,7 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
       ProcessExecutionDriver.resolveC(uow.executionContext.cncfCore.scope).flatMap { resolved =>
         driver = Some(resolved)
         ProcessExecutionWorkArea.allocateC(uow.executionContext.cncfCore.scope.workAreaSpace).flatMap(
-          _execute_process_in_workspace_c(resolved, execution, _, seal = seal)
+          _execute_process_in_workspace_c(resolved, execution, _, seal = seal, beforestart = beforestart)
         )
       }
       catch {

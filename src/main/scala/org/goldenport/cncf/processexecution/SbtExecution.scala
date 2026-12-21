@@ -207,6 +207,13 @@ enum SbtExecutionAttempt {
   case Uncertain(target: SbtTarget, operation: SbtOperation, conclusion: Conclusion)
 }
 
+/** The start boundary determines how a refusal can be used by a caller holding a durable execution ID. */
+enum SbtDurableExecutionAttempt {
+  case PreLaunchRejected(conclusion: Conclusion)
+  case Observed(state: ProcessCompletionState)
+  case Uncertain(executionId: ProcessExecutionId, conclusion: Conclusion)
+}
+
 enum SbtExecutionOutcome {
   case Succeeded
   case NotExecuted

@@ -40,8 +40,10 @@ private[cncf] object UnitOfWorkOperationClassifier {
           UnitOfWorkOp.SbtExec(_, _) |
           UnitOfWorkOp.SbtExecAttempt(_, _) |
           UnitOfWorkOp.SbtExecDurable(_, _, _, _, _) |
+          UnitOfWorkOp.SbtExecDurableAttempt(_, _, _, _, _) |
           UnitOfWorkOp.ProcessCompletionLookup(_) |
           UnitOfWorkOp.ProcessOutputRead(_, _, _) |
+          UnitOfWorkOp.ProcessOutputReadById(_, _, _, _) |
           UnitOfWorkOp.ScalaToolRestore(_) |
           UnitOfWorkOp.ScalaToolBind(_) |
           UnitOfWorkOp.ScalaToolBindCompilerEvidence(_, _, _) |

@@ -1,6 +1,8 @@
 package org.goldenport.cncf.processexecution
 
+import org.goldenport.cncf.action.BehaviorProcessExecutionPart
 import org.goldenport.cncf.effect.{ExternalEffect, ExternalEffectKind}
+import org.goldenport.cncf.unitofwork.UnitOfWorkOp
 import org.goldenport.cncf.validation.ValidationExecutionModeV1 as M
 import org.goldenport.cncf.workspace.WorkspaceId
 import org.scalacheck.{Gen, Prop, Test}
@@ -66,6 +68,32 @@ final class SbtExecutionBinaryCompatibilitySpec extends AnyWordSpec with Matcher
         classOf[org.goldenport.cncf.unitofwork.UnitOfWorkOp.SbtExecAttempt]).foreach { value =>
         value.getConstructors.exists(_.getParameterTypes.toVector == descriptor) shouldBe true
       }
+    }
+
+    "preserve the existing durable and range JVM descriptors alongside the new overloads" in {
+      Given("the protected Behavior DSL and its erased JVM parameter types")
+      val behavior = classOf[BehaviorProcessExecutionPart]
+      val durableparameters = Vector(classOf[SbtTarget], classOf[SbtOperation], classOf[ProcessExecutionId], classOf[String])
+      val rangetypes = Vector(java.lang.Long.TYPE, java.lang.Integer.TYPE)
+      val referenceparameters = Vector(classOf[ProcessOutputReference]) ++ rangetypes
+      val uuidparameters = Vector(classOf[ProcessExecutionId], classOf[ProcessExecutionStream]) ++ rangetypes
+      def _result_type_(name: String, parameters: Vector[Class[?]]): String = {
+        val method = behavior.getMethod(name, parameters*)
+        method.getReturnType.getName shouldBe "org.goldenport.ConsequenceT"
+        method.getGenericReturnType.getTypeName
+      }
+      When("the original signatures and both additions are read from the JVM")
+      Then("the old entries retain their return types and the additions use separate signatures")
+      _result_type_("sbt_exec_attempt", durableparameters) should include(classOf[ProcessCompletionState].getName)
+      _result_type_("sbt_exec_attempt", durableparameters :+ classOf[Option[?]]) should include(classOf[ProcessCompletionState].getName)
+      _result_type_("process_completion", Vector(classOf[ProcessExecutionId])) should include(classOf[ProcessCompletionState].getName)
+      _result_type_("process_output_range", referenceparameters) should include(classOf[ProcessOutputRange].getName)
+      _result_type_("sbt_exec_durable_attempt", durableparameters :+ classOf[Option[?]]) should include(classOf[SbtDurableExecutionAttempt].getName)
+      _result_type_("process_output_range", uuidparameters) should include(classOf[ProcessOutputRange].getName)
+      classOf[UnitOfWorkOp.SbtExecDurable].getConstructors.exists(
+        _.getParameterTypes.toVector == (durableparameters :+ classOf[Option[?]])) shouldBe true
+      classOf[UnitOfWorkOp.ProcessOutputRead].getConstructors.exists(
+        _.getParameterTypes.toVector == referenceparameters) shouldBe true
     }
 
     "retain the observation version without changing the evidence constructor" in {
