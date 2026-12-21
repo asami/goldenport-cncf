@@ -231,6 +231,15 @@ exact operation names. Adding a labelled specification requires no second manual
 registration. Intentional DoNotDiscover helpers stay excluded. An empty selection
 does not constitute a successful acceptance run.
 
+On the typed CNCF route, the build writes the canonical selection and actual sbt
+test events to the runtime's private, invocation-specific result file. An
+ordinary successful process exit, a completed selection, and one successful
+event for every selected suite and test are all required. A missing, incomplete,
+duplicate, inconsistent or foreign result cannot qualify the candidate.
+Console output remains diagnostic evidence and does not participate in this
+result decision. Unmigrated builds and previously retained results still use
+their existing result format.
+
 Existing runnable metadata fixtures with valid ADMISSION declarations also follow
 their declared membership. Deliberately malformed discovery fixtures can produce
 PARTIAL discovery; the adapter reports that limitation and canonical selection

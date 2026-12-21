@@ -1518,7 +1518,7 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
       _with_calltree("uow:sbt:execute") {
         SbtExecutionAdmission.resolveC(uow.executionContext, target, operation).flatMap { execution =>
           _with_process_execution_calltree(execution) {
-            _execute_process_c(execution)
+            _execute_process_c(execution, sbtadmission = target.testScope == org.goldenport.cncf.processexecution.SbtTestScope.Admission)
           }.map(result => SbtExecutionAdmission.decode(target, operation, execution, result))
         }
       }
@@ -1589,7 +1589,7 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
             Consequence.success[SbtExecutionAttempt](SbtExecutionAttempt.AdmissionRejected(target, operation, conclusion))
           case Consequence.Success(execution) =>
             _with_process_execution_calltree(execution) {
-              _execute_process_c(execution)
+              _execute_process_c(execution, sbtadmission = target.testScope == org.goldenport.cncf.processexecution.SbtTestScope.Admission)
             }.map[SbtExecutionAttempt](result =>
               SbtExecutionAttempt.Observed(SbtExecutionAdmission.decode(target, operation, execution, result))
             ).recoverWith(conclusion =>
@@ -2620,7 +2620,8 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
     driver: ProcessExecutionDriver,
     execution: ResolvedProcessExecution,
     workspace: ProcessExecutionWorkArea,
-    beforeclose: (ProcessExecutionWorkArea, ProcessExecutionResult) => Unit = (_, _) => ()
+    beforeclose: (ProcessExecutionWorkArea, ProcessExecutionResult) => Unit = (_, _) => (),
+    finish: ProcessExecutionResult => ProcessExecutionResult = identity
   ): Consequence[ProcessExecutionResult] = {
     var registration = Option.empty[UnitOfWorkResourceRegistration]
     try
@@ -2638,10 +2639,11 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
             handle.awaitC.flatMap { result =>
               try {
                 beforeclose(workspace, result)
+                val completed = finish(result)
                 workspace.close()
                 value.close()
                 registration = None
-                Consequence.success(result)
+                Consequence.success(completed)
               } catch {
                 case NonFatal(e) => Consequence.Failure(Conclusion.from(e))
               }
@@ -2690,7 +2692,8 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
   }
 
   private def _execute_process_c(
-    execution: ResolvedProcessExecution
+    execution: ResolvedProcessExecution,
+    sbtadmission: Boolean = false
   ): Consequence[ProcessExecutionResult] = {
     val startednanos = System.nanoTime()
     var driver = Option.empty[ProcessExecutionDriver]
@@ -2698,9 +2701,15 @@ final class UnitOfWorkInterpreter(uow: UnitOfWork) {
       try
       ProcessExecutionDriver.resolveC(uow.executionContext.cncfCore.scope).flatMap { resolved =>
         driver = Some(resolved)
-        ProcessExecutionWorkArea.allocateC(uow.executionContext.cncfCore.scope.workAreaSpace).flatMap(
-          _execute_process_in_workspace_c(resolved, execution, _)
-        )
+        ProcessExecutionWorkArea.allocateC(uow.executionContext.cncfCore.scope.workAreaSpace).flatMap { area =>
+          org.goldenport.cncf.processexecution.SbtAdmissionEvents.prepareC(execution, area, sbtadmission) match {
+            case Consequence.Success((program, finish)) =>
+              _execute_process_in_workspace_c(resolved, program, area, finish = finish)
+            case Consequence.Failure(conclusion) =>
+              area.close()
+              Consequence.Failure(conclusion)
+          }
+        }
       }
       catch {
       case NonFatal(e) => Consequence.Failure(Conclusion.from(e))

@@ -1556,8 +1556,26 @@ final case class ProcessExecutionResult(
   stderr: ProcessExecutionCapture,
   artifacts: Vector[ProcessExecutionArtifact],
   elapsedMillis: Long,
-  safeProgramIdentity: String
-)
+  safeProgramIdentity: String,
+  admissionEvents: Option[SbtAdmissionEventCapture] = None
+) {
+  def this(termination: ProcessExecutionTermination, stdout: ProcessExecutionCapture,
+    stderr: ProcessExecutionCapture, artifacts: Vector[ProcessExecutionArtifact],
+    elapsedMillis: Long, safeProgramIdentity: String) =
+    this(termination, stdout, stderr, artifacts, elapsedMillis, safeProgramIdentity, None)
+
+  def copy(termination: ProcessExecutionTermination, stdout: ProcessExecutionCapture,
+    stderr: ProcessExecutionCapture, artifacts: Vector[ProcessExecutionArtifact],
+    elapsedMillis: Long, safeProgramIdentity: String): ProcessExecutionResult =
+    new ProcessExecutionResult(termination, stdout, stderr, artifacts, elapsedMillis, safeProgramIdentity, admissionEvents)
+}
+
+object ProcessExecutionResult {
+  def apply(termination: ProcessExecutionTermination, stdout: ProcessExecutionCapture,
+    stderr: ProcessExecutionCapture, artifacts: Vector[ProcessExecutionArtifact],
+    elapsedMillis: Long, safeProgramIdentity: String): ProcessExecutionResult =
+    new ProcessExecutionResult(termination, stdout, stderr, artifacts, elapsedMillis, safeProgramIdentity)
+}
 
 /** Byte transport only. Consumers own framing; no Process, stream, executable or path escapes. */
 trait ProcessExecutionDialogue {

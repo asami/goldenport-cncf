@@ -10,28 +10,44 @@ val goldenportCoreVersion = "0.4.3"
 
 lazy val admissionTestSelection = taskKey[Seq[String]]("Inspect canonical ADMISSION selection without running test bodies")
 lazy val testAdmission = taskKey[Unit]("Run canonical ADMISSION operations; one-minute body time is a guideline, not a timeout")
+lazy val admissionSelection = taskKey[AdmissionTests.Selection]("Select canonical ADMISSION suite and test identities")
+lazy val admissionEventCollector = settingKey[AdmissionEventReport.Collector]("Collect native sbt Admission test events")
 
-admissionTestSelection := {
+admissionEventCollector := new AdmissionEventReport.Collector
+
+admissionSelection := {
   val log = streams.value.log
   val classpath = (Test / fullClasspath).value.files
   val classes = (Test / classDirectory).value
   val revision = version.value
   val definitions = (Test / definedTests).value
-  val selection = try AdmissionTests.arguments(classpath, classes, revision, definitions)
+  val legacy = AdmissionEventReport.output.isEmpty
+  val selection = try AdmissionTests.arguments(classpath, classes, revision, definitions, legacy)
   catch {
     case scala.util.control.NonFatal(error) =>
       val kind = if (Option(error.getMessage).exists(_.contains("No ADMISSION operation selected"))) "empty" else "unavailable"
-      log.error("CNCF-ADMISSION-V1 " + kind)
+      if (legacy) log.error("CNCF-ADMISSION-V1 " + kind)
       throw error
   }
-  log.info(selection.marker)
+  if (legacy) log.info(selection.marker)
   selection.arguments.foreach(value => log.info("ADMISSION testOnly" + value))
-  selection.arguments
+  selection
 }
+admissionTestSelection := admissionSelection.value.arguments
+
 testAdmission := Def.taskDyn {
-  val arguments = admissionTestSelection.value
-  val done = Def.task { streams.value.log.info("CNCF-ADMISSION-V1 completed") }
-  Def.sequential(arguments.map(value => (Test / testOnly).toTask(value)) :+ done)
+  val selection = admissionSelection.value
+  val collector = admissionEventCollector.value
+  val runs = selection.arguments.map(value => (Test / testOnly).toTask(value))
+  AdmissionEventReport.output match {
+    case Some(path) =>
+      val done = Def.task { collector.complete(path, selection.rows) }
+      collector.begin()
+      Def.sequential(runs :+ done).andFinally(collector.reset())
+    case None =>
+      val done = Def.task { streams.value.log.info("CNCF-ADMISSION-V1 completed") }
+      Def.sequential(runs :+ done)
+  }
 }.value
 
 lazy val cncfCoreModule = "org.goldenport" %% "goldenport-core" % goldenportCoreVersion
@@ -718,7 +734,10 @@ lazy val root = project
       "org.goldenport.tags.ManualSpec org.goldenport.tags.TimingSpec org.scalatest.tags.Slow"
     ),
     Test / testOnly / fork := true,
-    Test / testOnly / testOptions := Seq.empty
+    Test / testOnly / testOptions := {
+      val collector = admissionEventCollector.value
+      AdmissionEventReport.output.toSeq.map(_ => Tests.Listeners(Seq(collector)))
+    }
   )
   .settings(cncfCoreSourceSettings)
 ThisBuild / semanticdbEnabled := true

@@ -6,10 +6,10 @@ object AdmissionTests {
   private def _quoted(value: String): String =
     "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
-  final case class Selection(arguments: Seq[String], marker: String)
+  final case class Selection(rows: Vector[(String, String)], arguments: Seq[String], marker: String)
 
   def arguments(classpath: Seq[File], classes: File, revision: String,
-    definitions: Seq[TestDefinition]): Selection = {
+    definitions: Seq[TestDefinition], legacyReporter: Boolean = true): Selection = {
     val loader = new URLClassLoader(classpath.map(_.toURI.toURL).toArray,
       ClassLoader.getPlatformClassLoader)
     try {
@@ -23,11 +23,12 @@ object AdmissionTests {
       def token(value: String): String = java.util.Base64.getUrlEncoder.withoutPadding()
         .encodeToString(value.getBytes(java.nio.charset.StandardCharsets.UTF_8))
       val marker = "CNCF-ADMISSION-V1 selected " + rows.map(row => token(row(0)) + ":" + token(row(1))).mkString(",")
+      val reporter = if (legacyReporter) "-C org.goldenport.cncf.validation.AdmissionSuccessReporter " else ""
       val arguments = rows.groupBy(_(0)).toVector.sortBy(_._1).map { case (suite, operations) =>
-        " " + suite + " -- -C org.goldenport.cncf.validation.AdmissionSuccessReporter " + operations.map(_(1)).distinct.sorted
+        " " + suite + " -- " + reporter + operations.map(_(1)).distinct.sorted
           .map(name => "-t " + _quoted(name)).mkString(" ")
       }
-      Selection(arguments, marker)
+      Selection(rows.map(row => row(0) -> row(1)), arguments, marker)
     } finally loader.close()
   }
 }
