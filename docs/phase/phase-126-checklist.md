@@ -1,26 +1,74 @@
-# Phase 126 checklist — Component Data Integration Foundation (Document / Data Product)
+# Phase 126 checklist — Component Data Integration Foundation
 
 status=planned
 
-[Phase 126](phase-126.md)の進捗正本。全項目は未着手。
+This is the progress record for [Phase 126](phase-126.md). Use the
+[design journal](../journal/2026/12/2026-12-22-phase-126-component-data-integration-design.md)
+and the Phase oracle for expected behavior. Check each item only after its
+evidence is accepted. The first open Step is the resume point.
 
-- [ ] P126-01: [設計案](../notes/component-data-integration-foundation-proposal.md)§9の論点が決まり、共通基盤・Document・Data Productの契約がdesign／specに定義されている。
-- [ ] P126-02: Document、Data Product、Import／Export、OpenAPI、MCPの投影を共通のSimpleObjectスキーマから導出し、値の型（金額・単位・日時・コード）を保つ。DisplayもP126-01で採択した範囲で同じ基準を満たす。
-- [ ] P126-03: 宣言のないComponentからDocumentが導出される。版が一致しない発行と、参照先から値を取得できない発行を拒否し、発行済み文書データは変更されず、再出力と再発行が区別される。発行データと発行イベントは同一トランザクションで確定する。
-- [ ] P126-04: 宣言のないComponentからData Productが導出される。並行更新中の複数ページ取得でもSnapshotとChange Feedを欠落なく接続でき、未対応の`asOf`を拒否する。Change Feedは削除・期限切れ・再同期を扱い、冪等に適用できる。対象Entityの変更イベントが宣言なしで永続化され、消費側はComponentのイベント列を元にした不透明なcursorで、投影・版・取得条件・認可範囲ごとにpullを再開できる。
-- [ ] P126-05: 権限外・行範囲外の取得と対象範囲の異なる取得トークンが拒否される。大量取得に件数・時間の制限が適用される。版の非互換変更がCAR lintで検出され、提供する投影と版をカタログで参照できる。消費側の依存宣言と提供側の版の不一致がSAR組み立て時に検出される。
-- [ ] P126-06: 統合受入れと独立レビューが完了し、Phase 119と`textus-olap`へ引き渡されている。
+## P126-01 — Qualify the contracts
 
-## SalesOrderによる受入れの具体例
+- [ ] P126-01: Resolve all 15 proposal questions in docs/design/component-data-integration.md with reasons, ownership and migration constraints. Define observable requests, results and failures in docs/spec/component-data-integration.md.
+- [ ] P126-01.b: Map SO-001 Money, Quantity, groups, row identity, labels, input, actions and derivation to existing ABI, selected extension or deferred work. Name versions, producer, consumer and fallback for each. Preserve Phase 96.
+- [ ] P126-01.c: Trace every mandatory behavior to a fixture and a supported backend or a planned implementation Step. Identify upstream gaps and reject silent downgrades.
 
-上記Stepの判定に次の確認を含める。第3弾のデモ完了とPhase 126全体の完了は別に判定する。
+## P126-02-schema — Derive typed exchange descriptors
 
-| Step | 確認内容 |
-| --- | --- |
-| P126-01 | SO-001で金額・数量、明細の構造と行キー、Label、入力と業務Command、版・導出方式を検討し、現行対応・先行実装・保留と担当を記録する。 |
-| P126-02 | 採択したDisplay契約で一覧・詳細の型と値を照合する。Cozy P98-03に対象版と検証結果を渡し、Toolchain P2-00から参照できるようにする。未対応機能は明記する。 |
-| P126-03 | 変更前の受注伝票を発行し、数量変更後も同じ発行版は2,900円、再発行した新しい版は4,100円となる。 |
-| P126-04 | 明細単位のSnapshotから差分を取り込み、同じ受注ID・明細番号で数量と小計を更新する。差分を再適用しても明細は2件、合計は4,100円となる。 |
-| P126-05／06 | 投影ごとに権限拒否を確認し、受注ID・業務revision・発行版・cursorの区別を示す。削除・再同期は別の検証用データで確認し、デモの受注を保持する。 |
+- [ ] P126-02-schema: Derive Document and Data Product descriptors and Import/Export, OpenAPI and MCP mappings from one SimpleObject schema and Record fixture without per-projection declarations.
+- [ ] P126-02-schema.b: Round-trip decimal amounts, currency, units, dates, instants, codes, typed references and ordered children where supported. Reject lossy or ambiguous mappings and test overrides, exclusions and presentation time zones.
 
-計画登録ではチェックを付けない。
+## P126-02-access — Enforce provider access before exposure
+
+- [ ] P126-02-access: Require service-grant and operation, projection, field and row authorization. Prove allowed reads and denied access across principals, including ungranted derived projections.
+- [ ] P126-02-access.b: Enforce provider row and elapsed-time budgets with deterministic boundary tests. Recheck current scope on continuation and reject modified or cross-scope tokens without exposing data.
+
+## P126-02 — Qualify the SalesOrder CQRS and Display slice
+
+- [ ] P126-02: Execute the authorized command once through the root. Trace the committed event to both independent Queries and match all SO-001 identities, line order, amounts and revisions in the Phase oracle.
+- [ ] P126-02.b: Reject stale revision, missing line, denied actor, quantity 0 or 100 and arithmetic overflow. Assert no committed change or event and no automatic command replay.
+- [ ] P126-02.c: Check typed list and detail Display, stable row keys, localized labels and direct business action against the selected ABI. Exercise pending then refresh and verify unchanged v1 behavior.
+- [ ] P126-02.d: Publish a local fixture, descriptor version, support matrix, limitations and reproducible results in docs/spec/sales-order-projection-handoff.md for Cozy P98-03 and Toolchain Runner P2-00. Separate simulated input from generated evidence.
+
+## P126-03-store — Prove atomic persistence and stream ownership
+
+- [ ] P126-03-store: Provision an explicit per-Component EventStore domain and derive persistence rules for eligible Entity changes without manual declarations. Prove unrelated events retain existing policy.
+- [ ] P126-03-store.b: Inject a failure at each write boundary on a supported persistent backend. Verify rollback of domain state, durable facts and cursor together, then restart and verify exactly one successful commit.
+- [ ] P126-03-store.c: Rehearse migration and rollback on a legacy fixture. Reject missing bootstrap, mixed owners and unsupported atomicity. Preserve the previous domain on failure and invalidate old continuations on cutover.
+
+## P126-03 — Implement immutable Document issuance
+
+- [ ] P126-03: Derive the default Document for an eligible root. Preview without writes. Reject mismatched version, concurrent revision change, missing reference or denied issue/read/reissue.
+- [ ] P126-03.b: Capture reference values and observation metadata. Prove issued data and its event commit or roll back together. Verify retry behavior, retention and holds.
+- [ ] P126-03.c: Read and reprint the original SO-001 at ¥2,900 after the edit. Reissue under a new identity with lineage, reason and ¥4,100 without mutating the original.
+
+## P126-04-snapshot — Establish a consistent Data Product snapshot
+
+- [ ] P126-04-snapshot: Derive line facts with keys, grain, measures and exclusions from an undeclared eligible model. Keep protected attributes and repeated header totals out of the default output.
+- [ ] P126-04-snapshot.b: Page across concurrent insert, update and delete on a persistent backend. Compare the complete result with the fixed cut and retain its change boundary. Reject unsupported asOf and mismatched page scope.
+
+## P126-04 — Resume a bounded pull feed
+
+- [ ] P126-04: Connect the snapshot to changes without omission. Exercise several facts per event, filtering, entry, exit, empty pages and bounded progress. Reconstruct event-time values without reading later state.
+- [ ] P126-04.b: Apply the SO-001 delta twice and recover from a consumer interruption. Verify two stable line keys, quantity 3, subtotal ¥3,600 and total ¥4,100.
+- [ ] P126-04.c: Use separate data to prove tombstone handling, expired history, resync-required and fresh baseline recovery. Reject changed provider, generation, projection, version, field set, filter or authorization scope.
+
+## P126-05-car — Validate producer contracts and compatibility
+
+- [ ] P126-05-car: Run CAR lint fixtures for compatible optional additions and incompatible removal, type, grain or major changes. Record semantic review criteria and a supported major retirement case.
+- [ ] P126-05-car.b: Prove descriptor validation works without a Scala-specific consumer and rejects unresolved required metadata.
+
+## P126-05 — Resolve consumer dependencies and authorized discovery
+
+- [ ] P126-05: Verify SAR assembly accepts compatible required projections and rejects missing providers or incompatible versions. Show the consumer-to-provider edge in the Context Map.
+- [ ] P126-05.b: Check authorized meta.* discovery of projection names and versions. Exercise runtime denials and row/time caps on concrete operations even after successful assembly.
+
+## P126-06 — Verify integrated delivery and record handoffs
+
+- [ ] P126-06: Run the integrated same-SAR fixture from issuance and snapshot through one command, fresh Queries, reprint, reissue and pull recovery. Distinguish order ID, revision, issue version and cursor and demonstrate projection-specific denials.
+- [ ] P126-06.b: Provide reproducible inputs, supported versions, expected outputs, failure examples and evidence for Phase 119 and textus-olap in docs/spec/component-data-integration-acceptance.md. Identify downstream work still unverified.
+- [ ] P126-06.c: Reconcile the Step evidence and record the independent review of the integrated fixture. Resolve blocking findings before submitting to the Phase gate.
+
+## Phase closure
+
+After the last Step, record the full `test` result and independent review against the accepted revision. Keep the Phase open on failure even if every Step is checked.
