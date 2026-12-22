@@ -2250,7 +2250,7 @@ object ComponentRepository extends GlobalObservable {
     discovered: Vector[Component]
   ): Consequence[Vector[Component]] =
     _admit_archive_components_c(
-      descriptor.requireCanonicalIdentityC,
+      descriptor,
       archivepath,
       artifactmetadata,
       discovered
@@ -2263,19 +2263,19 @@ object ComponentRepository extends GlobalObservable {
     discovered: Vector[Component]
   ): Consequence[Vector[Component]] =
     _admit_archive_components_c(
-      extracted.descriptor.requireCanonicalIdentityC,
+      extracted.descriptor,
       archivepath,
       artifactmetadata,
       discovered
     )
 
   private def _admit_archive_components_c(
-    identityc: Consequence[(ComponentId, String)],
+    descriptor: ComponentDescriptor,
     archivepath: Path,
     artifactmetadata: Component.ArtifactMetadata,
     discovered: Vector[Component]
   ): Consequence[Vector[Component]] =
-    identityc.flatMap { case (componentid, release) =>
+    descriptor.requireCanonicalIdentityC.flatMap { case (componentid, release) =>
       if (!artifactmetadata.componentId.contains(componentid) || artifactmetadata.version != release)
         if (!artifactmetadata.componentId.contains(componentid))
           Consequence.componentInvalid(
@@ -2300,7 +2300,9 @@ object ComponentRepository extends GlobalObservable {
             Consequence.componentInvalid(
               s"CAR component identity mismatch: descriptor=${componentid.name}, primary=${primary.core.componentId.name}, archive=${archivepath}"
             )
-          case Vector(_) =>
+          case Vector(primary) =>
+            // Keep the CAR declaration separate from runtime descriptors and SAR extensions.
+            primary._set_archive_display_v2_abi(descriptor.extensions.get("displayV2Abi"))
             Consequence.success(discovered.map(_.withArtifactMetadata(artifactmetadata)))
         }
       }

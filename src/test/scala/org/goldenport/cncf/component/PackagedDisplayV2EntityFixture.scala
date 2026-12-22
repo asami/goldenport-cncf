@@ -10,7 +10,7 @@ import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.atomic.AtomicInteger
 import org.goldenport.Consequence
 import org.goldenport.cncf.action.{ActionCall, CommandAction, FunctionalActionCall, QueryAction}
-import org.goldenport.cncf.component.{Component, ComponentCreate, ComponentId, ComponentInstanceId}
+import org.goldenport.cncf.component.{Component, ComponentCreate, ComponentDescriptor, ComponentId, ComponentInstanceId}
 import org.goldenport.cncf.config.RuntimeOperationSecurityPolicy
 import org.goldenport.cncf.dataintegration.ExchangeDescriptor.*
 import org.goldenport.cncf.directive.Query
@@ -19,7 +19,7 @@ import org.goldenport.cncf.entity.{EntityConcurrencyPolicy, EntityPersistent, En
   EntityQuerySnapshots, EntityRevisionBinding, EntityRevisionRepresentation, EntitySearchScope, EntitySnapshot,
   EntityVisibilityScope}
 import org.goldenport.cncf.entity.runtime.{EntityCollection, EntityDescriptor, EntityLoader, EntityMemoryPolicy,
-  EntityRealm, EntityRealmState, EntityRuntimePlan, EntityStorage, PartitionStrategy}
+  EntityRealm, EntityRealmState, EntityRuntimeDescriptor, EntityRuntimePlan, EntityStorage, PartitionStrategy}
 import org.goldenport.cncf.operation.{CmlOperationDefinition, CmlOperationField}
 import org.goldenport.cncf.security.{OperationAuthorizationProvider, OperationAuthorizationRule, SecuritySubject}
 import org.goldenport.cncf.unitofwork.ExecUowM
@@ -34,7 +34,7 @@ import org.goldenport.schema.{DataType, Schema, Column, ValueDomain, Multiplicit
 import org.goldenport.value.BaseContent
 import org.simplemodeling.model.datatype.{EntityCollectionId, EntityId, EntityRevision}
 
-final class QueryFixtureComponent extends Component {
+final class QueryFixtureComponent(runtimeDisplayAbi: Option[String]) extends Component {
   import QueryFixtureEntity.{collection, Order}
   import QueryFixtureEntity.given
   private val _readers = new java.util.concurrent.ConcurrentLinkedQueue[String]()
@@ -57,6 +57,21 @@ final class QueryFixtureComponent extends Component {
     EntityDescriptor(collection, _plan, summon[EntityPersistent[Order]],
       Some(EntityRevisionBinding(EntityRevisionRepresentation.Embedded))), EntityStorage(_realm)))
 
+  override def componentDescriptors: Vector[ComponentDescriptor] =
+    Vector(ComponentDescriptor(
+      entityRuntimeDescriptors = Vector(EntityRuntimeDescriptor(
+        entityName = _plan.entityName,
+        collectionId = collection,
+        memoryPolicy = _plan.memoryPolicy,
+        partitionStrategy = _plan.partitionStrategy,
+        maxPartitions = _plan.maxPartitions,
+        maxEntitiesPerPartition = _plan.maxEntitiesPerPartition,
+        revisionRepresentation = Some(EntityRevisionRepresentation.Embedded),
+        concurrencyPolicy = Some(_plan.concurrencyPolicy)
+      )),
+      extensions = runtimeDisplayAbi.map("displayV2Abi" -> _).toMap
+    ))
+
   override def operationDefinitions: Vector[CmlOperationDefinition] = Vector("summary", "detail").map { op =>
     CmlOperationDefinition("sales." + op, "QUERY", inputType = "Unit", outputType = "Order",
       inputValueKind = "QUERY_VALUE", resultFields = Vector(CmlOperationField("id", "String"),
@@ -67,7 +82,13 @@ final class QueryFixtureComponent extends Component {
 }
 
 final class QueryFixtureFactory extends Component.PrimaryComponentFactory {
-  protected def create_Component(params: ComponentCreate): Component = new QueryFixtureComponent
+  protected def create_Component(params: ComponentCreate): Component = {
+    val runtimeAbi = params.componentDescriptors.iterator.flatMap { descriptor =>
+      if (descriptor.isCanonicalIdentity) descriptor.extensions.get("fixtureRuntimeDisplayAbi")
+      else descriptor.extensions.get("displayV2Abi")
+    }.nextOption()
+    new QueryFixtureComponent(runtimeAbi)
+  }
   protected def create_Core(params: ComponentCreate, comp: Component): Component.Core = {
     val id = ComponentId("org.example.DisplayQueryFixture")
     val response = ResponseDefinition(result = List(DataType.Named("OperationResponse")))

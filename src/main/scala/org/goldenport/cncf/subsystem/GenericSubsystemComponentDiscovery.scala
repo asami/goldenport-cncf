@@ -126,7 +126,7 @@ private[subsystem] object GenericSubsystemComponentDiscovery {
           if (prototype.isComponentletParticipant) factory.createComponentletC(instanceparams)
           else factory.createPrimaryC(instanceparams)
         componentc.map { component =>
-          prototype.artifactMetadata.foreach(component.withArtifactMetadata)
+          component._inherit_artifact_metadata(prototype)
           component.withCollaboratorClasspath(prototype.collaboratorClasspath)
           (prototype, component) match {
             case (source: CollaboratorComponent, replacement: CollaboratorComponent) =>

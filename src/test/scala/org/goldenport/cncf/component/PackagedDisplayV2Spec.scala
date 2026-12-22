@@ -113,7 +113,7 @@ final class PackagedDisplayV2Spec extends AnyWordSpec with Matchers with GivenWh
       }
     }
 
-    "read one persisted order through registered queries before and after a single quantity command" in {
+    "read one persisted order when generated entity descriptors override the packaged descriptors" in {
       val provider = "fixture.displayquery.QueryFixtureProvider"
       _with_car(Some("2"), Some(provider), _queryid, classOf[fixture.displayquery.QueryFixtureFactory],
         "fixture/displayquery") { car =>
@@ -128,6 +128,11 @@ final class PackagedDisplayV2Spec extends AnyWordSpec with Matchers with GivenWh
           val component = subsystem.components.find(_.componentId == _queryid).get
           component.getClass.getClassLoader shouldBe a[ComponentLocalFirstClassLoader]
           component.artifactMetadata.map(_.sourceType) shouldBe Some("car")
+          component.artifactMetadata.flatMap(_.effectiveExtensions.get("displayV2Abi")) shouldBe Some("2")
+          component._archive_display_v2_abi_marker shouldBe Some("2")
+          component.componentDescriptors.flatMap(_.entityRuntimeDescriptors.map(_.collectionId)) shouldBe
+            Vector(fixture.displayquery.QueryFixtureEntity.collection)
+          component.componentDescriptors.flatMap(_.extensions.get("displayV2Abi")) shouldBe empty
           val reader = _caller("alice", id = _queryid)
           val writer = _caller("alice", role = "writer", id = _queryid)
 
@@ -192,6 +197,19 @@ final class PackagedDisplayV2Spec extends AnyWordSpec with Matchers with GivenWh
       }
     }
 
+    "reject a generated runtime marker that conflicts with the packaged marker" in {
+      _with_car(Some("2"), Some("fixture.displayquery.QueryFixtureProvider"), _queryid,
+        classOf[fixture.displayquery.QueryFixtureFactory], "fixture/displayquery",
+        additionalExtensions = Map("fixtureRuntimeDisplayAbi" -> "3")) { car =>
+        Consequence(_start(car, _queryid)) match {
+          case Consequence.Failure(conclusion) => conclusion.display should include("Unsupported or ambiguous Display v2 ABI")
+          case Consequence.Success(system) =>
+            system.shutdown()
+            fail("conflicting Display v2 markers were admitted")
+        }
+      }
+    }
+
     "refuse missing, duplicate and incompatible declarations before exposing any Display v2 route" in {
       Given("the test classpath also contains the provider and the packaged component class")
       val invalid = Vector(
@@ -244,7 +262,8 @@ final class PackagedDisplayV2Spec extends AnyWordSpec with Matchers with GivenWh
 
   private def _with_car[A](abi: Option[String], provider: Option[String], id: ComponentId = _id,
     factory: Class[?] = classOf[fixture.displayv2.FixtureFactory],
-    packagepath: String = "fixture/displayv2")(run: Path => A): A = {
+    packagepath: String = "fixture/displayv2",
+    additionalExtensions: Map[String, String] = Map.empty)(run: Path => A): A = {
     val root = Files.createTempDirectory(Files.createDirectories(Paths.get("target", "display-v2-car")), "fixture-")
     try {
       val jar = root.resolve("main.jar")
@@ -275,7 +294,8 @@ final class PackagedDisplayV2Spec extends AnyWordSpec with Matchers with GivenWh
         }
       }
       val descriptor = root.resolve("component-descriptor.json")
-      val extension = abi.map(value => Json.obj("displayV2Abi" -> Json.fromString(value))).getOrElse(Json.obj())
+      val extensions = additionalExtensions ++ abi.map("displayV2Abi" -> _)
+      val extension = Json.obj(extensions.toVector.map { case (name, value) => name -> Json.fromString(value) }*)
       Files.writeString(descriptor, Json.obj("schemaVersion" -> Json.fromInt(3), "extensions" -> extension,
         "component" -> Json.obj("namespace" -> Json.fromString("org.example"),
           "id" -> Json.fromString(id.localId.value()), "version" -> Json.fromString("0.1.0"))).noSpaces)

@@ -16,7 +16,8 @@ private[component] trait ComponentFactoryDisplayPart { self: ComponentFactory =>
     component: Component,
     base: Option[Component.DisplayRegistration]
   ): Consequence[Option[Component.DisplayRegistration]] = {
-    val markers = component.componentDescriptors.flatMap(_.extensions.get("displayV2Abi")).distinct
+    val markers = (component._archive_display_v2_abi_marker.toVector ++
+      component.componentDescriptors.flatMap(_.extensions.get("displayV2Abi"))).distinct
     if (markers.isEmpty) Consequence.success(base)
     else if (markers != Vector("2"))
       Consequence.configurationInvalid("Unsupported or ambiguous Display v2 ABI")

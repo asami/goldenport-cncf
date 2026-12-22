@@ -99,6 +99,7 @@ abstract class Component() extends Component.Core.Holder {
   private var _workflow_instance_persistence_binding: Option[WorkflowInstancePersistenceBinding] = None
   private var _working_set_entity_names: Set[String] = Set.empty
   private var _artifact_metadata: Option[Component.ArtifactMetadata] = None
+  private var _archive_display_v2_abi: Option[String] = None
   private var _event_reception: Option[EventReception] = None
   private var _event_store: Option[EventStore] = None
   private var _port: Component.Port = Component.Port.empty
@@ -605,11 +606,25 @@ abstract class Component() extends Component.Core.Holder {
   def artifactMetadata: Option[Component.ArtifactMetadata] =
     _artifact_metadata
 
+  private[component] final def _archive_display_v2_abi_marker: Option[String] =
+    _archive_display_v2_abi
+
+  private[component] final def _set_archive_display_v2_abi(marker: Option[String]): Unit = {
+    _archive_display_v2_abi = marker
+  }
+
   def withArtifactMetadata(
     metadata: Component.ArtifactMetadata
   ): Component = {
     _artifact_metadata = Some(metadata)
     this
+  }
+
+  private[cncf] final def _inherit_artifact_metadata(prototype: Component): Unit = {
+    prototype.artifactMetadata.foreach { metadata =>
+      withArtifactMetadata(metadata)
+      _archive_display_v2_abi = prototype._archive_display_v2_abi
+    }
   }
 
   def eventReception: Option[EventReception] =
