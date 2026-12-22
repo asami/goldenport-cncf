@@ -1,6 +1,7 @@
 package org.goldenport.cncf.processexecution
 
 import java.nio.file.{Files, LinkOption, Path}
+import java.util.regex.Pattern
 import scala.util.control.NonFatal
 import io.circe.Json
 import io.circe.jawn.JawnParser
@@ -21,7 +22,7 @@ enum SbtTestScope {
  * @since   Oct. 15, 2026
  *  version Oct. 24, 2026
  *  version Nov. 30, 2026
- * @version Dec. 20, 2026
+ * @version Dec. 21, 2026
  * @author  ASAMI, Tomoharu
  */
 final case class SbtTarget(workspaceId: WorkspaceId, scenario: Option[SbtScenarioSelection] = None,
@@ -210,6 +211,13 @@ enum SbtExecutionAttempt {
   case Uncertain(target: SbtTarget, operation: SbtOperation, conclusion: Conclusion)
 }
 
+/** The start boundary determines how a refusal can be used by a caller holding a durable execution ID. */
+enum SbtDurableExecutionAttempt[+C] {
+  case PreLaunchRejected(conclusion: Conclusion)
+  case Observed(state: SbtCompletionState[C])
+  case Uncertain(executionId: ProcessExecutionId, conclusion: Conclusion)
+}
+
 enum SbtExecutionOutcome {
   case Succeeded
   case NotExecuted
@@ -281,10 +289,28 @@ final case class SbtExecutionResult(
   def admissionTestReport: Option[SbtAdmissionTestReport] =
     Option.when(target.testScope == SbtTestScope.Admission)(SbtAdmissionTestReport.assess(processResult))
 
-  def outcome: SbtExecutionOutcome = processResult.termination match {
+  def outcome: SbtExecutionOutcome =
+    SbtExecutionResult.classifyOutcome(target, operation, processResult.termination, admissionTestReport,
+      testSelection, validationMode, discovery, batch)
+
+  def effect: ExternalEffect = ExternalEffect(ExternalEffectKind.Build, target.workspaceId)
+}
+
+object SbtExecutionResult {
+  private[processexecution] def classifyOutcome(
+    target: SbtTarget,
+    operation: SbtOperation,
+    termination: ProcessExecutionTermination,
+    admissionReport: => Option[SbtAdmissionTestReport],
+    testSelection: Option[SbtTestSelectionResult],
+    validationMode: Option[SbtValidationMode.Result],
+    discovery: Option[SbtValidationDiscovery.Result],
+    batch: Option[Vector[SbtValidationMode.CaseResult]]
+  ): SbtExecutionOutcome = termination match {
     case ProcessExecutionTermination.NotStarted => SbtExecutionOutcome.NotExecuted
     case ProcessExecutionTermination.Exited(0) if target.testScope == SbtTestScope.Admission =>
-      admissionTestReport.get.disposition match {
+      val report = admissionReport.getOrElse(throw new IllegalArgumentException("Missing SBT ADMISSION report"))
+      report.disposition match {
         case Some(reason) => SbtExecutionOutcome.UnverifiedTests(reason)
         case None => SbtExecutionOutcome.Succeeded
       }
@@ -295,11 +321,12 @@ final case class SbtExecutionResult(
       if (batch.exists(values => values.map(_.selected) == target.validationBatch && values.forall(_.status == "passed")))
         SbtExecutionOutcome.Succeeded
       else SbtExecutionOutcome.UnverifiedTests(SbtTestSelectionFailure.BatchSelectionMismatch)
-    case ProcessExecutionTermination.Exited(0) if target.validationMode.nonEmpty &&
-        !validationMode.exists {
-          case SbtValidationMode.Result.Observed(value) => value.mode == target.validationMode.get &&
-            target.validationProvider.forall(_ == value.provider)
-          case _ => false
+    case ProcessExecutionTermination.Exited(0) if target.validationMode.exists { expected =>
+          !validationMode.exists {
+            case SbtValidationMode.Result.Observed(value) => value.mode == expected &&
+              target.validationProvider.forall(_ == value.provider)
+            case _ => false
+          }
         } =>
       SbtExecutionOutcome.UnverifiedTests(SbtTestSelectionFailure.ModeObservationMismatch)
     case ProcessExecutionTermination.Exited(0) if operation == SbtOperation.TestOnly => testSelection match {
@@ -314,13 +341,9 @@ final case class SbtExecutionResult(
     }
     case ProcessExecutionTermination.Exited(0) => SbtExecutionOutcome.Succeeded
     case ProcessExecutionTermination.Exited(code) => SbtExecutionOutcome.Failed(code)
-    case termination => SbtExecutionOutcome.Incomplete(termination)
+    case other => SbtExecutionOutcome.Incomplete(other)
   }
 
-  def effect: ExternalEffect = ExternalEffect(ExternalEffectKind.Build, target.workspaceId)
-}
-
-object SbtExecutionResult {
   def apply(target: SbtTarget, operation: SbtOperation, processResult: ProcessExecutionResult,
     testSelection: Option[SbtTestSelectionResult], testObservation: Option[SbtTestObservation],
     validationMode: Option[SbtValidationMode.Result], discovery: Option[SbtValidationDiscovery.Result],
@@ -496,6 +519,13 @@ private[cncf] object SbtExecutionAdmission {
     target: SbtTarget,
     operation: SbtOperation
   ): Consequence[ResolvedProcessExecution] =
+    boundC(context, target, operation).flatMap(prepareC(context, target, operation, _))
+
+  def boundC(
+    context: ExecutionContext,
+    target: SbtTarget,
+    operation: SbtOperation
+  ): Consequence[ResolvedProcessExecution] =
     for {
       _ <- if (target != null && operation != null) Consequence.unit else
         Consequence.argumentPolicyViolation("sbt", "sbt.execution.intent", "typed target and operation", "invalid")
@@ -512,6 +542,13 @@ private[cncf] object SbtExecutionAdmission {
         Consequence.serviceUnavailable("Process Execution admission is not configured")
       )
       execution <- admission.admitSbtForScopeC(context.cncfCore.scope, binding, operation, target.scenario)
+    } yield execution
+
+  def prepareC(context: ExecutionContext, target: SbtTarget, operation: SbtOperation,
+    execution: ResolvedProcessExecution): Consequence[ResolvedProcessExecution] =
+    for {
+      workspace <- context.workspaceExecutionAdmissionOption.map(Consequence.success).getOrElse(
+        Consequence.serviceUnavailable("Workspace Execution admission is not configured"))
       scopedTest <- if (target.testScope == SbtTestScope.Full) Consequence.success(execution) else {
         val definition = execution.definition
         if (definition.fixedArguments.lastOption != Some("test")) Consequence.serviceUnavailable("Admission requires the fixed Test definition")
@@ -759,6 +796,16 @@ object SbtCompilerEvidence {
 
   /** As-of consistency check against the supplied process capture. Callers retain process provenance separately. */
   def decodeRetainedC(json: String, process: ProcessExecutionResult): Consequence[SbtCompilerEvidence] = try {
+    decodeSealedC(json).flatMap { evidence =>
+      if (evidence.processDigest == SbtCompilerCapture.processDigest(process) &&
+        (evidence.disposition != SbtCompilerEvidenceDisposition.Authoritative ||
+          SbtCompilerCapture.verifyRetainedEvents(evidence, process))) Consequence.success(evidence)
+      else Consequence.argumentFormatError("compilerEvidence", "complete matching retained process evidence", "invalid")
+    }
+  } catch { case NonFatal(_) => Consequence.argumentFormatError("compilerEvidence", "complete matching retained process evidence", "invalid") }
+
+  // Internal decoding of the interpretation already tied to the sealed process files.
+  private[processexecution] def decodeSealedC(json: String): Consequence[SbtCompilerEvidence] = try {
     require(json.length <= 16 * 1024 * 1024)
     val value = _parser.parse(json).toOption.get
     def _text_(key: String): String = value.hcursor.get[String](key).toOption.get
@@ -784,12 +831,10 @@ object SbtCompilerEvidence {
       disposition == SbtCompilerEvidenceDisposition.Authoritative
       else _schema_(invocation) == schema)
     require(evidence.operation == SbtOperation.Compile || evidence.operation == SbtOperation.TestCompile)
-    require(evidence.processDigest == SbtCompilerCapture.processDigest(process))
     require(evidence.disposition != SbtCompilerEvidenceDisposition.Authoritative ||
       (evidence.candidateDigest.matches("[0-9a-f]{64}") && evidence.invocationId.nonEmpty &&
         evidence.configurations.size == 1 && evidence.diagnostics.nonEmpty && evidence.diagnostics.forall(d =>
-          d.configuration == evidence.configurations.head.identity && evidence.configurations.head.sources.contains(d.source)) &&
-        SbtCompilerCapture.verifyRetainedEvents(evidence, process)))
+          d.configuration == evidence.configurations.head.identity && evidence.configurations.head.sources.contains(d.source))))
     Consequence.success(evidence)
   } catch { case NonFatal(_) => Consequence.argumentFormatError("compilerEvidence", "complete matching v1 through v10 retained evidence", "invalid") }
 
@@ -1559,4 +1604,155 @@ private[cncf] object SbtCompilerCapture {
       .replace("@@BINDING@@", captureBindingToken(metadata.binding.workspaceId.print, capture, metadata.operation))
     Vector(registration, commandname)
   }
+}
+
+/** Typed interpretation sealed from the actual live capture. */
+final case class SbtCompletionEvidence(
+  outcome: SbtExecutionOutcome,
+  testSelection: Option[SbtTestSelectionResult],
+  testObservation: Option[SbtTestObservation],
+  admissionReport: Option[SbtAdmissionTestReport],
+  fullReport: Option[Either[SbtTestSelectionFailure, SbtFullTestReport]],
+  validationMode: Option[SbtValidationMode.Result],
+  discovery: Option[SbtValidationDiscovery.Result],
+  batch: Option[Vector[SbtValidationMode.CaseResult]],
+  lintIdentity: Option[(String, String)],
+  compilerEvidence: Option[SbtCompilerEvidence]
+)
+
+/** Selection facts used by callers to compare a retained execution with their own intent. */
+final case class SbtCompletionTargetIdentity(
+  workspaceId: WorkspaceId,
+  scenario: Option[SbtScenarioSelection],
+  validationEstimate: Option[SbtCompletionTargetIdentity.Estimate],
+  validationMode: Option[String],
+  validationProvider: Option[String],
+  validationDiscovery: Boolean,
+  validationBatch: Vector[SbtValidationMode.Case],
+  scopedInput: Option[SbtScopedInput],
+  lintIdentity: Option[(String, String)],
+  testScope: SbtTestScope,
+  compilerEvidenceRequested: Boolean
+) {
+  private[processexecution] def classificationTarget: SbtTarget =
+    SbtTarget(workspaceId, scenario, validationMode = validationMode, validationProvider = validationProvider,
+      validationDiscovery = validationDiscovery, validationBatch = validationBatch, testScope = testScope)
+}
+
+object SbtCompletionTargetIdentity {
+  sealed trait RegisteredInput
+
+  object RegisteredInput {
+    private val _decimal_pattern = Pattern.compile("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
+
+    case object NullValue extends RegisteredInput
+    final case class BooleanValue(value: Boolean) extends RegisteredInput
+    final case class NumberValue(value: BigDecimal) extends RegisteredInput
+    /** Retains a valid decimal spelling when its scale exceeds BigDecimal's range. */
+    final case class DecimalToken(value: String) extends RegisteredInput {
+      require(_decimal_pattern.matcher(value).matches(), "Invalid retained decimal token")
+    }
+    final case class StringValue(value: String) extends RegisteredInput
+    final case class ArrayValue(values: Vector[RegisteredInput]) extends RegisteredInput
+    final case class ObjectValue(fields: Map[String, RegisteredInput]) extends RegisteredInput
+  }
+
+  final case class Leaf(suiteClassName: String, testName: String, expectedNanos: Long,
+    usedDefault: Boolean, registeredInputs: Option[Map[String, RegisteredInput]])
+  final case class Estimate(selectionReason: String, sourceRevision: String, leaves: Vector[Leaf],
+    preparation: SbtValidationEstimate.Preparation, multiplier: BigDecimal, completedPreparationNanos: Long)
+
+  def from(target: SbtTarget): SbtCompletionTargetIdentity = {
+    val estimate = target.validationEstimate.map { value =>
+      val leaves = value.leaves.map { leaf =>
+        Leaf(leaf.suiteClassName, leaf.testName, leaf.expectedNanos, leaf.usedDefault,
+          leaf.registeredInputs.map(_.view.mapValues(SbtCompletionWire.registeredInput).toMap))
+      }
+      Estimate(value.selectionReason, value.sourceRevision, leaves, value.preparation,
+        value.multiplier, value.completedPreparationNanos)
+    }
+    SbtCompletionTargetIdentity(target.workspaceId, target.scenario, estimate, target.validationMode,
+      target.validationProvider, target.validationDiscovery, target.validationBatch, target.scopedInput,
+      target.lintInput.map(value => (value.identity, value.revision)), target.testScope, target.compilerEvidenceRequested)
+  }
+}
+
+final case class SbtExecutionFacts(target: SbtCompletionTargetIdentity, operation: SbtOperation,
+  evidence: SbtCompletionEvidence)
+
+final case class SbtCompletionState[+C](process: ProcessCompletionState[C], sbt: Option[SbtExecutionFacts])
+
+object SbtCompletionEvidence {
+  private[cncf] def provenanceC(owner: ProcessExecutionOwner, executionId: ProcessExecutionId,
+    candidateIdentity: String, target: SbtTarget, operation: SbtOperation,
+    execution: ResolvedProcessExecution): Consequence[ProcessExecutionProvenance] =
+    for {
+      id <- ProcessExecutionId.parseC(executionId.value)
+      _ <- if (ProcessCompletionIdentity.validText(candidateIdentity)) Consequence.unit
+        else Consequence.argumentFormatError("candidateIdentity", "bounded exact candidate identity", "invalid")
+      metadata <- execution.definition._sbt_metadata.map(Consequence.success).getOrElse(
+        Consequence.configurationInvalid("Typed SBT completion requires admitted SBT metadata"))
+      workspace <- metadata.binding.workingDirectoryC
+    } yield {
+      val definition = execution.definition
+      ProcessExecutionProvenance(id, owner, definition.safeProgramIdentity,
+        definition.capability.print, "sbt", operation.toString,
+        Some(ProcessExecutionWorkspace(target.workspaceId.print, workspace.toString)),
+        Some(candidateIdentity), ProcessCompletionOrigin.IntegratedSbt)
+    }
+
+  private[cncf] def observe(result: SbtExecutionResult): SbtCompletionEvidence = {
+    val process = result.processResult
+    val complete = ProcessCompletionWire.completeCapture(process.termination) &&
+      Vector(process.stdout, process.stderr).forall(capture =>
+        !capture.truncated && capture.byteCount == capture.content.size.toLong)
+    val admission = result.admissionTestReport
+    val outcome = if (complete)
+      SbtExecutionResult.classifyOutcome(result.target, result.operation, process.termination, admission,
+        result.testSelection, result.validationMode, result.discovery, result.batch)
+    else SbtExecutionOutcome.Incomplete(process.termination)
+    val full = Option.when(result.operation == SbtOperation.Test && result.target.testScope == SbtTestScope.Full)(
+      SbtTestReassessment.assessFull(result.processResult))
+    SbtCompletionEvidence(outcome, result.testSelection, result.testObservation, admission,
+      full, result.validationMode, result.discovery, result.batch,
+      result.lintInput.map(input => (input.identity, input.revision)), result.compilerEvidence)
+  }
+
+  private[processexecution] def verifyC[C](completion: ProcessExecutionCompletion[C],
+    target: SbtCompletionTargetIdentity, evidence: SbtCompletionEvidence): Consequence[SbtExecutionFacts] =
+    Consequence {
+      val provenance = completion.provenance
+      val workspace = provenance.workspace.get
+      val operation = SbtOperation.valueOf(provenance.operation)
+      require(provenance.origin == ProcessCompletionOrigin.IntegratedSbt && provenance.family == "sbt" &&
+        workspace.identity == target.workspaceId.print)
+      evidence.testSelection.foreach {
+        case SbtTestSelectionResult.Verified(classes, suites, tests) =>
+          require(SbtTestSelectionPolicy.validClasses(classes) && suites == classes.size && tests > 0)
+          if (operation == SbtOperation.TestOnly) {
+            target.scenario.foreach(selected =>
+              require(classes == Vector(selected.suiteClassName) && tests == 1L))
+            target.validationEstimate.foreach(estimate => require(estimate.leaves.size.toLong == tests))
+            require(evidence.testObservation.exists(observation =>
+              observation.testsRun.contains(tests) && observation.succeeded.contains(tests) &&
+                observation.completedSuites.contains(suites.toLong) && observation.abortedSuites.contains(0L) &&
+                observation.failed.contains(0L) && observation.canceled.contains(0L)))
+          }
+        case SbtTestSelectionResult.Rejected(_) => ()
+      }
+      require(evidence.admissionReport.forall { report =>
+        report.disposition.nonEmpty || (report.selected.nonEmpty && report.selected.distinct == report.selected &&
+          report.selected.forall { case (suite, name) => suite.nonEmpty && name.nonEmpty })
+      })
+      val complete = completion.stdout.complete && completion.stderr.complete
+      val termination = completion.termination
+      val expected = if (complete)
+        SbtExecutionResult.classifyOutcome(target.classificationTarget, operation, termination, evidence.admissionReport,
+          evidence.testSelection, evidence.validationMode, evidence.discovery, evidence.batch)
+      else SbtExecutionOutcome.Incomplete(termination)
+      require(evidence.outcome == expected)
+      require(evidence.compilerEvidence.forall(value =>
+        value.operation == operation && value.workspaceId == workspace.identity && value.workspaceRoot == workspace.root))
+      SbtExecutionFacts(target, operation, evidence)
+    }
 }

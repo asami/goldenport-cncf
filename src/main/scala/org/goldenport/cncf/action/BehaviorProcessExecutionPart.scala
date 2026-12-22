@@ -142,6 +142,15 @@ import org.goldenport.cncf.processexecution.{
   ProcessExecutionResult,
   HostSourceRead, HostSourceTarget, HostSourcePayload, HostSourceReadResult,
   ResolvedProcessExecution,
+  ProcessCompletionContextCodec,
+  ProcessCompletionState,
+  ProcessExecutionId,
+  ProcessExecutionStream,
+  ProcessOutputRange,
+  ProcessOutputReference,
+  SbtCompletionState,
+  SbtDurableExecutionAttempt,
+  StoredProcessExecutionId,
   SbtExecutionAttempt,
   SbtExecutionResult,
   SbtOperation,
@@ -155,7 +164,7 @@ import org.goldenport.cncf.processexecution.{FlutterAnalyzeTarget, FlutterTestTa
  * @since   Sep. 28, 2026
  *  version Oct. 28, 2026
  *  version Nov. 20, 2026
- * @version Dec. 15, 2026
+ * @version Dec. 21, 2026
  * @author  ASAMI, Tomoharu
  */
 trait BehaviorProcessExecutionPart extends BehaviorFeaturePart { self: Behavior.Core.Holder =>
@@ -435,6 +444,34 @@ trait BehaviorProcessExecutionPart extends BehaviorFeaturePart { self: Behavior.
 
   private def _sbt_exec_attempt(target: SbtTarget, operation: SbtOperation): ExecUowM[SbtExecutionAttempt] =
     ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.SbtExecAttempt(target, operation)))
+
+  /** Opt in using an identity retained before launch. The workflow owns the single invocation and retry decisions. */
+  protected final def sbt_exec_durable_attempt[C](target: SbtTarget, operation: SbtOperation,
+    executionId: ProcessExecutionId, candidateIdentity: String, callerContext: Option[C]
+  )(using codec: ProcessCompletionContextCodec[C]): ExecUowM[SbtDurableExecutionAttempt[C]] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.SbtExecDurableAttempt(target, operation, executionId,
+      candidateIdentity, callerContext, codec)))
+
+  protected final def process_save_completion[C](executionId: ProcessExecutionId, result: ProcessExecutionResult,
+    callerContext: Option[C]
+  )(using codec: ProcessCompletionContextCodec[C]): ExecUowM[ProcessCompletionState[C]] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ProcessCompletionSave(executionId, result, callerContext, codec)))
+
+  protected final def process_completion[C](executionId: StoredProcessExecutionId
+  )(using codec: ProcessCompletionContextCodec[C]): ExecUowM[ProcessCompletionState[C]] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ProcessCompletionLookup(executionId, codec)))
+
+  protected final def sbt_completion[C](executionId: StoredProcessExecutionId
+  )(using codec: ProcessCompletionContextCodec[C]): ExecUowM[SbtCompletionState[C]] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.SbtCompletionLookup(executionId, codec)))
+
+  protected final def process_output_range(reference: ProcessOutputReference, offset: Long,
+    length: Int): ExecUowM[ProcessOutputRange] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ProcessOutputRead(reference, offset, length)))
+
+  protected final def process_output_range(executionId: StoredProcessExecutionId, stream: ProcessExecutionStream,
+    offset: Long, length: Int): ExecUowM[ProcessOutputRange] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.ProcessOutputReadById(executionId, stream, offset, length)))
 
   /** Resolves a provider's logical request through the runtime-owned admission service before
     * creating the resolved-only UnitOfWork operation.

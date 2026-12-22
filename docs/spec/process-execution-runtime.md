@@ -353,6 +353,89 @@ in [Typed SBT execution](typed-sbt-execution.md). The reusable ExternalEffect
 vocabulary describes Build on a logical workspace without granting authority
 or implying rollback or hard OS containment.
 
+### Retained Process Completion
+
+The authenticated component instance and principal identify the owner of a
+retained execution. Allocate a `ProcessExecutionId` once with
+`ProcessExecutionId.generateC(timestamp, idGeneration)` and retain its
+canonical `.value` before launch. The identifier has UniversalId kind
+`process_execution` and must fit a single lowercase ASCII path component.
+The completion store uses
+`<completion-root>/<owner-id>/<execution-id>/{stdout,stderr,terminal.json}`.
+The single writer closes stdout and stderr before writing the bounded v3
+terminal record. It stores the original provenance, termination, output
+lengths and completeness, and applicable evidence. Each stream has a
+128 MiB ceiling. Integrated SBT also retains its lower admitted limits.
+
+Managed directories and files are created with private modes `0700` and
+`0600`. A reader needs owner read and traverse permissions on each managed
+directory and owner read permission on each file it consults. Modes `0500`
+and `0400` suffice for reads. Writers need traverse permission on existing
+managed ancestors, write and traverse permissions on a managed directory
+where they create an entry, and owner write permission on existing output
+files. Managed entries must have the storage owner's identity and
+the expected directory or regular file type. Entries exposed to group or
+other users and symbolic links are refused.
+
+For an ADMISSION run with a structured event producer, the runtime collects
+the private event file before it seals the terminal record and releases the
+work area. The sealed ADMISSION report and outcome carry that verdict. The
+retained console output does not reproduce it, so a consumer adopts the
+sealed report instead of reassessing the console.
+
+`process_save_completion[C](id, result, context)` retains a supplied
+`ProcessExecutionResult` under the authenticated owner. Its provenance marks
+it as a supplied result. Integrated SBT uses
+`sbt_exec_durable_attempt[C](target, operation, id, candidateIdentity, context)`
+with the current admitted driver. `PreLaunchRejected` carries the original
+conclusion when admission or preparation refuses the request before driver
+invocation. `Observed` carries the sealed process state and typed SBT facts,
+including an actual `NotStarted` receipt when the driver returned one.
+A failure at or after driver invocation without a returned sealed state is
+`Uncertain` and carries the original ID and conclusion. A missing or
+unreadable record does not establish that a process never ran.
+
+The caller supplies `Option[C]` and a `ProcessCompletionContextCodec[C]`
+with a versioned schema and its encoder and decoder. The authorized lookup
+restores the typed value when present. The encoded context is limited to
+16 KiB. A different schema or rejected decoding fails explicitly. For
+context-free calls, use `None` with `ProcessCompletionContextCodec.empty`.
+CNCF stores context without interpreting its fields.
+
+`process_completion[C](id)` checks owner, identifier, generic terminal
+consistency and both retained file lengths. `Completed` means a consistent
+generic terminal record with complete captures. `sbt_completion[C](id)`
+also decodes and checks the typed target and sealed SBT facts for adoption.
+It rejects a supplied generic result and contradictory SBT evidence.
+Retained TestOnly estimate inputs preserve nested values and exact numbers.
+`SbtCompletionTargetIdentity.RegisteredInput` uses `NumberValue` for
+`BigDecimal` and `DecimalToken` for valid numbers outside that range. The
+terminal codec writes either form as a JSON number.
+Workflow callers compare the returned typed facts to the original retained
+intent and decide whether to adopt or retry.
+
+`process_output_range(id, stream, offset, length)` resolves the owner from
+the authenticated UnitOfWork and reads the selected stream using the saved
+identifier. The reference overload verifies reference ownership. Each
+overload checks the generic terminal record, selected stream length and
+range bounds. Calls permit at most 1 MiB and return the available suffix
+when the range reaches EOF. The ID overload can return bytes while the
+other file is missing, short or unreadable. Range reads do not require
+the caller codec, a completion lookup or SBT evidence interpretation.
+Incomplete or unconfirmed terminal states remain unavailable for range
+reads. Lookups and range reads never start a process.
+
+`StoredProcessExecutionId.parseC(value)` also accepts exact lowercase v2
+UUIDs. The v2 reader uses the existing owner directory, original UUID and
+unchanged files. A caller that had saved untagged context supplies
+`decodeLegacy` to recover that value. Existing absent context remains
+absent. Started or uncertain v2 attempts use readback. A pending UUID
+intent with independent proof that it has not started can still execute
+with its original ID on the retained v2 CNCF and consumer artifact pair.
+Deploy the new durable DSL with its matching consumer. The durable method
+and receipt descriptors have changed, while ordinary typed SBT retains its
+existing entry points.
+
 ## Cancellation And Job Contract
 
 The interpreter registers an active process handle with the active execution

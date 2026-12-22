@@ -21,6 +21,9 @@ import org.goldenport.cncf.blob.{
 }
 import org.goldenport.cncf.embedded.{EmbeddedDataStore, EmbeddedStatement, EmbeddedUpdateResult}
 import org.goldenport.cncf.processexecution.{GitExecutionResult, GitOperation, GitTarget, ProcessExecutionResult, ResolvedProcessExecution, SbtCompilerEvidence, SbtExecutionAttempt, SbtExecutionResult, SbtOperation, SbtTarget}
+import org.goldenport.cncf.processexecution.{ProcessCompletionContextCodec, ProcessCompletionState, ProcessExecutionId,
+  ProcessExecutionStream, ProcessOutputRange, ProcessOutputReference, SbtCompletionState, SbtDurableExecutionAttempt,
+  StoredProcessExecutionId}
 import org.goldenport.cncf.processexecution.{ValidationCheckExecutionAttempt, ValidationCheckExecutionResult, ValidationCheckOperation, ValidationCheckTarget}
 import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceTarget, ScalaToolWorkspaceReference, ScalaToolTarget, ScalaToolOperation, ScalaToolExecutionResult, ScalaToolExecutionAttempt, ScalaToolEffectReceipt, ScalaToolRestorationResult}
 import org.goldenport.cncf.processexecution.{FlutterTarget, FlutterOperation, FlutterExecutionResult, FlutterExecutionAttempt}
@@ -51,7 +54,7 @@ import org.goldenport.cncf.resource.{ResourceTreeSelection, ResourceTreeQueryLim
  *  version Oct. 27, 2026
  *  version Oct. 29, 2026
  *  version Nov. 21, 2026
- * @version Dec. 20, 2026
+ * @version Dec. 21, 2026
  * @author  ASAMI, Tomoharu
  */
 sealed trait UnitOfWorkOp[A]
@@ -190,6 +193,24 @@ object UnitOfWorkOp {
     target: SbtTarget,
     operation: SbtOperation
   ) extends UnitOfWorkOp[SbtExecutionAttempt]
+
+  final case class SbtExecDurableAttempt[C](target: SbtTarget, operation: SbtOperation, executionId: ProcessExecutionId,
+    candidateIdentity: String, callerContext: Option[C], codec: ProcessCompletionContextCodec[C])
+    extends UnitOfWorkOp[SbtDurableExecutionAttempt[C]]
+
+  final case class ProcessCompletionSave[C](executionId: ProcessExecutionId, result: ProcessExecutionResult,
+    callerContext: Option[C], codec: ProcessCompletionContextCodec[C]) extends UnitOfWorkOp[ProcessCompletionState[C]]
+
+  final case class ProcessCompletionLookup[C](executionId: StoredProcessExecutionId, codec: ProcessCompletionContextCodec[C])
+    extends UnitOfWorkOp[ProcessCompletionState[C]]
+
+  final case class SbtCompletionLookup[C](executionId: StoredProcessExecutionId, codec: ProcessCompletionContextCodec[C])
+    extends UnitOfWorkOp[SbtCompletionState[C]]
+
+  final case class ProcessOutputRead(reference: ProcessOutputReference, offset: Long, length: Int)
+    extends UnitOfWorkOp[ProcessOutputRange]
+  final case class ProcessOutputReadById(executionId: StoredProcessExecutionId, stream: ProcessExecutionStream,
+    offset: Long, length: Int) extends UnitOfWorkOp[ProcessOutputRange]
 
   final case class ScalaToolRestore(receipt: ScalaToolEffectReceipt) extends UnitOfWorkOp[ScalaToolRestorationResult]
   final case class ScalaToolBind(target: ScalaToolWorkspaceTarget) extends UnitOfWorkOp[ScalaToolWorkspaceReference]

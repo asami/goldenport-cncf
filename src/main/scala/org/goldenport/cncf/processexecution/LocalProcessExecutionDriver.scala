@@ -13,7 +13,7 @@ import org.goldenport.Consequence
  *  version Jul. 18, 2026
  *  version Oct. 28, 2026
  *  version Dec. 12, 2026
- * @version Dec. 20, 2026
+ * @version Dec. 21, 2026
  * @author  ASAMI, Tomoharu
  */
 /**
@@ -56,18 +56,29 @@ final class LocalProcessExecutionDriver(
     execution: ResolvedProcessExecution,
     workArea: ProcessExecutionWorkArea
   ): Consequence[ProcessExecutionHandle] =
+    _start_in_work_area_c(execution, workArea, progress)
+
+  private[cncf] def startDurableC(execution: ResolvedProcessExecution,
+    workArea: ProcessExecutionWorkArea): Consequence[ProcessExecutionHandle] =
+    _start_in_work_area_c(execution, workArea, ProcessExecutionProgress.beforeDurableSeal(progress))
+
+  private[cncf] def observeDurableSeal(execution: ResolvedProcessExecution, result: ProcessExecutionResult): Unit =
+    ProcessExecutionProgress.observeDurableSeal(progress, execution, result)
+
+  private def _start_in_work_area_c(execution: ResolvedProcessExecution, workarea: ProcessExecutionWorkArea,
+    observer: ProcessExecutionProgress): Consequence[ProcessExecutionHandle] =
     if (_closed.get && execution.definition._sbt_metadata.isEmpty && execution.definition._flutter_metadata.isEmpty && execution.definition._scala_tool_metadata.isEmpty)
       Consequence.serviceUnavailable("Local Process Execution driver is closed")
     else
       for {
         _ <- _validate_sbt_c(execution)
-        terminal <- _sbt_prelaunch_c(execution)
+        terminal <- _sbt_prelaunch_c(execution, observer)
         handle <- terminal match {
           case Some(value) => Consequence.success(value)
           case None => for {
-            workingdirectory <- _working_directory_c(execution, Some(workArea))
-            inputfile <- _input_file_c(execution, workArea)
-            launched <- _launch_c(execution, workingdirectory, inputfile, Some(workArea))
+            workingdirectory <- _working_directory_c(execution, Some(workarea))
+            inputfile <- _input_file_c(execution, workarea)
+            launched <- _launch_c(execution, workingdirectory, inputfile, Some(workarea), observer = observer)
           } yield launched
         }
       } yield handle
@@ -93,7 +104,8 @@ final class LocalProcessExecutionDriver(
 
   /** Only owner-observed facts before submission can confirm a tagged build never started. */
   private def _sbt_prelaunch_c(
-    execution: ResolvedProcessExecution
+    execution: ResolvedProcessExecution,
+    observer: ProcessExecutionProgress = progress
   ): Consequence[Option[ProcessExecutionHandle]] =
     if (execution.definition._sbt_metadata.isEmpty && execution.definition._flutter_metadata.isEmpty && execution.definition._scala_tool_metadata.isEmpty)
       Consequence.success(None)
@@ -103,7 +115,7 @@ final class LocalProcessExecutionDriver(
         val executable = Path.of(execution.definition._executable_location)
         val paths = Vector(executable) ++ execution.definition._sbt_metadata.flatMap(_.serialWrapper)
         if (_closed.get || !paths.forall(path => Files.isRegularFile(path) && Files.isExecutable(path)))
-          Consequence.success(Some(_completed_handle(execution, startedat, ProcessExecutionTermination.NotStarted)))
+          Consequence.success(Some(_completed_handle(execution, startedat, ProcessExecutionTermination.NotStarted, observer)))
         else
           Consequence.success(None)
       } catch {
@@ -254,7 +266,8 @@ final class LocalProcessExecutionDriver(
     workingdirectory: Option[Path],
     inputfile: Option[Path],
     workarea: Option[ProcessExecutionWorkArea],
-    dialogue: Boolean = false
+    dialogue: Boolean = false,
+    observer: ProcessExecutionProgress = progress
   ): Consequence[ProcessExecutionHandle] = {
     val startedat = System.nanoTime()
     val abandoned = new AtomicBoolean(false)
@@ -264,7 +277,7 @@ final class LocalProcessExecutionDriver(
       case Some(metadata) => workarea.map(ScalaToolProgramDefinition.sandboxC(metadata, _))
         .getOrElse(Consequence.configurationInvalid("Scala tool WorkArea unavailable")) match {
           case Consequence.Success(value) => Some(value)
-          case Consequence.Failure(_) => return Consequence.success(_completed_handle(execution, startedat, ProcessExecutionTermination.NotStarted))
+          case Consequence.Failure(_) => return Consequence.success(_completed_handle(execution, startedat, ProcessExecutionTermination.NotStarted, observer))
         }
       case None => None
     }
@@ -287,7 +300,7 @@ final class LocalProcessExecutionDriver(
     if ((execution.definition._flutter_metadata.nonEmpty || execution.definition._scala_tool_metadata.nonEmpty) &&
       ProcessArgumentPolicy(Vector.empty, permittedArgumentVectors = Set(arguments))
         .validateC(arguments, execution.effectiveLimits).toOption.isEmpty)
-      return Consequence.success(_completed_handle(execution, startedat, ProcessExecutionTermination.NotStarted))
+      return Consequence.success(_completed_handle(execution, startedat, ProcessExecutionTermination.NotStarted, observer))
     val executable = execution.definition._executable_location
     val serial = execution.definition._sbt_metadata.flatMap(_.serialWrapper) match {
       case None => None
@@ -298,11 +311,11 @@ final class LocalProcessExecutionDriver(
           launch <- SbtSerialLaunch.prepareC(wrapper, executable, directory, area).toOption
         } yield launch
         if (prepared.isEmpty)
-          return Consequence.success(_completed_handle(execution, startedat, ProcessExecutionTermination.NotStarted))
+          return Consequence.success(_completed_handle(execution, startedat, ProcessExecutionTermination.NotStarted, observer))
         prepared
     }
     val command = serial.fold(executable +: arguments)(_.command(arguments))
-    ProcessExecutionProgress.observe(progress, execution, ProcessExecutionProgressState.Launching)
+    ProcessExecutionProgress.observe(observer, execution, ProcessExecutionProgressState.Launching)
     _launches_in_flight.incrementAndGet()
     val task = try LocalProcessExecutionDriver._launch_executor.submit(new Callable[Process] {
       def call(): Process = try {
@@ -322,11 +335,11 @@ final class LocalProcessExecutionDriver(
     }) catch {
       case NonFatal(_) =>
         _launches_in_flight.decrementAndGet()
-        return Consequence.success(_completed_handle(execution, startedat, ProcessExecutionTermination.LaunchFailed))
+        return Consequence.success(_completed_handle(execution, startedat, ProcessExecutionTermination.LaunchFailed, observer))
     }
     try {
       val process = task.get(execution.effectiveLimits.launchTimeoutMillis.get, TimeUnit.MILLISECONDS)
-      ProcessExecutionProgress.observe(progress, execution, ProcessExecutionProgressState.Started, Some(process))
+      ProcessExecutionProgress.observe(observer, execution, ProcessExecutionProgressState.Started, Some(process))
       val reference = new AtomicReference[LocalProcessExecutionHandle](null)
       val handle = new LocalProcessExecutionHandle(
         process,
@@ -334,7 +347,7 @@ final class LocalProcessExecutionDriver(
         startedat,
         inputfile,
         workarea,
-        progress,
+        observer,
         dialogue,
         serial,
         () => _termination_unconfirmed.set(true),
@@ -365,15 +378,15 @@ final class LocalProcessExecutionDriver(
     } catch {
       case _: TimeoutException =>
         _abandon_launch(task, abandoned, launched)
-        Consequence.success(_completed_handle(execution, startedat, ProcessExecutionTermination.LaunchFailed))
+        Consequence.success(_completed_handle(execution, startedat, ProcessExecutionTermination.LaunchFailed, observer))
       case _: InterruptedException =>
         Thread.currentThread().interrupt()
         _abandon_launch(task, abandoned, launched)
-        Consequence.success(_completed_handle(execution, startedat, ProcessExecutionTermination.LaunchFailed))
+        Consequence.success(_completed_handle(execution, startedat, ProcessExecutionTermination.LaunchFailed, observer))
       case _: ExecutionException =>
-        Consequence.success(_completed_handle(execution, startedat, ProcessExecutionTermination.LaunchFailed))
+        Consequence.success(_completed_handle(execution, startedat, ProcessExecutionTermination.LaunchFailed, observer))
       case NonFatal(_) =>
-        Consequence.success(_completed_handle(execution, startedat, ProcessExecutionTermination.LaunchFailed))
+        Consequence.success(_completed_handle(execution, startedat, ProcessExecutionTermination.LaunchFailed, observer))
     }
   }
 
@@ -401,7 +414,8 @@ final class LocalProcessExecutionDriver(
   private def _completed_handle(
     execution: ResolvedProcessExecution,
     startedat: Long,
-    termination: ProcessExecutionTermination
+    termination: ProcessExecutionTermination,
+    observer: ProcessExecutionProgress
   ): ProcessExecutionHandle = {
     if (termination == ProcessExecutionTermination.LaunchFailed) _termination_unconfirmed.set(true)
     val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedat)
@@ -414,7 +428,7 @@ final class LocalProcessExecutionDriver(
       elapsed,
       execution.definition.safeProgramIdentity
     )
-    ProcessExecutionProgress.observe(progress, execution, ProcessExecutionProgressState.Terminal, result = Some(result))
+    ProcessExecutionProgress.observe(observer, execution, ProcessExecutionProgressState.Terminal, result = Some(result))
     new CompletedProcessExecutionHandle(result)
   }
 }
