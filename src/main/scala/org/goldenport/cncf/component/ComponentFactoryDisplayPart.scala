@@ -5,12 +5,45 @@ import org.goldenport.cncf.display.{DisplayBindingProvider, DisplayRuntime, Disp
 import scala.util.control.NonFatal
 import org.goldenport.cncf.display.{DisplayMutation, DisplayMutationRuntime, DisplayMutationServiceBindingProvider}
 import org.goldenport.cncf.display.{DisplayBusinessOperation, DisplayBusinessOperationBindingProvider}
+import org.goldenport.cncf.display.{DisplayV2Provider, DisplayV2Service}
 
 /*
  * @since   Oct.  3, 2026
  * @version Oct. 20, 2026
  */
 private[component] trait ComponentFactoryDisplayPart { self: ComponentFactory =>
+  private[component] def _prepare_display_v2_c(
+    component: Component,
+    base: Option[Component.DisplayRegistration]
+  ): Consequence[Option[Component.DisplayRegistration]] = {
+    val markers = component.componentDescriptors.flatMap(_.extensions.get("displayV2Abi")).distinct
+    if (markers.isEmpty) Consequence.success(base)
+    else if (markers != Vector("2"))
+      Consequence.configurationInvalid("Unsupported or ambiguous Display v2 ABI")
+    else {
+      val owner = (Vector(component.getClass) ++ component.factoryOption.toVector.map(_.getClass)).find { klass =>
+        klass.getClassLoader match {
+          case loader: ComponentLocalFirstClassLoader =>
+            val origin = Option(klass.getProtectionDomain).flatMap(x => Option(x.getCodeSource)).map(_.getLocation)
+            origin.isDefined && loader.getURLs.headOption.contains(origin.get) &&
+              origin.get.getProtocol == "file" && origin.get.getPath.endsWith(".jar")
+          case _ => false
+        }
+      }
+      val archive = component.artifactMetadata.exists(m =>
+        (m.sourceType == "car" || m.sourceType == "sar+car") && m.archivePath.nonEmpty &&
+          m.componentId.contains(component.componentId))
+      if (!archive || owner.isEmpty)
+        Consequence.configurationInvalid("Display v2 requires a CAR-local component owner")
+      else CarServiceDiscovery.loadC(owner.get, classOf[DisplayV2Provider]).flatMap {
+        case Vector(provider) => DisplayV2Service.prepareC(component, provider).flatMap { definition =>
+          component._prepare_additional_display_registration_c(base, definition).map(Some(_))
+        }
+        case _ => Consequence.configurationInvalid("Display v2 requires exactly one CAR-local provider")
+      }
+    }
+  }
+
   private[component] def _prepare_display_service_c(
     component: Component,
     definitions: Option[GeneratedLogicalUiAbi.AdmittedDefinitions],

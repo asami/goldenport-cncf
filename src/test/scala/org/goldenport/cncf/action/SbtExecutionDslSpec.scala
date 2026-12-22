@@ -31,7 +31,8 @@ import org.scalatest.wordspec.AnyWordSpec
  * @since   Oct. 15, 2026
  *  version Oct. 24, 2026
  *  version Nov. 22, 2026
- * @version Dec. 21, 2026
+ *  version Dec. 21, 2026
+ * @version Dec. 22, 2026
  * @author  ASAMI, Tomoharu
  */
 final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -114,6 +115,56 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
         interpreter.interpret(_lookup(id)).toOption shouldBe Some(ProcessCompletionState.Absent)
         starts shouldBe 1
       } finally { uow.dispose(); _close(fixture.root) }
+    }
+
+    "seal the structured ADMISSION events before releasing the private work area" in {
+      Given("an event-producing build whose console has no ADMISSION markers")
+      val console = "[info] interleaved ordinary output\n".getBytes(UTF_8).toVector
+      val native = _result(ProcessExecutionTermination.Exited(0)).copy(
+        stdout = ProcessExecutionCapture(console, console.size.toLong, truncated = false),
+        stderr = ProcessExecutionCapture(Vector.empty, 0L, truncated = false),
+        safeProgramIdentity = _test_capability.print)
+      val selected = "org.example.SelectedSpec" -> "should run its selected case"
+      val cases = Vector(
+        true -> SbtExecutionOutcome.Succeeded,
+        false -> SbtExecutionOutcome.UnverifiedTests(SbtTestSelectionFailure.InvalidReport))
+      cases.foreach { case (produced, outcome) =>
+        var outputs = Vector.empty[Path]
+        val driver = new ProcessExecutionDriver {
+          val safeIdentity = "durable-admission-driver-fixture"
+          def startC(execution: ResolvedProcessExecution): Consequence[ProcessExecutionHandle] = {
+            val option = "-Dcncf.sbt.admission.events="
+            val output = Paths.get(execution.effectiveArguments.find(_.startsWith(option)).get.stripPrefix(option))
+            outputs :+= output
+            if (produced) Files.write(output, _admission_events(output.getFileName.toString, selected))
+            Consequence.success(new ProcessExecutionHandle {
+              def awaitC: Consequence[ProcessExecutionResult] = Consequence.success(native)
+              def cancelC: Consequence[Unit] = Consequence.unit
+            })
+          }
+        }
+        val fixture = _fixture(native, driver = Some(driver))
+        val producer = fixture.root.resolve("checkout").resolve(SbtAdmissionEventCapture.producerPath)
+        Files.createDirectories(producer.getParent)
+        Files.writeString(producer, "object AdmissionEventReport")
+        val context = _authenticated_context(fixture.context)
+        val writer = new UnitOfWork(context)
+        val reader = new UnitOfWork(context)
+        val store = new ProcessExecutionCompletionStore(fixture.root.resolve("retained"))
+        val id = _execution_id()
+        try {
+          When("the durable operation completes and a separate reader adopts its record")
+          _run_durable(new UnitOfWorkInterpreter(writer, Some(store)), _attempt(
+            fixture.target.copy(testScope = SbtTestScope.Admission), SbtOperation.Test, id, "candidate")).isSuccess shouldBe true
+          val evidence = _sbt_facts(new UnitOfWorkInterpreter(reader, Some(store)), id).toOption.get.evidence
+
+          Then("the sealed verdict follows the event file and the private file is gone")
+          evidence.outcome shouldBe outcome
+          evidence.admissionReport.map(_.selected) shouldBe Some(if (produced) Vector(selected) else Vector.empty)
+          outputs.size shouldBe 1
+          outputs.exists(Files.exists(_)) shouldBe false
+        } finally { writer.dispose(); reader.dispose(); _close(fixture.root) }
+      }
     }
 
     "expose a driver-confirmed NotStarted result as an observed terminal state" in {
@@ -2646,6 +2697,23 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
       ProcessExecutionCapture(Vector(1.toByte, 2.toByte), 2L, truncated = true),
       ProcessExecutionCapture(Vector(3.toByte, 4.toByte, 5.toByte), 3L, truncated = false),
       Vector.empty, 17L, "project-build")
+
+  private def _admission_events(invocation: String, selected: (String, String)): Array[Byte] = {
+    val bytes = new java.io.ByteArrayOutputStream()
+    Using.resource(new java.io.DataOutputStream(bytes)) { stream =>
+      stream.writeUTF("cncf.sbt.admission.events.v2")
+      stream.writeUTF(invocation)
+      stream.writeInt(1)
+      stream.writeUTF(selected._1)
+      stream.writeUTF(selected._2)
+      stream.writeInt(1)
+      stream.writeUTF(selected._1)
+      stream.writeUTF(selected._2)
+      stream.writeUTF("Success")
+      stream.writeBoolean(true)
+    }
+    bytes.toByteArray
+  }
 
   private def _close(root: Path): Unit =
     Using.resource(Files.walk(root)) { stream =>

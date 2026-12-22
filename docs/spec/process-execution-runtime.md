@@ -377,6 +377,12 @@ files. Managed entries must have the storage owner's identity and
 the expected directory or regular file type. Entries exposed to group or
 other users and symbolic links are refused.
 
+For an ADMISSION run with a structured event producer, the runtime collects
+the private event file before it seals the terminal record and releases the
+work area. The sealed ADMISSION report and outcome carry that verdict. The
+retained console output does not reproduce it, so a consumer adopts the
+sealed report instead of reassessing the console.
+
 `process_save_completion[C](id, result, context)` retains a supplied
 `ProcessExecutionResult` under the authenticated owner. Its provenance marks
 it as a supplied result. Integrated SBT uses

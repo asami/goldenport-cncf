@@ -1,5 +1,6 @@
 package org.goldenport.cncf.projection
 
+import org.goldenport.cncf.dataintegration.{ExchangeDescriptor, ExchangeSchemaProjection}
 import org.goldenport.record.Record
 import org.goldenport.cncf.component.Component
 import org.goldenport.cncf.naming.NamingConventions
@@ -11,6 +12,9 @@ import org.goldenport.cncf.naming.NamingConventions
  * @author  ASAMI, Tomoharu
  */
 object SchemaProjection {
+  private[cncf] def internalExchangeSchema(descriptor: ExchangeDescriptor.Descriptor): Record =
+    ExchangeSchemaProjection.schema(descriptor)
+
   import MetaProjectionSupport._
 
   def project(base: Component, selector: Option[String] = None): Record =

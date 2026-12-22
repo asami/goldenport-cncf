@@ -313,6 +313,24 @@ abstract class Component() extends Component.Core.Holder {
     this
   }
 
+  private[component] def _prepare_additional_display_registration_c(
+    base: Option[Component.DisplayRegistration], definition: ServiceDefinition
+  ): Consequence[Component.DisplayRegistration] = {
+    val p = base.map(_.protocol).getOrElse(protocol)
+    val s = base.map(_.services).getOrElse(services)
+    if (p.services.services.exists(x => NamingConventions.equivalentByNormalized(x.name, definition.name)) ||
+        s.services.exists(x => NamingConventions.equivalentByNormalized(x.serviceDefinition.name, definition.name)))
+      Consequence.configurationInvalid(s"Display service collision: ${definition.name}")
+    else try {
+      val effective = p.copy(services = ServiceDefinitionGroup(p.services.services :+ definition))
+      val service = _to_service(definition)
+      Consequence.success(new Component.DisplayRegistration(effective, ProtocolLogic(effective),
+        ServiceGroup(s.services :+ service)))
+    } catch {
+      case NonFatal(_) => Consequence.componentInvalid("Display service construction failed")
+    }
+  }
+
   protected def initialize_Component(params: ComponentInit): Unit = {}
 
   protected def initialize_component_c(params: ComponentInit): Consequence[Unit] =

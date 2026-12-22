@@ -100,16 +100,23 @@ object OperationAuthorization {
     selector: String,
     rule: OperationAuthorizationRule
   )(using ctx: ExecutionContext): Consequence[Unit] =
+    authorizeInMode(selector, rule, ctx.operationMode)
+
+  private[cncf] def authorizeInMode(
+    selector: String,
+    rule: OperationAuthorizationRule,
+    mode: OperationMode
+  )(using ctx: ExecutionContext): Consequence[Unit] =
     if (rule.deny)
       _denied(selector, "denied")
-    else if (rule.operationModes.nonEmpty && !rule.operationModes.contains(ctx.operationMode))
+    else if (rule.operationModes.nonEmpty && !rule.operationModes.contains(mode))
       _denied(selector, "operation-mode")
     else if (ctx.security.subjectKind == SubjectKind.Anonymous && !rule.allowAnonymous)
       _denied(selector, "anonymous")
     else if (
       ctx.security.subjectKind == SubjectKind.Anonymous &&
         rule.anonymousOperationModes.nonEmpty &&
-        !rule.anonymousOperationModes.contains(ctx.operationMode)
+        !rule.anonymousOperationModes.contains(mode)
     )
       _denied(selector, "anonymous-operation-mode")
     else if (rule.requireAuthenticated && !SecuritySubject.current.isAuthenticated)

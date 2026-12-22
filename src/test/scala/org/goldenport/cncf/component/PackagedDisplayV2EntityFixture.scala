@@ -1,0 +1,261 @@
+package fixture.displayquery
+
+import io.circe.Json
+import cats.~>
+import cats.syntax.all.*
+import cats.data.NonEmptyVector
+import cats.effect.{Ref, SyncIO}
+import java.util.Currency
+import java.util.concurrent.ForkJoinPool
+import java.util.concurrent.atomic.AtomicInteger
+import org.goldenport.Consequence
+import org.goldenport.cncf.action.{ActionCall, CommandAction, FunctionalActionCall, QueryAction}
+import org.goldenport.cncf.component.{Component, ComponentCreate, ComponentId, ComponentInstanceId}
+import org.goldenport.cncf.config.RuntimeOperationSecurityPolicy
+import org.goldenport.cncf.dataintegration.ExchangeDescriptor.*
+import org.goldenport.cncf.directive.Query
+import org.goldenport.cncf.display.{DisplayModel, DisplayProjectionV2, DisplayV2Provider}
+import org.goldenport.cncf.entity.{EntityConcurrencyPolicy, EntityPersistent, EntityPersistentUpdate, EntityQuery,
+  EntityQuerySnapshots, EntityRevisionBinding, EntityRevisionRepresentation, EntitySearchScope, EntitySnapshot,
+  EntityVisibilityScope}
+import org.goldenport.cncf.entity.runtime.{EntityCollection, EntityDescriptor, EntityLoader, EntityMemoryPolicy,
+  EntityRealm, EntityRealmState, EntityRuntimePlan, EntityStorage, PartitionStrategy}
+import org.goldenport.cncf.operation.{CmlOperationDefinition, CmlOperationField}
+import org.goldenport.cncf.security.{OperationAuthorizationProvider, OperationAuthorizationRule, SecuritySubject}
+import org.goldenport.cncf.unitofwork.ExecUowM
+import org.goldenport.protocol.Request
+import org.goldenport.protocol.operation.{OperationRequest, OperationResponse}
+import org.goldenport.protocol.spec.OperationDefinition
+import org.goldenport.protocol.Protocol
+import org.goldenport.protocol.spec.{OperationDefinitionGroup, ParameterDefinition, ServiceDefinition,
+  ServiceDefinitionGroup, RequestDefinition, ResponseDefinition}
+import org.goldenport.record.Record
+import org.goldenport.schema.{DataType, Schema, Column, ValueDomain, Multiplicity, XString}
+import org.goldenport.value.BaseContent
+import org.simplemodeling.model.datatype.{EntityCollectionId, EntityId, EntityRevision}
+
+final class QueryFixtureComponent extends Component {
+  import QueryFixtureEntity.{collection, Order}
+  import QueryFixtureEntity.given
+  private val _readers = new java.util.concurrent.ConcurrentLinkedQueue[String]()
+  private val _mutations = new AtomicInteger()
+  def querySubjects: String = _readers.toArray().mkString(",")
+  def mutationCount: Int = _mutations.get()
+  def observeQuery(subject: String): Unit = { _readers.add(subject); () }
+  def observeMutation(): Unit = { _mutations.incrementAndGet(); () }
+
+  private val _synchronous = new (SyncIO ~> cats.Id) {
+    def apply[A](io: SyncIO[A]): A = io.unsafeRunSync()
+  }
+  private val _state = Ref.of[SyncIO, EntityRealmState[Order]](EntityRealmState[Order](Map.empty))
+    .unsafeRunSync().mapK(_synchronous)
+  private val _realm = new EntityRealm[Order](collection.name, EntityLoader[Order](_ => None), _state)
+  private val _plan = EntityRuntimePlan[Order](collection.name, EntityMemoryPolicy.StoreOnly, None,
+    partitionStrategy = PartitionStrategy.byOrganizationMonthUTC, maxPartitions = 1, maxEntitiesPerPartition = 1,
+    concurrencyPolicy = EntityConcurrencyPolicy.Optimistic)
+  entitySpace.registerEntity(collection.name, new EntityCollection(
+    EntityDescriptor(collection, _plan, summon[EntityPersistent[Order]],
+      Some(EntityRevisionBinding(EntityRevisionRepresentation.Embedded))), EntityStorage(_realm)))
+
+  override def operationDefinitions: Vector[CmlOperationDefinition] = Vector("summary", "detail").map { op =>
+    CmlOperationDefinition("sales." + op, "QUERY", inputType = "Unit", outputType = "Order",
+      inputValueKind = "QUERY_VALUE", resultFields = Vector(CmlOperationField("id", "String"),
+        CmlOperationField("number", "String"), CmlOperationField("revision", "Integer"),
+        CmlOperationField("total", "Money"), CmlOperationField("lineCount", "Integer"), CmlOperationField("lines", "OrderLine", "1..5")),
+      operationAuthorization = Some(OperationAuthorizationRule(requireAuthenticated = true, roles = Vector("reader"))))
+  }
+}
+
+final class QueryFixtureFactory extends Component.PrimaryComponentFactory {
+  protected def create_Component(params: ComponentCreate): Component = new QueryFixtureComponent
+  protected def create_Core(params: ComponentCreate, comp: Component): Component.Core = {
+    val id = ComponentId("org.example.DisplayQueryFixture")
+    val response = ResponseDefinition(result = List(DataType.Named("OperationResponse")))
+    def parameter(name: String): ParameterDefinition = {
+      val datatype = if (name == "limit" || name == "quantity") DataType.Named("Integer") else XString
+      ParameterDefinition(content = BaseContent.simple(name), kind = ParameterDefinition.Kind.Property,
+        domain = ValueDomain(datatype, Multiplicity.One))
+    }
+    def operation(name: String, properties: String*): OperationDefinition = {
+      val route = ServiceDefinition("sales", name, RequestDefinition(properties.map(parameter).toList), response)
+      new QueryFixtureOperation(route.operations.operations.head)
+    }
+    val combined = ServiceDefinition(name = "sales", operations = OperationDefinitionGroup(NonEmptyVector.of(
+      operation("summary", "limit"), operation("detail", "id"), operation("changeQuantity", "orderId", "quantity"))))
+    Component.Core.create(id.name, id, ComponentInstanceId.default(id),
+      Protocol(services = ServiceDefinitionGroup(Vector(combined))), this)
+  }
+}
+
+private final class QueryFixtureOperation(delegate: OperationDefinition)
+    extends OperationDefinition with OperationAuthorizationProvider {
+  val specification = delegate.specification
+  private def _command: Boolean = specification.name == "changeQuantity"
+  def createOperationRequest(input: Request): Consequence[OperationRequest] =
+    if (_command) Consequence.success(new CommandAction {
+      val request: Request = input
+      def createCall(core: ActionCall.Core): ActionCall = new QueryFixtureCall(core)
+    })
+    else Consequence.success(new QueryAction {
+      val request: Request = input
+      def createCall(core: ActionCall.Core): ActionCall = new QueryFixtureCall(core)
+    })
+
+  def operationAuthorization(policy: RuntimeOperationSecurityPolicy): OperationAuthorizationRule =
+    OperationAuthorizationRule(requireAuthenticated = true, roles = Vector(if (_command) "writer" else "reader"),
+      capabilities = Vector("route-read"))
+}
+
+private final class QueryFixtureCall(val core: ActionCall.Core) extends FunctionalActionCall {
+  import QueryFixtureEntity.*
+  import QueryFixtureEntity.given
+
+  private def _fixture = component.get.asInstanceOf[QueryFixtureComponent]
+  private def _integer(name: String): Consequence[Int] =
+    action_required_property_string(name).flatMap(text =>
+      Consequence.fromOption(text.toIntOption, s"Expected integer $name"))
+
+  protected def build_Program: ExecUowM[OperationResponse] = request.operation match {
+    case "summary" =>
+      for {
+        limit <- exec_from(_integer("limit"))
+        _ = _fixture.observeQuery(SecuritySubject.current(using executionContext).subjectId)
+        query = Query.withControls(Query.fromRecord(Record.empty), Record.dataAuto("limit" -> limit))
+        found <- entity_search(EntityQuery[Order](collection, query, EntitySearchScope.Store, Some(EntityVisibilityScope.Owner)))
+        snapshots <- exec_from(EntityQuerySnapshots.embeddedC(found))
+      } yield OperationResponse.Json(Json.fromValues(snapshots.map(row(_, includeLines = false))))
+    case "detail" =>
+      for {
+        entityId <- exec_from(action_required_property_string("id").flatMap(EntityId.parse))
+        _ = _fixture.observeQuery(SecuritySubject.current(using executionContext).subjectId)
+        snapshot <- entity_load_snapshot[Order](entityId)
+      } yield OperationResponse.Json(row(snapshot, includeLines = true))
+    case "changeQuantity" =>
+      for {
+        entityId <- exec_from(action_required_property_string("orderId").flatMap(EntityId.parse))
+        quantity <- exec_from(_integer("quantity"))
+        current <- entity_load_snapshot[Order](entityId)
+        _ <- entity_update(entityId, QuantityChange(quantity), current.revision)
+      } yield {
+        _fixture.observeMutation()
+        OperationResponse.void
+      }
+    case _ => exec_from(Consequence.operationInvalid("Sales order operation"))
+  }
+}
+
+object QueryFixtureEntity {
+  val collection: EntityCollectionId = EntityCollectionId("demo", "sales", "order")
+  final case class Order(id: EntityId, number: String, first: Int, second: Int, revision: EntityRevision, ownerId: String, permission: String)
+  final case class QuantityChange(value: Int)
+
+  given EntityPersistent[Order] with {
+    def id(value: Order): EntityId = value.id
+    def toRecord(value: Order): Record = Record.dataAuto("id" -> value.id.value, "number" -> value.number,
+      "first_qty" -> value.first, "second_qty" -> value.second, "revision" -> value.revision.value,
+      "owner_id" -> value.ownerId, "permission" -> value.permission)
+    def fromRecord(record: Record): Consequence[Order] = for {
+      identity <- _value(record, "id").flatMap(value => EntityId.parse(value.toString))
+      number <- _value(record, "number")
+      first <- _value(record, "first_qty")
+      second <- _value(record, "second_qty")
+      revision <- _value(record, "revision").flatMap(EntityRevision.createC)
+      ownerId <- _value(record, "owner_id")
+      permission <- _value(record, "permission")
+    } yield Order(identity, number.toString, first.toString.toInt, second.toString.toInt, revision,
+      ownerId.toString, permission.toString)
+  }
+
+  given EntityPersistentUpdate[QuantityChange] with {
+    def collection(value: QuantityChange): EntityCollectionId = QueryFixtureEntity.collection
+    def toRecord(value: QuantityChange): Record = Record.dataAuto("first_qty" -> value.value)
+    def fromRecord(record: Record): Consequence[QuantityChange] =
+      _value(record, "first_qty").map(value => QuantityChange(value.toString.toInt))
+  }
+
+  private def _value(record: Record, name: String): Consequence[Any] =
+    Consequence.fromOption(record.getAny(name), s"Missing order field $name")
+
+  def row(snapshot: EntitySnapshot[Order], includeLines: Boolean): Json = {
+    val order = snapshot.entity
+    val money = Json.obj("amount" -> Json.fromInt(order.first * 1200 + order.second * 500),
+      "currency" -> Json.fromString("JPY"))
+    def line(number: Int, quantity: Int): Json = Json.obj(
+      "number" -> Json.fromInt(number),
+      "quantity" -> Json.obj("amount" -> Json.fromInt(quantity), "unit" -> Json.fromString("EA")))
+    val lines = Vector(line(1, order.first), line(2, order.second))
+    val fields = Vector("id" -> Json.fromString(order.id.value), "number" -> Json.fromString(order.number),
+      "revision" -> Json.fromLong(snapshot.revision.value), "total" -> money, "lineCount" -> Json.fromInt(lines.size))
+    Json.fromFields(fields ++ Option.when(includeLines)("lines" -> Json.fromValues(lines)))
+  }
+}
+
+class QueryFixtureProvider extends DisplayV2Provider {
+  import DisplayProjectionV2.*
+  private final case class Summary(resource: DisplayModel.Resource, number: String, amount: BigDecimal, lineCount: Int)
+  private final case class Detail(summary: Summary, lines: Vector[Line])
+  private final case class Line(number: Int, quantity: BigDecimal)
+  private val _jpy = Currency.getInstance("JPY")
+  protected def summaryOutputType: String = "Order"
+
+  def bindings(component: Component): Consequence[Vector[DisplayV2Provider.Binding]] = {
+    val ordercolumns = Vector(_column("id", XString), _column("number", XString),
+      _column("revision", DataType.Named("Integer")), _column("total", DataType.Named("Money")),
+      _column("lineCount", DataType.Named("Integer")),
+      _column("lines", DataType.Named("OrderLine"), Multiplicity.Range(1, 5)))
+    val linecolumns = Vector(_column("number", DataType.Named("Integer")), _column("quantity", DataType.Named("Quantity")))
+    val shape = ShapeDeclaration("Order", Schema(ordercolumns),
+      Vector("id", "number", "revision", "total", "lineCount", "lines").map(name => FieldSelection(name, name)), key = Vector("id"))
+    val lineshape = ShapeDeclaration("OrderLine", Schema(linecolumns),
+      Vector("number", "quantity").map(name => FieldSelection(name, name)), key = Vector("number"))
+    val operations = Vector(OperationBinding("summary", Role.DataProduct, Direction.Output, "sales", "summary", "Order"),
+      OperationBinding("detail", Role.Document, Direction.Output, "sales", "detail", "Order"))
+    val declaration = Declaration(component.componentId, "order-view", 2, "Order", "tenant",
+      SourceSchema("Order", "packaged-fixture", Vector(shape, lineshape)), operations)
+    val source = DisplayV2Provider.QuerySource(declaration, "consumer", _ => Some("tenant"), () => "1",
+      (subject, _) => subject.subjectId != "projection-denied",
+      (subject, _, field) => subject.subjectId != "field-denied" || field.identity != "total",
+      (_, _) => true, (subject, _) => subject.subjectId != "row-denied", ForkJoinPool.commonPool(),
+      10, 5000000000L)
+    val fields = Set("id", "number", "revision", "total", "lineCount").map("Order" -> _)
+    val detailfields = fields ++ Set("Order" -> "lines", "OrderLine" -> "number", "OrderLine" -> "quantity")
+    val summary = DisplayV2Provider.Query("summary", summaryOutputType, fields, _summary_c)
+    val detail = DisplayV2Provider.Query("detail", "Order", detailfields, _detail_c)
+    val label = Label("order", "Order", Map("ja" -> "受注"))
+    val number = FieldBinding[Summary]("number", label, ValueKind.Text, value => Value.Text(value.number))
+    val total = FieldBinding[Summary]("total", Label("total", "Total", Map.empty),
+      ValueKind.Money, value => Value.Money(value.amount, _jpy))
+    val lineCount = FieldBinding[Summary]("lineCount", Label("lineCount", "Line count", Map.empty),
+      ValueKind.Number, value => Value.Number(BigDecimal(value.lineCount)))
+    val list = ListDefinition("order-list", label, "order-detail", RowBinding[Summary](_.resource, Vector(number, total, lineCount)))
+    val detailrow = RowBinding[Detail](_.summary.resource, Vector(number, total, lineCount).map { field =>
+      FieldBinding[Detail](field.id, field.label, field.kind, value => field.read(value.summary))
+    })
+    val quantity = FieldBinding[Line]("quantity", Label("quantity", "Quantity", Map.empty),
+      ValueKind.Quantity, line => Value.Quantity(line.quantity, "EA"))
+    val group = GroupBinding[Detail, Line]("lines", label, _.lines, _.number, Vector(quantity), None)
+    val detailView = DetailDefinition("order-detail", label, detailrow, group)
+    Consequence.success(Vector(DisplayV2Provider.queryBinding("order", "Order", definitionIdentity, version,
+      source, summary, detail, list, detailView)))
+  }
+
+  private def _column(name: String, datatype: DataType, multiplicity: Multiplicity = Multiplicity.One): Column =
+    Column(BaseContent.simple(name), ValueDomain(datatype, multiplicity))
+
+  private def _summary_c(row: Json): Consequence[Summary] = Consequence {
+    val cursor = row.hcursor
+    val id = EntityId.parse(cursor.get[String]("id").toOption.get).toOption.get
+    val revision = EntityRevision.createC(cursor.get[Long]("revision").toOption.get).TAKE
+    Summary(DisplayModel.Resource(id, revision), cursor.get[String]("number").toOption.get,
+      cursor.downField("total").get[BigDecimal]("amount").toOption.get,
+      cursor.get[Int]("lineCount").toOption.get)
+  }
+
+  private def _detail_c(row: Json): Consequence[Detail] = _summary_c(row).flatMap { summary => Consequence {
+    val lines = row.hcursor.get[Vector[Json]]("lines").toOption.get.map { value =>
+      val cursor = value.hcursor
+      Line(cursor.get[Int]("number").toOption.get, cursor.downField("quantity").get[BigDecimal]("amount").toOption.get)
+    }
+    Detail(summary, lines)
+  } }
+}

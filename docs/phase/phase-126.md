@@ -1,69 +1,574 @@
 # Phase 126 — Component Data Integration Foundation (Document / Data Product)
 
-status=planned
+status=in-progress
 planned_at=2026-12-19
-execution_started=false
+execution_started=true
 owner=CNCF
 checklist=[Phase 126 checklist](phase-126-checklist.md)
 
-## Goal
+## Outcome and decision authority
 
-Componentを基本単位（BC≒Component）として、各Componentが業務データを消費側Componentへ公開する連携基盤を整備する。semantic Viewから、UI向けのDisplay（[Phase 96](phase-96.md)）と並ぶ2つの投影を作る。
+A Component owns its business state and publishes authorized projections from
+one semantic model. Display presents a View, Document freezes issued facts
+for operational use, and Data Product supplies analytical rows at a consistent
+cut followed by pull changes. A developer should need no projection-specific
+code for the eligible defaults. Derivation grants no access.
 
-- **Document**（OLTP）：帳票・印刷・送付向け。版を固定し、発行時に内容を確定する。
-- **Data Product**（OLAP）：OLAP／BI向け。cursor境界のSnapshotとChange Feedを提供する。
+Read the [proposal, especially section 9](../notes/component-data-integration-foundation-proposal.md),
+[original rationale](../journal/2026/12/2026-12-19-component-data-integration-foundation.md)
+and [design decisions and protocols](../journal/2026/12/2026-12-22-phase-126-component-data-integration-design.md).
+P126-01 qualifies those decisions and publishes the normative design and
+specification. Record any departures with evidence. Preserve accepted work when adopting a revised plan.
 
-Component開発者がほぼ何もしなくても、CMLとSimpleObjectのモデルから両方の投影が導出されることを目標とする。
+## SalesOrder acceptance oracle
 
-[設計案](../notes/component-data-integration-foundation-proposal.md)を設計入力とする。計画の背景は[設計経緯](../journal/2026/12/2026-12-19-component-data-integration-foundation.md)に記録した。[Phase 119](phase-119.md)のデータ供給を本Phaseへ移した。計画登録のみで、実装・Sessionは開始しない。既存Phaseの優先順位は変更しない。
+Use the [shared reference](../notes/display-model-v2-abstract-ui.md#salesorder)
+from Cozy Phase 98 and Toolchain Runner Phase 2. Resolve business number
+SO-001 to the persisted order ID. Keep the ID, number, ordered line numbers,
+SKUs and unit prices stable. Line identity is local to the root.
 
-## 共通リファレンスモデル SalesOrder
-
-Cozy Phase 98、Toolchain Runner Phase 2（第3弾）、[Display v2設計案](../notes/display-model-v2-abstract-ui.md#salesorder)で同じ受注を使う。
-受注番号 SO-001 と永続化した受注IDを区別する。明細1は単価1,200円で数量2、明細2は単価500円で数量1とする。
-受注の観測済みrevisionを使い、認可した `changeLineQuantity` で明細1の数量を3に変更する。
-明細番号は受注内で一意とし、明細の独立したCRUDを設けない。受注ID、明細番号、SKU、単価、明細2は維持する。
-
-1. Entityを業務状態の正とし、Aggregateで数量1〜99を検査して受注全体を一度で確定する。確定した変更イベントから両Viewへの反映を追跡する。
-2. `SalesOrderSummaryView` は受注ID・受注番号・明細数・合計、`SalesOrderDetailView` は受注ID・受注番号・合計と、明細番号・SKU・単価・数量・小計を持つ順序付き明細を返す。サーバー側で円単位の演算とオーバーフロー検査を行う。
-3. 独立したQueryで明細数2、明細1の小計2,400円→3,600円、明細2の小計500円、合計2,900円→4,100円を確認する。DisplayとFlutterは業務金額を再計算しない。
-
-P126-01で[設計案§9](../notes/component-data-integration-foundation-proposal.md)の論点9〜12をこの例で判断する。現行ABIで表現できる範囲、v2で先行実装する範囲、後続課題を分け、実装担当と対象版を明記する。P126-02では採択範囲の実装と検証結果をCozy P98-03へ渡す。Cozyは生成と型付き接続、CNCFは更新・イベント・投影・認可、Flutter Frameworkは描画と入力、Toolchain Runnerは実ブラウザーでの統合確認を担う。
-
-第3弾はCommandからFlutterでの再参照までを必須とする。Documentは発行済み受注伝票、Data Productは受注明細単位の分析データとして説明する。両者の実装は第3弾の前提に含めず、Phase 126では引き続きP126-03〜06で検証する。
-
-## Scope and ownership
-
-| 主体 | 責務 |
-| --- | --- |
-| CNCF | 共通のデータ交換契約（SimpleObjectスキーマ＋`Record`）、Document・Data ProductのOperation、自動導出、認可、版の検査、カタログ |
-| Cozy／simplemodeling-lib | CML・SimpleObjectへの追加項目と生成。Phase 96と同じ手順で受け渡す |
-| 帳票生成・印刷（[Phase 119](phase-119.md)） | 発行済みDocumentを入力とする帳票生成と印刷の接続 |
-| 消費側Component（`textus-olap`等） | 取り込み、RDB／列指向DBへの格納（運用で選択）、スタースキーマ・履歴（SCD2）、集計、CSV等のexport |
-| 業務・分析の専門家 | 帳票様式、業務固有の指標、ダッシュボード |
-
-## Delivery groups
-
-| Step | Work | Observable outcome |
+| Observation | Before | After |
 | --- | --- | --- |
-| P126-01 | 契約の確定 | 設計案§9の論点を確定し、共通基盤・Document・Data Productをdesign／specに定義する。SalesOrderでDisplayの採択範囲とCozy／simplemodeling-libとの分担を決める |
-| P126-02 | 共通のデータ交換 | SimpleObjectスキーマを正準とし、Document、Data Product、Import／Export、OpenAPI、MCPの投影を共通スキーマから導出する。DisplayはP126-01で採択した範囲を対象とし、SalesOrderの一覧・詳細で検証する |
-| P126-03 | Document | 集約からの自動導出、`preview`／`issue`／`read`／`reissue`、版の一致検査、発行処理で観測した参照値の埋め込み、発行済み文書データと発行イベントの同一トランザクションでの確定 |
-| P126-04 | Data Product | Entity Kind・管理属性・構造・値型からの自動導出、cursor境界のSnapshot、永続イベント由来のChange Feed（tombstone、`resync-required`）。対象Entityの変更イベントの永続化ルールを自動生成し、ComponentごとのEventStoreのcursorを不透明なトークンで渡す。取り込みは`changes`のpullに限り、投影・版・取得条件・認可範囲ごとに再開できる |
-| P126-05 | 認可・版・カタログ | `service-grant`と投影ごとの権限、行範囲、取得件数・処理時間の制限、CAR lintでの版の互換性検査、`meta.*`のカタログ。消費側の依存宣言とSAR組み立て時の検査、Component間の依存関係（Context Map）の参照 |
-| P126-06 | 受入れと引渡し | Documentは発行→再出力→再発行、Data Productは全件取得→差分取得→削除→再同期、それぞれ権限拒否の例を通し、Phase 119と`textus-olap`へ引き渡す |
+| Line 1 | 2 × ¥1,200 = ¥2,400 | 3 × ¥1,200 = ¥3,600 |
+| Line 2 | 1 × ¥500 = ¥500 | 1 × ¥500 = ¥500 |
+| Summary | 2 lines, ¥2,900 | 2 lines, ¥4,100 |
 
-## Boundary
+Authorize `changeLineQuantity(orderId, lineNo, quantity, observedRevision)`.
+Validate membership, revision and quantity 1–99. Commit one Aggregate update
+to Entity state. Use checked server-side whole-yen arithmetic. Follow the
+committed event to independent `SalesOrderSummaryView` (ID, number, line
+count, total) and `SalesOrderDetailView` (ID, number, total and ordered
+lines with number, SKU, unit price, quantity and subtotal) Queries. Confirm
+the new revision before showing success. Refresh a pending View within a
+bound. Resolve an uncertain outcome by reading state. Never replay the
+Command automatically, expose line CRUD or recalculate totals in the client.
 
-集計、キューブ、指標、ダッシュボード、帳票レイアウト、帳票エンジン、プリンター制御はCNCFの対象外とする。分析用ストアとファイル出力は消費側Componentが担う。投影は第2の業務ストアを作らない。発行済み文書データは発行の記録であり、業務状態の正ではない。専用CDC・履歴ストアは新設せず、Change Feedは既存の永続イベントとcursorから導出する。EventStoreはComponentごとに持つ。Integration Eventと、イベント受信ポリシーへのComponent境界の追加は本Phaseの対象外とし、別のPhase候補とする（設計案§7）。
+P126-02 qualifies the typed Scala projection. P126-02-display supplies the
+Component discovery path for Cozy P98-03. P126-02-query supplies the
+authorized Entity Query path and same-snapshot revision contract. Use a CNCF-owned CAR fixture to
+avoid a circular dependency on Cozy generation. Cozy and
+simplemodeling-lib supply CML generation and typed bindings. Flutter owns
+rendering and input. Toolchain Runner P2-00 selects compatible releases and
+the demonstration requires real browser re-query. P126-03 through P126-06
+remain mandatory for this Phase and do not gate that demonstration.
 
-## Relation to other phases
+## Delivery boundaries
 
-- [Phase 96](phase-96.md)：Displayと同じsemantic View、Cozy Phase 74の意味定義、版の考え方、PresentationContextを再利用する。Phase 96の契約を前提とし、値型・タイムゾーン・構造の共有と契約変更の要否をP126-01で決める（[Display ABI v2候補](../notes/display-model-abi-v2-candidates.md)）。
-- [Phase 119](phase-119.md)：帳票生成と印刷は本PhaseのDocumentに依存する。
-- [Phase 125](phase-125.md)：投影のDescriptorは言語非依存のComponent契約の一部として扱う。
-- 永続イベントとcursor（[event cursor and delivery index](../spec/event-cursor-and-delivery-index.md)）：Change Feedの基盤。ComponentごとのEventStoreドメインとして使う構成と、既存データの移行をP126-01で検討する。
+- **P126-01 and P126-02.** Reuse [Phase 96](phase-96.md), Cozy Phase 74
+  semantics and PresentationContext. Compare [ABI candidates](../notes/display-model-abi-v2-candidates.md).
+  Qualify the shared schema and access checks before exposing projections.
+- **P126-02-display.** After P126-02 and before P126-03-store, define a
+  reusable Display v2 provider contract for normal Component bootstrap.
+  Discover and register the provider from CAR metadata, validate the v2 ABI
+  and resolve one typed binding per declared Summary and Detail Query.
+  Apply current service, operation, projection, field and row authorization
+  before exposing data. Discovery grants no access. Keep the v1 route intact.
+  Reject unsupported or ambiguous v2 declarations without a silent downgrade.
+  Keep SalesOrder business logic in the fixture.
+- **P126-02-query.** After P126-02-display and before P126-03-store, connect
+  the registered provider to component-owned, read-only Query operations with
+  the original caller's runtime context and authorization. Use authorized
+  Entity enumeration and single-ID lookup. Keep the identity and revision
+  from the same persisted snapshot as each projected row. Share the typed
+  interface and registration example with Cozy before implementation completes.
+  Prove the persisted SO-001 round trip inside an ordinary CNCF-owned test CAR.
+- **P126-03.** Qualify transactional persistence first. Issued facts are
+  immutable records of observations. Entity remains authoritative.
+  [Phase 119](phase-119.md) owns layout, report generation and printing.
+- **P126-04.** Use [managed event cursors](../spec/event-cursor-and-delivery-index.md)
+  per Component domain. Require a stable cut and durable changes. Reject
+  unsupported providers explicitly. Do not add a CDC or history store.
+  Integration Events and Component reception policy remain deferred.
+- **P126-05.** Validate language-independent contracts under [Phase 125](phase-125.md)
+  at CAR and SAR boundaries. Assembly never grants runtime access.
+- **P126-06.** Prove both handoffs with CNCF fixtures. Consumers such as
+  `textus-olap` own analytical storage, SCD2, cubes, aggregation and exports.
+  Domain specialists define metrics, dashboards and report formats.
 
-## Completion and resume
+## Display v2 handoff to Cozy P98-03
 
-進捗と完了はchecklistを正本とする。全項目はOPEN、再開点はP126-01。
+Load a packaged test CAR through the ordinary Component factory. Verify the
+persisted SO-001 list and detail, one quantity change and two independent
+refetches, including access denial and same-snapshot revisions.
+Direct Scala calls or manual provider registration cannot establish discovery.
+Update the [handoff](../spec/sales-order-projection-handoff.md) with the
+provider interface, registration metadata, supported versions, query bindings,
+negative cases and reproducible results. After validation and independent
+review, publish the corrected CNCF `0.5.8-SNAPSHOT` locally and verify discovery
+using the installed JAR. Send Cozy the coordinates, resolved path, source commit
+and evidence. Cozy verifies its own generated CAR in P98-03. This handoff
+requires no public release or browser run.
+
+## Execution and evidence
+
+Use the repository identity `goldenport-cncf` and the paired repository paths
+`docs/phase/phase-126.md` and `docs/phase/phase-126-checklist.md` as the
+Goal Phase document source. Revision 3 is adopted in the existing sm-workflow
+Session. The accepted prefix runs through P126-02-query. Resume at
+P126-03-store using the Session's retained Step results.
+
+For each Step record the changed paths, fixture and backend, expected and
+observed results and evidence location against each bound item. For P126-01
+review the decision matrix and contract examples. For implementation Steps
+run focused executable examples including refusals. Compile and test admission
+alone cannot prove behavior. Keep evidence in the workflow and the named
+handoff documents. Run the full test gate and independent review for closure.
+Do not claim downstream acceptance from local fixtures. If a required change
+falls outside ownership, revise the plan before expanding scope.
+
+## Native execution plan
+
+```sm-workflow-plan
+{
+  "schemaVersion": "sm-workflow.phase-plan.v1",
+  "plan": {
+    "identity": "goldenport-cncf-phase-126",
+    "revision": "3",
+    "phase": "PHASE-126",
+    "repository": "goldenport-cncf",
+    "steps": [
+      {
+        "identity": "P126-01",
+        "purpose": "Qualify the contracts",
+        "ownedPaths": [
+          "docs/design/component-data-integration.md",
+          "docs/spec/component-data-integration.md"
+        ],
+        "dependencies": [],
+        "checks": [
+          "compile",
+          "test-admission"
+        ]
+      },
+      {
+        "identity": "P126-02-schema",
+        "purpose": "Derive typed exchange descriptors",
+        "ownedPaths": [
+          "src/test/scala/org/goldenport/cncf/dataintegration",
+          "src/test/resources/component-data-integration",
+          "src/main/scala/org/goldenport/cncf/dataintegration",
+          "src/main/scala/org/goldenport/cncf/projection",
+          "src/test/scala/org/goldenport/cncf/projection",
+          "src/main/scala/org/goldenport/cncf/component",
+          "src/test/scala/org/goldenport/cncf/component",
+          "src/main/scala/org/goldenport/cncf/importer",
+          "src/test/scala/org/goldenport/cncf/importer",
+          "src/main/scala/org/goldenport/cncf/openapi",
+          "src/test/scala/org/goldenport/cncf/openapi",
+          "src/main/scala/org/goldenport/cncf/mcp",
+          "src/test/scala/org/goldenport/cncf/mcp",
+          "src/main/scala/org/goldenport/cncf/operation",
+          "src/test/scala/org/goldenport/cncf/operation"
+        ],
+        "dependencies": [
+          "P126-01"
+        ],
+        "checks": [
+          "compile",
+          "test-admission"
+        ]
+      },
+      {
+        "identity": "P126-02-access",
+        "purpose": "Enforce provider access before exposure",
+        "ownedPaths": [
+          "src/test/scala/org/goldenport/cncf/dataintegration",
+          "src/test/resources/component-data-integration",
+          "src/main/scala/org/goldenport/cncf/dataintegration",
+          "src/main/scala/org/goldenport/cncf/security",
+          "src/test/scala/org/goldenport/cncf/security",
+          "src/main/scala/org/goldenport/cncf/service",
+          "src/test/scala/org/goldenport/cncf/service",
+          "src/main/scala/org/goldenport/cncf/operation",
+          "src/test/scala/org/goldenport/cncf/operation",
+          "src/main/scala/org/goldenport/cncf/projection",
+          "src/test/scala/org/goldenport/cncf/projection"
+        ],
+        "dependencies": [
+          "P126-02-schema"
+        ],
+        "checks": [
+          "compile",
+          "test-admission"
+        ]
+      },
+      {
+        "identity": "P126-02",
+        "purpose": "Qualify the SalesOrder CQRS and Display slice",
+        "ownedPaths": [
+          "src/test/scala/org/goldenport/cncf/dataintegration",
+          "src/test/resources/component-data-integration",
+          "src/main/scala/org/goldenport/cncf/dataintegration",
+          "src/main/scala/org/goldenport/cncf/display",
+          "src/test/scala/org/goldenport/cncf/display",
+          "src/main/scala/org/goldenport/cncf/projection",
+          "src/test/scala/org/goldenport/cncf/projection",
+          "src/main/scala/org/goldenport/cncf/component",
+          "src/test/scala/org/goldenport/cncf/component",
+          "src/main/scala/org/goldenport/cncf/entity",
+          "src/test/scala/org/goldenport/cncf/entity",
+          "src/main/scala/org/goldenport/cncf/unitofwork",
+          "src/test/scala/org/goldenport/cncf/unitofwork",
+          "src/main/scala/org/goldenport/cncf/event",
+          "src/test/scala/org/goldenport/cncf/event",
+          "src/main/scala/org/goldenport/cncf/operation",
+          "src/test/scala/org/goldenport/cncf/operation",
+          "src/main/scala/org/goldenport/cncf/security",
+          "src/test/scala/org/goldenport/cncf/security",
+          "docs/spec/sales-order-projection-handoff.md"
+        ],
+        "dependencies": [
+          "P126-02-access"
+        ],
+        "checks": [
+          "compile",
+          "test-admission"
+        ]
+      },
+      {
+        "identity": "P126-02-display",
+        "purpose": "Discover and authorize typed Display v2 providers through normal CAR loading",
+        "ownedPaths": [
+          "src/test/scala/org/goldenport/cncf/dataintegration",
+          "src/test/resources/component-data-integration",
+          "src/main/scala/org/goldenport/cncf/dataintegration",
+          "src/main/scala/org/goldenport/cncf/display",
+          "src/test/scala/org/goldenport/cncf/display",
+          "src/main/scala/org/goldenport/cncf/projection",
+          "src/test/scala/org/goldenport/cncf/projection",
+          "src/main/scala/org/goldenport/cncf/component",
+          "src/test/scala/org/goldenport/cncf/component",
+          "src/main/scala/org/goldenport/cncf/operation",
+          "src/test/scala/org/goldenport/cncf/operation",
+          "src/main/scala/org/goldenport/cncf/security",
+          "src/test/scala/org/goldenport/cncf/security",
+          "docs/spec/sales-order-projection-handoff.md",
+          "docs/spec/component-data-integration.md"
+        ],
+        "dependencies": [
+          "P126-02"
+        ],
+        "checks": [
+          "compile",
+          "test-admission"
+        ]
+      },
+      {
+        "identity": "P126-02-query",
+        "purpose": "Connect Display v2 to authorized Entity Queries with same-snapshot revisions",
+        "ownedPaths": [
+          "src/main/scala/org/goldenport/cncf/component",
+          "src/main/scala/org/goldenport/cncf/dataintegration",
+          "src/main/scala/org/goldenport/cncf/display",
+          "src/main/scala/org/goldenport/cncf/entity",
+          "src/main/scala/org/goldenport/cncf/subsystem",
+          "src/test/scala/org/goldenport/cncf/component",
+          "src/test/scala/org/goldenport/cncf/dataintegration",
+          "src/test/scala/org/goldenport/cncf/display",
+          "src/test/scala/org/goldenport/cncf/entity",
+          "src/test/resources/component-data-integration",
+          "docs/spec/component-data-integration.md",
+          "docs/spec/sales-order-projection-handoff.md"
+        ],
+        "dependencies": [
+          "P126-02-display"
+        ],
+        "checks": [
+          "compile",
+          "test-admission"
+        ]
+      },
+      {
+        "identity": "P126-03-store",
+        "purpose": "Prove atomic persistence and stream ownership",
+        "ownedPaths": [
+          "src/test/scala/org/goldenport/cncf/dataintegration",
+          "src/test/resources/component-data-integration",
+          "src/main/scala/org/goldenport/cncf/dataintegration",
+          "src/main/scala/org/goldenport/cncf/datastore",
+          "src/test/scala/org/goldenport/cncf/datastore",
+          "src/main/scala/org/goldenport/cncf/database",
+          "src/test/scala/org/goldenport/cncf/database",
+          "src/main/scala/org/goldenport/cncf/unitofwork",
+          "src/test/scala/org/goldenport/cncf/unitofwork",
+          "src/main/scala/org/goldenport/cncf/entity",
+          "src/test/scala/org/goldenport/cncf/entity",
+          "src/main/scala/org/goldenport/cncf/event",
+          "src/test/scala/org/goldenport/cncf/event",
+          "src/main/scala/org/goldenport/cncf/component",
+          "src/test/scala/org/goldenport/cncf/component"
+        ],
+        "dependencies": [
+          "P126-02-query"
+        ],
+        "checks": [
+          "compile",
+          "test-admission"
+        ]
+      },
+      {
+        "identity": "P126-03",
+        "purpose": "Implement immutable Document issuance",
+        "ownedPaths": [
+          "src/test/scala/org/goldenport/cncf/dataintegration",
+          "src/test/resources/component-data-integration",
+          "src/main/scala/org/goldenport/cncf/dataintegration",
+          "src/main/scala/org/goldenport/cncf/projection",
+          "src/test/scala/org/goldenport/cncf/projection",
+          "src/main/scala/org/goldenport/cncf/operation",
+          "src/test/scala/org/goldenport/cncf/operation",
+          "src/main/scala/org/goldenport/cncf/datastore",
+          "src/test/scala/org/goldenport/cncf/datastore",
+          "src/main/scala/org/goldenport/cncf/event",
+          "src/test/scala/org/goldenport/cncf/event",
+          "src/main/scala/org/goldenport/cncf/unitofwork",
+          "src/test/scala/org/goldenport/cncf/unitofwork",
+          "src/main/scala/org/goldenport/cncf/security",
+          "src/test/scala/org/goldenport/cncf/security"
+        ],
+        "dependencies": [
+          "P126-03-store"
+        ],
+        "checks": [
+          "compile",
+          "test-admission"
+        ]
+      },
+      {
+        "identity": "P126-04-snapshot",
+        "purpose": "Establish a consistent Data Product snapshot",
+        "ownedPaths": [
+          "src/test/scala/org/goldenport/cncf/dataintegration",
+          "src/test/resources/component-data-integration",
+          "src/main/scala/org/goldenport/cncf/dataintegration",
+          "src/main/scala/org/goldenport/cncf/projection",
+          "src/test/scala/org/goldenport/cncf/projection",
+          "src/main/scala/org/goldenport/cncf/operation",
+          "src/test/scala/org/goldenport/cncf/operation",
+          "src/main/scala/org/goldenport/cncf/entity",
+          "src/test/scala/org/goldenport/cncf/entity",
+          "src/main/scala/org/goldenport/cncf/datastore",
+          "src/test/scala/org/goldenport/cncf/datastore",
+          "src/main/scala/org/goldenport/cncf/event",
+          "src/test/scala/org/goldenport/cncf/event",
+          "src/main/scala/org/goldenport/cncf/security",
+          "src/test/scala/org/goldenport/cncf/security"
+        ],
+        "dependencies": [
+          "P126-03"
+        ],
+        "checks": [
+          "compile",
+          "test-admission"
+        ]
+      },
+      {
+        "identity": "P126-04",
+        "purpose": "Resume a bounded pull feed",
+        "ownedPaths": [
+          "src/test/scala/org/goldenport/cncf/dataintegration",
+          "src/test/resources/component-data-integration",
+          "src/main/scala/org/goldenport/cncf/dataintegration",
+          "src/main/scala/org/goldenport/cncf/projection",
+          "src/test/scala/org/goldenport/cncf/projection",
+          "src/main/scala/org/goldenport/cncf/operation",
+          "src/test/scala/org/goldenport/cncf/operation",
+          "src/main/scala/org/goldenport/cncf/event",
+          "src/test/scala/org/goldenport/cncf/event",
+          "src/main/scala/org/goldenport/cncf/datastore",
+          "src/test/scala/org/goldenport/cncf/datastore",
+          "src/main/scala/org/goldenport/cncf/security",
+          "src/test/scala/org/goldenport/cncf/security"
+        ],
+        "dependencies": [
+          "P126-04-snapshot"
+        ],
+        "checks": [
+          "compile",
+          "test-admission"
+        ]
+      },
+      {
+        "identity": "P126-05-car",
+        "purpose": "Validate producer contracts and compatibility",
+        "ownedPaths": [
+          "src/test/scala/org/goldenport/cncf/dataintegration",
+          "src/test/resources/component-data-integration",
+          "src/main/scala/org/goldenport/cncf/dataintegration",
+          "src/main/scala/org/goldenport/cncf/component",
+          "src/test/scala/org/goldenport/cncf/component",
+          "src/main/scala/org/goldenport/cncf/projection",
+          "src/test/scala/org/goldenport/cncf/projection",
+          "src/main/scala/org/goldenport/cncf/cli",
+          "src/test/scala/org/goldenport/cncf/cli",
+          "src/main/scala/org/goldenport/cncf/assembly",
+          "src/test/scala/org/goldenport/cncf/assembly"
+        ],
+        "dependencies": [
+          "P126-04"
+        ],
+        "checks": [
+          "compile",
+          "test-admission"
+        ]
+      },
+      {
+        "identity": "P126-05",
+        "purpose": "Resolve consumer dependencies and authorized discovery",
+        "ownedPaths": [
+          "src/test/scala/org/goldenport/cncf/dataintegration",
+          "src/test/resources/component-data-integration",
+          "src/main/scala/org/goldenport/cncf/dataintegration",
+          "src/main/scala/org/goldenport/cncf/component",
+          "src/test/scala/org/goldenport/cncf/component",
+          "src/main/scala/org/goldenport/cncf/assembly",
+          "src/test/scala/org/goldenport/cncf/assembly",
+          "src/main/scala/org/goldenport/cncf/subsystem",
+          "src/test/scala/org/goldenport/cncf/subsystem",
+          "src/main/scala/org/goldenport/cncf/service",
+          "src/test/scala/org/goldenport/cncf/service",
+          "src/main/scala/org/goldenport/cncf/operation",
+          "src/test/scala/org/goldenport/cncf/operation",
+          "src/main/scala/org/goldenport/cncf/security",
+          "src/test/scala/org/goldenport/cncf/security",
+          "src/main/scala/org/goldenport/cncf/projection",
+          "src/test/scala/org/goldenport/cncf/projection"
+        ],
+        "dependencies": [
+          "P126-05-car"
+        ],
+        "checks": [
+          "compile",
+          "test-admission"
+        ]
+      },
+      {
+        "identity": "P126-06",
+        "purpose": "Verify integrated delivery and record handoffs",
+        "ownedPaths": [
+          "src/test/scala/org/goldenport/cncf/dataintegration",
+          "src/test/resources/component-data-integration",
+          "docs/spec/component-data-integration-acceptance.md"
+        ],
+        "dependencies": [
+          "P126-05"
+        ],
+        "checks": [
+          "compile",
+          "test-admission"
+        ]
+      }
+    ],
+    "phaseChecks": [
+      "test"
+    ],
+    "repairLimit": 10
+  },
+  "bindings": [
+    {
+      "step": "P126-01",
+      "items": [
+        "P126-01",
+        "P126-01.b",
+        "P126-01.c"
+      ]
+    },
+    {
+      "step": "P126-02-schema",
+      "items": [
+        "P126-02-schema",
+        "P126-02-schema.b"
+      ]
+    },
+    {
+      "step": "P126-02-access",
+      "items": [
+        "P126-02-access",
+        "P126-02-access.b"
+      ]
+    },
+    {
+      "step": "P126-02",
+      "items": [
+        "P126-02",
+        "P126-02.b",
+        "P126-02.c",
+        "P126-02.d"
+      ]
+    },
+    {
+      "step": "P126-02-display",
+      "items": [
+        "P126-02-display",
+        "P126-02-display.b",
+        "P126-02-display.c",
+        "P126-02-display.d",
+        "P126-02-display.e"
+      ]
+    },
+    {
+      "step": "P126-02-query",
+      "items": [
+        "P126-02-query",
+        "P126-02-query.b",
+        "P126-02-query.c",
+        "P126-02-query.d",
+        "P126-02-query.e"
+      ]
+    },
+    {
+      "step": "P126-03-store",
+      "items": [
+        "P126-03-store",
+        "P126-03-store.b",
+        "P126-03-store.c"
+      ]
+    },
+    {
+      "step": "P126-03",
+      "items": [
+        "P126-03",
+        "P126-03.b",
+        "P126-03.c"
+      ]
+    },
+    {
+      "step": "P126-04-snapshot",
+      "items": [
+        "P126-04-snapshot",
+        "P126-04-snapshot.b"
+      ]
+    },
+    {
+      "step": "P126-04",
+      "items": [
+        "P126-04",
+        "P126-04.b",
+        "P126-04.c"
+      ]
+    },
+    {
+      "step": "P126-05-car",
+      "items": [
+        "P126-05-car",
+        "P126-05-car.b"
+      ]
+    },
+    {
+      "step": "P126-05",
+      "items": [
+        "P126-05",
+        "P126-05.b"
+      ]
+    },
+    {
+      "step": "P126-06",
+      "items": [
+        "P126-06",
+        "P126-06.b",
+        "P126-06.c"
+      ]
+    }
+  ]
+}
+```

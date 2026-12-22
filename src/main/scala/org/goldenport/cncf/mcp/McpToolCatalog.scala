@@ -1,5 +1,6 @@
 package org.goldenport.cncf.mcp
 
+import org.goldenport.cncf.dataintegration.{ExchangeDescriptor, ExchangeSchemaProjection}
 import io.circe.{Json, JsonObject}
 import org.goldenport.Consequence
 import org.goldenport.cncf.component.Component
@@ -13,6 +14,9 @@ import org.goldenport.protocol.spec.{OperationDefinition, ParameterDefinition, S
  * @author  ASAMI, Tomoharu
  */
 object McpToolCatalog {
+  private[cncf] def internalExchangeSchemas(descriptor: ExchangeDescriptor.Descriptor): Json =
+    ExchangeSchemaProjection.mcp(descriptor)
+
   final case class Tool(
     name: String,
     description: String,

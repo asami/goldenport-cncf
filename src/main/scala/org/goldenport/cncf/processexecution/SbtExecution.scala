@@ -149,7 +149,10 @@ object SbtAdmissionTestReport {
     case other => other
   }
 
-  def assess(result: ProcessExecutionResult): SbtAdmissionTestReport = {
+  def assess(result: ProcessExecutionResult): SbtAdmissionTestReport =
+    result.admissionEvents.fold(_assess_legacy(result))(SbtAdmissionEvents.assess(result, _))
+
+  private def _assess_legacy(result: ProcessExecutionResult): SbtAdmissionTestReport = {
     def rejected(rows: Vector[(String, String)], reason: SbtTestSelectionFailure) = SbtAdmissionTestReport(rows, Some(reason))
     try {
       val captures = Vector(result.stdout, result.stderr)
