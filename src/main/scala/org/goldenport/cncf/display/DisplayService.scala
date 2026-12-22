@@ -190,11 +190,11 @@ object DisplayService {
   private[cncf] def _provider_failed_c[A]: Consequence[A] = _failure("PROVIDER_FAILED", "bindings")
   private[cncf] def _service_collision_c[A]: Consequence[A] = _failure("SERVICE_COLLISION", "service")
 
-  private def _request_shape_c(req: Request, componentname: String, opname: String,
-    names: Vector[String]): Consequence[Unit] = {
+  private[display] def _request_shape_c(req: Request, componentname: String, opname: String,
+    names: Vector[String], servicename: String = "display"): Consequence[Unit] = {
     if (req == null) _failure("INPUT_INVALID", "request")
     else if (req.component != Some(componentname)) _failure("INPUT_INVALID", "request.component")
-    else if (req.service != Some("display")) _failure("INPUT_INVALID", "request.service")
+    else if (req.service != Some(servicename)) _failure("INPUT_INVALID", "request.service")
     else if (req.operation != opname) _failure("INPUT_INVALID", "request.operation")
     else if (req.arguments == null || req.arguments.nonEmpty) _failure("INPUT_INVALID", "request.arguments")
     else if (req.switches == null || req.switches.nonEmpty) _failure("INPUT_INVALID", "request.switches")
@@ -205,7 +205,7 @@ object DisplayService {
     else Consequence.unit
   }
 
-  private def _property_c(req: Request, name: String): Consequence[String] = {
+  private[display] def _property_c(req: Request, name: String): Consequence[String] = {
     req.properties.filter(_.name == name) match {
       case property :: Nil => property.value match {
         case text: String => _id(text, "request." + name) match {
@@ -218,7 +218,7 @@ object DisplayService {
     }
   }
 
-  private def _http_shape_c(request: HttpRequest, names: Vector[String]): Consequence[Unit] = {
+  private[display] def _http_shape_c(request: HttpRequest, names: Vector[String]): Consequence[Unit] = {
     if (request == null || request.method != HttpRequest.GET || request.query == null || request.form == null ||
         request.form.fields.nonEmpty || request.body.nonEmpty ||
         request.query.fields.exists(field => field == null || field.key == null ||

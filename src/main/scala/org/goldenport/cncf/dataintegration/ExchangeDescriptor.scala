@@ -3,7 +3,7 @@ package org.goldenport.cncf.dataintegration
 import org.goldenport.cncf.component.ComponentId
 import org.goldenport.schema.{DataConfidentiality, Schema, WebValidationHints}
 
-private[cncf] object ExchangeDescriptor {
+object ExchangeDescriptor {
   enum Role {
     case Document, DataProduct
   }

@@ -1,6 +1,7 @@
 package org.goldenport.cncf.dataintegration
 
 import io.circe.Json
+import org.goldenport.cncf.config.OperationMode
 import org.goldenport.cncf.context.ExecutionContext
 import org.goldenport.record.Record
 import org.goldenport.cncf.operation.CmlOperationDefinition
@@ -54,10 +55,14 @@ private[cncf] object ExchangeAccess {
   )
 
   def read(provider: Option[Provider], request: Request)(using ctx: ExecutionContext): Either[Denied.type, Result] =
-    try provider.toRight(Denied).flatMap(p => _read(p, request))
+    readInMode(provider, request, ctx.operationMode)
+
+  def readInMode(provider: Option[Provider], request: Request, mode: OperationMode)
+    (using ctx: ExecutionContext): Either[Denied.type, Result] =
+    try provider.toRight(Denied).flatMap(p => _read(p, request, mode))
     catch { case NonFatal(_) => Left(Denied) }
 
-  private def _read(p: Provider, request: Request)(using ctx: ExecutionContext): Either[Denied.type, Result] = {
+  private def _read(p: Provider, request: Request, mode: OperationMode)(using ctx: ExecutionContext): Either[Denied.type, Result] = {
     val start = p.nanoTime()
     val wallStart = System.nanoTime()
     val d = p.descriptor
@@ -76,7 +81,7 @@ private[cncf] object ExchangeAccess {
     if (revision.trim.isEmpty) return Left(Denied)
     val (binding, operation) = bindings.head
     val rule = operation.operationAuthorization.getOrElse(return Left(Denied))
-    if (OperationAuthorization.authorize("exchange", rule).toOption.isEmpty ||
+    if (OperationAuthorization.authorizeInMode("exchange", rule, mode).toOption.isEmpty ||
         !p.permitOperation(subject, binding)) return Left(Denied)
     val scope = Scope(d.provider.name, d.identity, d.schemaVersion, binding.identity,
       subject.subjectId, tenant, p.source, request.fields, revision)

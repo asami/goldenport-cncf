@@ -10,6 +10,12 @@ CAR admission rejects malformed or duplicate identities, missing bindings, unsup
 
 Every operation, retry and continuation requires service grant and operation, projection, field and row authorization, bound to provider, subject and tenant. Provider row and elapsed-work budgets apply. Denial, revoked rights or changed scope returns no protected data. Version mismatch, unsupported guarantee, malformed request and missing binding are explicit failures; no downgrade or silent fallback is permitted.
 
+## Display v2 CAR boundary
+
+The P126-02-display candidate adds an opt-in component descriptor extension `displayV2Abi: "2"`. A CAR's `component/main.jar` declares one no-argument implementation of `org.goldenport.cncf.display.DisplayV2Provider` in `META-INF/services/org.goldenport.cncf.display.DisplayV2Provider`. Discovery is scoped to the component owner and its main JAR. The producer returns bindings through `bindings(component)`, each pairing two declared Exchange output query identities, their selected fields and typed decoders with a list and a detail projection. The declarations and cursor/source types are in [DisplayV2Provider](../../src/main/scala/org/goldenport/cncf/display/DisplayV2Provider.scala). The cursor must honor interruption and the supplied monotonic deadline; resource limits and authorization apply to every invocation.
+
+The intended normal routes are `display-v2.query(resourceType, screenId)` and `display-v2.read(resourceType, screenId, resourceId)`. Only authorized, field-restricted rows reach typed projection. Results identify `cncf.display-model.v2`, numeric version 2 and list/detail type; a resource carries its canonical Entity ID and revision string. Existing v1 routes continue independently. The local packaged fixture in [PackagedDisplayV2Spec](../../src/test/scala/org/goldenport/cncf/component/PackagedDisplayV2Spec.scala) describes bootstrap and request inputs; successful compilation, admission, runtime results and downstream producer compatibility remain subject to candidate-bound verification. The producer example and wire details are in [the SalesOrder handoff](sales-order-projection-handoff.md).
+
 ## Requests and results
 
 * `query(projection, subject)` returns the authorized current committed View, its source identity and revision, or explicit pending/unavailable. Uncommitted state is never represented as committed. `display` returns admitted fields and presentation metadata only; action invocation is separately authorized.
