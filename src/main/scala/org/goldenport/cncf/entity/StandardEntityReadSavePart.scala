@@ -357,6 +357,29 @@ private[entity] trait StandardEntityReadSavePart extends EntityStore { self: Sta
     } yield result
   }
 
+  private[cncf] def prepareComponentAggregateMutationC[T](
+    id: EntityId,
+    updated: T,
+    persistent: EntityPersistent[T],
+    base: Record,
+    binding: EntityRevisionBinding,
+    revision: EntityRevision,
+    collection: DataStore.CollectionId,
+    entry: DataStore.EntryId
+  )(using ExecutionContext): Consequence[EntityVersionedMutationPlan] =
+    for {
+      _ <- _reject_logically_deleted_existing(id, Some(base))
+      source <- EntityPersistent._to_provider_record(persistent, id.collection, updated)
+      admitted <- _admit_typed_mutation(binding, source, Some(revision))
+      candidate = _complement_save_record(admitted._1, id, Some(base))
+      _ <- ContentBodyStoragePolicy.admitComponentAggregateRootC(base)
+      _ <- ContentBodyStoragePolicy.admitComponentAggregateRootC(candidate)
+    } yield EntityVersionedMutationPlan(
+      collection, entry, binding.storageFieldName, EntityConcurrencyPolicy.Optimistic,
+      EntityWritePolicy.WriteIfChanged, RevisionPreconditionPolicy.ObservedRequired, Some(revision),
+      EntityVersionedRootMutation.Replace(binding.withoutManagedRevision(candidate)),
+      _mutation_comparison_excluded_fields)
+
   private def _managed_save_result(
     result: EntityVersionedMutationResult
   ): Consequence[Unit] =

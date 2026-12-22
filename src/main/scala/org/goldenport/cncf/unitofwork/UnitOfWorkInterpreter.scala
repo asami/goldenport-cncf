@@ -226,7 +226,8 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
   private def _execute[A](
     op: UnitOfWorkOp[A]
   ): Consequence[A] =
-    uow.executionOperationAdmissionC
+    org.goldenport.cncf.datastore.ComponentMutationArguments.verifyOutsideResolutionC
+      .flatMap(_ => uow.executionOperationAdmissionC)
       .flatMap(_ => _admit_observed_delete(op))
       .flatMap(_ => _validate_entity_collection_resolution(op))
       .flatMap(_ => _execute_validated(op))

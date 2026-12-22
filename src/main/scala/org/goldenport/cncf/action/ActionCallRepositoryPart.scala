@@ -21,6 +21,7 @@ import org.goldenport.process.{ShellCommand, ShellCommandResult}
 import org.goldenport.cncf.context.{
   ExecutionContext,
   ExecutionSchedulerMode,
+  SubjectKind,
   GlobalRuntimeContext,
   ScopeContext
 }
@@ -57,6 +58,9 @@ import org.simplemodeling.model.datatype.{
 }
 import org.goldenport.cncf.datastore.{
   ComponentDataStore,
+  ComponentMutationArguments,
+  ComponentMutationIdentity,
+  ComponentMutationRequestFacts,
   DataStore,
   DataStoreComponentOwner
 }
@@ -1161,6 +1165,127 @@ trait ActionCallRepositoryPart extends ActionCallFeaturePart { self: ActionCall.
       } yield aggregate
     }
 
+  /** The resolver and command run synchronously on the exact writer snapshot.
+    * Nested framework operations and datastore acquisitions are rejected.
+    */
+  protected final def aggregate_update_observed_with_events_c[
+    A <: org.goldenport.record.RecordPresentable
+  ](
+    aggregateName: String,
+    targetId: EntityId,
+    commandName: String,
+    observedRevision: EntityRevision,
+    requestKey: String,
+    arguments: ComponentMutationArguments.Value
+  )(resolve: Record => Consequence[A])
+   (command: (A, ComponentMutationArguments.Value) => Consequence[A]): Consequence[EntityRecordSnapshot] = {
+    given ExecutionContext = execution_context
+    val names = Vector(aggregateName, commandName)
+    if (names.exists(n => n == null || n.isEmpty || n != n.trim || n.length > 256) ||
+        targetId == null || targetId.collection == null || observedRevision == null ||
+        arguments == null || resolve == null || command == null)
+      Consequence.argumentInvalid("Component event command requires an exact target, names, revision and typed arguments")
+    else _aggregate_chokepoint[EntityRecordSnapshot](
+      operation = "update-observed-with-events", aggregatename = aggregateName,
+      targetid = Some(targetId), commandname = Some(commandName)
+    ) { ctx =>
+      for {
+        owner <- Consequence.fromOption(component, "Component event command requires its admitted CAR")
+        subsystem <- Consequence.fromOption(owner.subsystem, "Component event command requires its owning Subsystem")
+        collection <- _aggregate_phase(ctx, DslChokepointPhase.Resolve) {
+          _aggregate_entity_collection_c(aggregateName, targetId)
+        }
+        binding <- collection.descriptor.revisionBinding match {
+          case Some(value) if value.representation == EntityRevisionRepresentation.Embedded &&
+              collection.descriptor.plan.concurrencyPolicy == EntityConcurrencyPolicy.Optimistic =>
+            Consequence.success(value)
+          case _ => Consequence.configurationInvalid("Component event command requires an Optimistic Embedded root")
+        }
+        security = execution_context.security
+        facts <- security.subjectKind match {
+          case kind @ (SubjectKind.User | SubjectKind.Subsystem | SubjectKind.Service) =>
+            val principal = security.principal.id.value
+            ComponentMutationRequestFacts.fromArgumentsC(s"${kind.toString}:$principal", arguments)
+          case _ => Consequence.operationInvalid("Component event command requires an authenticated principal")
+        }
+        storecollection <- execution_context.entityStoreSpace.dataStoreCollection(targetId)
+        entry <- execution_context.entityStoreSpace.dataStoreEntryId(targetId)
+        persistent = collection.descriptor.persistent
+        decode = (physical: Record) => for {
+          _ <- org.goldenport.cncf.entity.ContentBodyStoragePolicy.admitComponentAggregateRootC(physical)
+          entity <- binding.decodeEntity(physical)(EntityPersistent._decode_provider_record(persistent, targetId.collection, _))
+          _ <- if (persistent.id(entity) == targetId) Consequence.unit
+            else Consequence.stateConflict("Component root codec did not preserve the exact target")
+        } yield entity
+        result <- _aggregate_phase(ctx, DslChokepointPhase.Persistence) {
+          subsystem.withComponentAggregateWriterC(owner, storecollection, aggregateName, commandName) { (admission, domain, store) =>
+            val operation = s"${aggregateName.length}:$aggregateName$commandName"
+            ComponentMutationIdentity.createC(domain.owner.canonicalKey, domain.storeName, domain.epoch,
+              entry.print, operation, observedRevision.value, requestKey).flatMap { identity =>
+              store.mutateComponentAggregateC(admission, domain, identity, facts, storecollection, entry, observedRevision, admission.eventNames) { physical =>
+                _aggregate_phase(ctx, DslChokepointPhase.Authorization) {
+                  _aggregate_authorize_update(aggregateName, targetId, commandName, id =>
+                    if (id != targetId) Consequence.stateConflict("Aggregate authorization requested a different root")
+                    else decode(physical).map(entity => Some(persistent.authorizationRecord(entity, physical))))
+                }
+              } { physical =>
+                for {
+                  entity <- decode(physical)
+                  logical <- _aggregate_exact_root_record_c(collection, persistent.toRecord(entity), requireid = true)
+                  updated <- _aggregate_phase(ctx, DslChokepointPhase.Method) {
+                    _aggregate_observed_boundary_c {
+                      ComponentMutationArguments.withReadOnlyResolutionC {
+                        for {
+                          aggregate <- resolve(logical)
+                          current <- _aggregate_exact_root_record_c(collection, aggregate.toRecord(), requireid = true)
+                          currentFields = SimpleEntityStorageShapePolicy.withoutManagedFields(current).asMap
+                          _ <- if (logical.getAs[EntityId]("id").contains(targetId) &&
+                              SimpleEntityStorageShapePolicy.withoutManagedFields(logical).asMap.forall { case (key, value) =>
+                                currentFields.get(key).contains(value)
+                              })
+                            Consequence.unit
+                          else Consequence.stateConflict("Aggregate resolver did not preserve the authoritative transaction root")
+                          changed <- command(aggregate, arguments)
+                          record <- _aggregate_exact_root_record_c(collection, changed.toRecord(), requireid = true)
+                          _ <- if (record.getAs[EntityId]("id").contains(targetId)) Consequence.unit
+                            else Consequence.argumentInvalid("Aggregate command must retain the exact target ID")
+                          candidate <- persistent.fromRecord(record)
+                          _ <- if (persistent.id(candidate) == targetId) Consequence.unit
+                            else Consequence.argumentInvalid("Aggregate root codec must retain the exact target ID")
+                        } yield candidate
+                      }
+                    }
+                  }
+                  plan <- new org.goldenport.cncf.entity.StandardEntityStore().prepareComponentAggregateMutationC(
+                    targetId, updated, persistent, physical, binding, observedRevision, storecollection, entry)
+                } yield plan
+              }
+            }
+          }
+        }
+        snapshot <- {
+          if (result.changed && !result.replayed) {
+            collection.evict(targetId)
+            owner.viewSpace.invalidate(collection.descriptor.plan.entityName)
+          }
+          decode(result.record).map(entity => EntityRecordSnapshot(persistent.toRecord(entity), result.revision))
+        }
+      } yield snapshot
+    }
+  }
+
+  protected final def aggregate_committed_event_history_c(
+    targetId: EntityId,
+    eventNames: Vector[String],
+    limit: Int = 20
+  ): Consequence[org.goldenport.cncf.event.ManagedEventHistory.Snapshot] =
+    for {
+      _ <- bind_component_application_datastore_c()
+      owner <- Consequence.fromOption(component, "Component history requires its admitted CAR")
+      subsystem <- Consequence.fromOption(owner.subsystem, "Component history requires its owning Subsystem")
+      result <- subsystem.readComponentAggregateHistoryC(owner, targetId, eventNames, limit)(using execution_context)
+    } yield result
+
   protected final def aggregate_update_observed_snapshot_c[
     A <: org.goldenport.record.RecordPresentable
   ](
@@ -1844,12 +1969,24 @@ trait ActionCallRepositoryPart extends ActionCallFeaturePart { self: ActionCall.
       targetid: EntityId,
       commandname: String
   ): Consequence[Unit] =
+    if (targetid != null && component.exists(c =>
+        c.subsystem.exists(_.hasComponentEventDomain(c, DataStore.CollectionId.EntityStore(targetid.collection))) &&
+          c._requires_component_event_writer(targetid.collection, commandname)))
+      Consequence.operationInvalid("Component event command requires typed arguments and transaction-bound root resolution")
+    else _aggregate_authorize_update(aggregatename, targetid, commandname, _aggregate_load_record(aggregatename))
+
+  private def _aggregate_authorize_update(
+      aggregatename: String,
+      targetid: EntityId,
+      commandname: String,
+      load: EntityId => Consequence[Option[Record]]
+  ): Consequence[Unit] =
     _aggregate_entity_collection_c(aggregatename, targetid).flatMap { _ =>
       AggregateAuthorization.authorizeInstance(
         aggregateName = aggregatename,
         targetId = targetid,
         accessKind = s"command:$commandname",
-        loadRecord = _aggregate_load_record(aggregatename),
+        loadRecord = load,
         access = _aggregate_declared_access,
         sourceComponentName = component_name_option,
         targetComponentName = component_name_option,

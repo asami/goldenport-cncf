@@ -133,11 +133,13 @@ class DataStoreSpace private (
     }
 
   def dataStore(cid: DataStore.CollectionId): Consequence[DataStore] =
-    Consequence {
-      Option(_scoped_entity_store.get()).filter(_.isAccept(cid))
-        .orElse(_entity_stores.find(_.isAccept(cid)))
-        .orElse(_configured_default_store().filter(_.isAccept(cid)))
-    }.flatMap(value => Consequence.successOrServiceProviderByKeyNotFound(value)("datastore", cid.print))
+    ComponentMutationArguments.verifyOutsideResolutionC.flatMap { _ =>
+      Consequence {
+        Option(_scoped_entity_store.get()).filter(_.isAccept(cid))
+          .orElse(_entity_stores.find(_.isAccept(cid)))
+          .orElse(_configured_default_store().filter(_.isAccept(cid)))
+      }.flatMap(value => Consequence.successOrServiceProviderByKeyNotFound(value)("datastore", cid.print))
+    }
 
   // A managed scoped binding wins before this standalone compatibility default
   // is evaluated. Reading configuration never opens a physical SQL pool.

@@ -103,6 +103,7 @@ private[component] trait ComponentFactoryEntityPlanPart { self: ComponentFactory
           storesnapshot
         )
       _bootstrap_aggregates(component, aggregatespace, entityspace)
+      component._capture_component_aggregate_events()
       _bootstrap_views(component, viewspace, entityspace)
       if (_working_set_enabled_for_runtime) {
         if (effectiveplans.nonEmpty)

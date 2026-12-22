@@ -8,14 +8,14 @@ final class ComponentMutationIdentitySpec extends AnyWordSpec with Matchers {
     "distinguish owner, domain, epoch, entity, operation and revision" in {
       def identity(owner: String = "owner", domain: String = "domain", epoch: String = "epoch",
         entity: String = "entity", operation: String = "update", revision: Long = 1L) =
-        ComponentMutationIdentity.createC(owner, domain, epoch, entity, operation, revision).toOption.get
+        ComponentMutationIdentity.createC(owner, domain, epoch, entity, operation, revision, "request-1").toOption.get
       val first = identity()
       Vector(identity(owner = "other"), identity(domain = "other"), identity(epoch = "other"),
         identity(entity = "other"), identity(operation = "other"), identity(revision = 2L))
         .foreach(_ should not be first)
       identity() shouldBe first
-      ComponentMutationIdentity.createC("owner", "domain", "epoch", "entity", "update", 0L).toOption shouldBe None
-      ComponentMutationIdentity.createC(" owner", "domain", "epoch", "entity", "update", 1L).toOption shouldBe None
+      ComponentMutationIdentity.createC("owner", "domain", "epoch", "entity", "update", 0L, "request-1").toOption shouldBe None
+      ComponentMutationIdentity.createC(" owner", "domain", "epoch", "entity", "update", 1L, "request-1").toOption shouldBe None
     }
     "distinguish the subject and pre-complement canonical patch" in {
       def facts(subject: String, patch: String) =

@@ -16,6 +16,7 @@ import org.goldenport.cncf.CncfVersion
 import org.goldenport.cncf.component.{
   Component,
   ComponentCapabilityId,
+  ComponentEventDomain,
   ComponentId,
   ComponentIdentityCompatibilityObserver,
   ComponentInstanceId,
@@ -41,8 +42,9 @@ import org.goldenport.cncf.entity.{
 import org.goldenport.cncf.http.{HttpDriver, HttpExecutionEnvelope, HttpExecutionResult, StructuredHttpError, WebExecutionResolutionPolicy}
 import org.goldenport.cncf.job.{DurableJobRuntimeOwner, DurableJobRuntimeProvider, InMemoryJobEngine, JobEngine}
 import org.goldenport.cncf.config.JobDurableRuntimeConfiguration
-import org.goldenport.cncf.datastore.DataStore
-import org.goldenport.cncf.event.{EventBus, EventEngine, EventReception, EventStore}
+import org.goldenport.cncf.datastore.{ComponentDataStore, ComponentManagedMutation, ComponentMutationArguments, DataStore}
+import org.goldenport.cncf.datastore.sql.SqlDataStore
+import org.goldenport.cncf.event.{EventBus, EventEngine, EventReception, EventStore, ManagedEventHistory}
 import org.goldenport.cncf.usernotification.UserNotificationEventForwarder
 import org.goldenport.cncf.workflow.WorkflowEngine
 import org.goldenport.configuration.{ConfigurationBindingCollection, ConfigurationBindingTrace, ResolvedConfiguration}
@@ -939,23 +941,25 @@ final class Subsystem(
     environment: org.goldenport.cncf.datastore.ComponentDataStore.Environment,
     request: org.goldenport.cncf.datastore.ComponentDataStore.Request
   ): Consequence[org.goldenport.cncf.datastore.DataStore] =
-    Option(_active_datastore_lease.get()) match {
-      case Some(lease) =>
-        _datastore_binding.inheritLeaseC(lease).flatMap { inherited =>
-          org.goldenport.cncf.datastore.ComponentDataStore
-            .resolveManagedForDataStoreSpaceC(
-              environment,
-              request,
-              _datastore_binding,
-              inherited,
-              _system_node.hmacKey
-            )
-            .flatMap(_.map(Consequence.success).getOrElse(
-              Consequence.dataStoreUnavailable("component application datastore is unavailable")
-            ))
-        }
-      case None =>
-        Consequence.stateInvalid("managed component datastore access requires an active SystemNode lease")
+    ComponentMutationArguments.verifyOutsideResolutionC.flatMap { _ =>
+      Option(_active_datastore_lease.get()) match {
+        case Some(lease) =>
+          _datastore_binding.inheritLeaseC(lease).flatMap { inherited =>
+            org.goldenport.cncf.datastore.ComponentDataStore
+              .resolveManagedForDataStoreSpaceC(
+                environment,
+                request,
+                _datastore_binding,
+                inherited,
+                _system_node.hmacKey
+              )
+              .flatMap(_.map(Consequence.success).getOrElse(
+                Consequence.dataStoreUnavailable("component application datastore is unavailable")
+              ))
+          }
+        case None =>
+          Consequence.stateInvalid("managed component datastore access requires an active SystemNode lease")
+      }
     }
 
   /** A provider operation owns this lease for the complete synchronous use,
@@ -965,15 +969,17 @@ final class Subsystem(
     environment: org.goldenport.cncf.datastore.ComponentDataStore.Environment,
     request: org.goldenport.cncf.datastore.ComponentDataStore.Request
   )(operation: org.goldenport.cncf.datastore.DataStore => Consequence[A]): Consequence[A] =
-    _datastore_binding.acquireLeaseC().flatMap { lease =>
-      try {
-        org.goldenport.cncf.datastore.ComponentDataStore
-          .resolveManagedNamedC(environment, request, _datastore_binding, lease, _system_node.hmacKey)
-          .flatMap {
-            case Some(store) => operation(store)
-            case None => Consequence.dataStoreUnavailable("Managed named component datastore is not configured")
-          }
-      } finally lease.release()
+    ComponentMutationArguments.verifyOutsideResolutionC.flatMap { _ =>
+      _datastore_binding.acquireLeaseC().flatMap { lease =>
+        try {
+          org.goldenport.cncf.datastore.ComponentDataStore
+            .resolveManagedNamedC(environment, request, _datastore_binding, lease, _system_node.hmacKey)
+            .flatMap {
+              case Some(store) => operation(store)
+              case None => Consequence.dataStoreUnavailable("Managed named component datastore is not configured")
+            }
+        } finally lease.release()
+      }
     }
 
   /** Pure captured-grant checks precede resource resolution. No lease is opened
@@ -1013,36 +1019,93 @@ final class Subsystem(
     install: Boolean
   )(using context: org.goldenport.cncf.context.ExecutionContext):
       Consequence[org.goldenport.cncf.event.EventCursorRecordV1] = {
-    val domains = componentEventDomains.filter(_.owner == owner)
-    val owners = components.filter(_.core.instanceId == owner)
-    if (owner == null || domains.size != 1 || owners.size != 1)
-      Consequence.configurationInvalid("Component domain requires one captured declaration and one registered instance")
-    else {
-      val domain = domains.head
-      val component = owners.head
-      val bindings = domain.roots.map { root => root.collection match {
-        case org.goldenport.cncf.datastore.DataStore.CollectionId.EntityStore(id) =>
-          component.entitySpace.entityOption(id).flatMap(_.descriptor.revisionBinding).map(root.collection -> _)
-        case _ => None
-      }}
-      if (bindings.exists(_.isEmpty))
-        Consequence.configurationInvalid("Component domain root is not registered with a revision binding")
-      else domain.admitC(component.core.instanceId, bindings.flatten.toMap).flatMap { _ =>
-        val environment = org.goldenport.cncf.datastore.ComponentDataStore.componentEnvironment(
-          Some(component), context.runtime.resolvedParameters)
-        val request = org.goldenport.cncf.datastore.ComponentDataStore.Request.forComponent(
-          owner.componentId, domain.storeName)
-        _with_managed_datastore_lease_c { _ =>
-          resolveManagedComponentDataStoreC(environment, request).flatMap {
-            case sql: org.goldenport.cncf.datastore.sql.SqlDataStore =>
-              sql.managedMultiGuardVerifiedViewC().flatMap { verified =>
-                if (install) verified.installComponentEventDomainC(domain)
-                else verified.reopenComponentEventDomainC(domain)
-              }
-            case _ => Consequence.configurationInvalid("Component domain requires borrowed managed SQLite")
+    components.filter(_.core.instanceId == owner) match {
+      case Vector(component) =>
+        _with_component_event_domain_c(component, None) { (domain, store) =>
+          if (install) store.installComponentEventDomainC(domain)
+          else store.reopenComponentEventDomainC(domain)
+        }
+      case _ => Consequence.configurationInvalid("Component domain requires one registered instance")
+    }
+  }
+
+  private[cncf] def hasComponentEventDomain(component: Component, root: DataStore.CollectionId): Boolean =
+    componentEventDomains.exists(d => d.owner == component.core.instanceId && d.roots.exists(_.collection == root))
+
+  private[cncf] def withComponentAggregateWriterC[A](
+    component: Component,
+    root: DataStore.CollectionId,
+    aggregate: String,
+    command: String
+  )(f: (Subsystem.ComponentAggregateWriterAdmission, ComponentEventDomain, SqlDataStore) => Consequence[A])
+   (using ExecutionContext): Consequence[A] =
+    root match {
+      case DataStore.CollectionId.EntityStore(id) =>
+        component._declared_component_aggregate_events_c(aggregate, command, id).flatMap { names =>
+          _with_component_event_domain_c(component, Some(root)) { (domain, store) =>
+            f(new Subsystem.ComponentAggregateWriterAdmission(store, domain, root, names), domain, store)
           }
         }
-      }
+      case _ => Consequence.configurationInvalid("Component Aggregate commands require an exact Entity root")
+    }
+
+  private[cncf] def readComponentAggregateHistoryC(
+    component: Component,
+    root: org.simplemodeling.model.datatype.EntityId,
+    names: Vector[String],
+    limit: Int
+  )(using context: ExecutionContext): Consequence[ManagedEventHistory.Snapshot] =
+    if (root == null || root.collection == null)
+      Consequence.argumentInvalid("Component history requires an exact root ID")
+    else _with_component_event_domain_c(component, Some(DataStore.CollectionId.EntityStore(root.collection))) {
+      (domain, store) =>
+        val reader = new ManagedEventHistory(context,
+          () => store.managedMultiGuardVerifiedViewC().map(_ => ()),
+          query => store.readComponentAggregateHistoryRowsC(domain, query))
+        context.entityStoreSpace.dataStoreEntryId(root).flatMap { entry =>
+          reader.readC(ManagedEventHistory.Query(ComponentManagedMutation.historyNamespace(domain), entry.print, names, limit))
+        }
+    }
+
+  private def _with_component_event_domain_c[A](
+    component: Component,
+    selectedRoot: Option[DataStore.CollectionId]
+  )(f: (ComponentEventDomain, SqlDataStore) => Consequence[A])(using context: ExecutionContext): Consequence[A] = {
+    val owner = component.core.instanceId
+    val owners = components.filter(_.core.instanceId == owner)
+    val domains = componentEventDomains.filter(_.owner == owner)
+    (owners, domains) match {
+      case (Vector(registered), Vector(domain))
+          if (registered eq component) && selectedRoot.forall(id => domain.roots.exists(_.collection == id)) =>
+        val bindings = domain.roots.flatMap { root => root.collection match {
+          case DataStore.CollectionId.EntityStore(id) =>
+            component.entitySpace.entityOption(id).flatMap(_.descriptor.revisionBinding).map(root.collection -> _)
+          case _ => None
+        }}
+        for {
+          _ <- domain.admitC(owner, bindings.toMap)
+          result <- _with_managed_datastore_lease_c { _ =>
+            val environment = ComponentDataStore.componentEnvironment(Some(component), context.runtime.resolvedParameters)
+            val request = ComponentDataStore.Request.forComponent(owner.componentId, domain.storeName)
+            resolveManagedComponentDataStoreC(environment, request).flatMap {
+              case sql: SqlDataStore =>
+                for {
+                  _ <- selectedRoot.fold(Consequence.unit) { id =>
+                    context.dataStoreSpace.dataStore(id).flatMap {
+                      case actual: SqlDataStore if sql.managedResourceOption.exists(resource =>
+                        actual.managedResourceOption.exists(_ eq resource)) =>
+                        actual.managedMultiGuardVerifiedViewC().map(_ => ())
+                      case _ => Consequence.configurationInvalid("Component Aggregate and event domain require the same managed SQLite resource")
+                    }
+                  }
+                  verified <- sql.managedMultiGuardVerifiedViewC()
+                  value <- f(domain, verified)
+                } yield value
+              case _ => Consequence.configurationInvalid("Component domain requires borrowed managed SQLite")
+            }
+          }
+        } yield result
+      case _ => Consequence.configurationInvalid("Component domain requires its captured declaration, exact instance and admitted root")
     }
   }
 
@@ -1201,19 +1264,21 @@ final class Subsystem(
   private[cncf] def _with_managed_datastore_lease_c[A](
     f: SystemNodeResourceLease => Consequence[A]
   ): Consequence[A] =
-    Option(_active_datastore_lease.get()) match {
-      case Some(lease) =>
-        _datastore_binding.inheritLeaseC(lease).flatMap(f)
-      case None =>
-        _datastore_binding.acquireLeaseC().flatMap { lease =>
-          _active_datastore_lease.set(lease)
-          try {
-            f(lease)
-          } finally {
-            _active_datastore_lease.remove()
-            lease.release()
+    ComponentMutationArguments.verifyOutsideResolutionC.flatMap { _ =>
+      Option(_active_datastore_lease.get()) match {
+        case Some(lease) =>
+          _datastore_binding.inheritLeaseC(lease).flatMap(f)
+        case None =>
+          _datastore_binding.acquireLeaseC().flatMap { lease =>
+            _active_datastore_lease.set(lease)
+            try {
+              f(lease)
+            } finally {
+              _active_datastore_lease.remove()
+              lease.release()
+            }
           }
-        }
+      }
     }
 
   def executeHttpWithMetadata(req: HttpRequest): HttpExecutionResult = {
@@ -3049,6 +3114,25 @@ final class Subsystem(
 }
 
 object Subsystem {
+  private[cncf] final class ComponentAggregateWriterAdmission private[Subsystem] (
+    private val provider: SqlDataStore,
+    private val domain: ComponentEventDomain,
+    private val root: DataStore.CollectionId,
+    val eventNames: Vector[String]
+  ) {
+    private val issuingThread = Thread.currentThread()
+
+    def verifyC(
+      store: SqlDataStore,
+      actualDomain: ComponentEventDomain,
+      actualRoot: DataStore.CollectionId,
+      names: Vector[String]
+    ): Consequence[Unit] =
+      if ((store eq provider) && (actualDomain eq domain) && actualRoot == root &&
+          eventNames == names && (Thread.currentThread() eq issuingThread)) Consequence.unit
+      else Consequence.configurationInvalid("Component writer admission belongs to a different transaction owner")
+  }
+
   import cats.syntax.all.*
   import org.goldenport.Consequence
   import org.goldenport.configuration.ResolvedConfiguration

@@ -10,9 +10,13 @@ import org.goldenport.{Conclusion, Consequence}
 import org.goldenport.record.{Field, Record}
 import org.goldenport.cncf.context.ExecutionContext
 import org.goldenport.cncf.component.ComponentEventDomain
-import org.goldenport.cncf.event.{EventCursorRecordV1, EventHistoryCorrelation, EventStorePersistenceDeclaration, ManagedEventHistory}
+import org.goldenport.cncf.event.{EventCursorRecordV1, EventHistoryCorrelation, EventStorePersistenceDeclaration, ManagedEventHistory, EventId, EventLane, EventRecord, EventRecordJsonV2, ComponentMutationEventIndex}
 import org.goldenport.cncf.datastore.{
   DataStore,
+  ComponentManagedMutation,
+  ComponentMutationArguments,
+  ComponentMutationIdentity,
+  ComponentMutationRequestFacts,
   DataStoreSpace,
   DataStoreObservationTarget,
   EntityObservationDataStore,
@@ -230,6 +234,222 @@ class SqlDataStore(
         _ <- _managed_borrow_admission.get.apply()
       } yield cursor
     }
+
+  /** Host admission supplies owner and command authority; the provider rechecks
+    * the borrowed lease and durable domain before reading or mutating records. */
+  private[cncf] def mutateComponentAggregateC(
+    admission: org.goldenport.cncf.subsystem.Subsystem.ComponentAggregateWriterAdmission,
+    domain: ComponentEventDomain, identity: ComponentMutationIdentity,
+    facts: ComponentMutationRequestFacts, collection: CollectionId, entry: EntryId,
+    expected: org.simplemodeling.model.datatype.EntityRevision, eventNames: Vector[String]
+  )(authorize: Record => Consequence[Unit])
+   (prepare: Record => Consequence[EntityVersionedMutationPlan])
+   (using context: ExecutionContext): Consequence[ComponentManagedMutation.Result] = {
+    val root = if (domain == null || collection == null) None else domain.roots.find(_.collection == collection)
+    if (dialect.name != SqliteDialectDriver.name || _managed_borrow_resource.isEmpty ||
+        _managed_borrow_admission.isEmpty || admission == null || domain == null || identity == null || facts == null ||
+        entry == null || expected == null || root.isEmpty || authorize == null || prepare == null ||
+        identity.owner != domain.owner.canonicalKey || identity.domain != domain.storeName ||
+        identity.epoch != domain.epoch || identity.entityId != entry.print ||
+        identity.expectedRevision != expected.value || eventNames == null || eventNames.isEmpty ||
+        eventNames.size > 32 || eventNames.distinct.size != eventNames.size ||
+        !eventNames.forall(n => EventHistoryCorrelation.validText(n, 512) && n.length <= 128))
+      Consequence.configurationInvalid("Component mutation requires exact admitted owner, root and events")
+    else admission.verifyC(this, domain, collection, eventNames).flatMap { _ =>
+      EventHistoryCorrelation(ComponentManagedMutation.historyNamespace(domain), entry.print).validateC.flatMap { _ =>
+      var stagedNew = false
+      val outcome = _with_versioned_mutation { connection =>
+        val receiptId = ComponentManagedMutation.receiptId(identity, facts)
+        val request = ComponentManagedMutation.requestJson(identity, facts, eventNames)
+        val field = root.get.revisionBinding.storageFieldName
+        for {
+          _ <- admission.verifyC(this, domain, collection, eventNames)
+          _ <- _managed_borrow_admission.get.apply()
+          cursor <- _verify_component_domain(connection, domain)
+          physical <- _required_record(connection, collection, entry)
+          _ <- authorize(physical)
+          _ <- _managed_borrow_admission.get.apply()
+          receipt <- _select(connection, domain.receiptCollection, receiptId)
+          result <- receipt match {
+            case Some(row) => _component_replay_c(connection, domain, row, request, physical, field, eventNames, cursor)
+            case None => for {
+              actual <- EntityVersionedMutationSupport.revision(physical, field)
+              _ <- if (actual == expected) Consequence.unit
+                else org.goldenport.cncf.entity.EntityConcurrencyMetadata.staleMutation[Unit](expected, actual)
+              plan <- prepare(physical)
+              _ <- if (plan != null && plan.collection == collection && plan.entryId == entry &&
+                  plan.revisionField == field && plan.expectedRevision == Some(expected) &&
+                  plan.concurrencyPolicy == org.goldenport.cncf.entity.EntityConcurrencyPolicy.Optimistic &&
+                  plan.writePolicy == org.goldenport.cncf.entity.EntityWritePolicy.WriteIfChanged &&
+                  plan.preconditionPolicy == org.goldenport.cncf.entity.RevisionPreconditionPolicy.ObservedRequired &&
+                  plan.sideEffects != null && plan.sideEffects.isEmpty)
+                EntityVersionedMutationSupport.validate(plan)
+              else Consequence.configurationInvalid("Prepared component mutation differs from admitted root")
+              _ <- _managed_borrow_admission.get.apply()
+              mutation <- _versioned_mutation(connection, plan, deferBeforePublish = true)
+              result <- mutation match {
+                case EntityVersionedMutationResult.Applied(record) => for {
+                  revision <- EntityVersionedMutationSupport.revision(record, field)
+                  next <- expected.nextC
+                  _ <- if (revision == next && record.getString("id").contains(entry.print)) Consequence.unit
+                    else Consequence.stateConflict("Authoritative component root differs")
+                  proposalOption <- cursor.proposeC(eventNames.size)
+                  proposal <- proposalOption.map(Consequence.success).getOrElse(Consequence.stateConflict("Missing cursor proposal"))
+                  refs <- eventNames.zip(proposal.sequences).foldLeft(Consequence.success(Vector.empty[io.circe.Json])) {
+                    case (acc, (name, sequence)) => for {
+                      previous <- acc
+                      now = context.clock.instant()
+                      event = EventRecord(EventId.create(name, now), name, name, Map.empty,
+                        Map(EventHistoryCorrelation.namespaceAttribute -> ComponentManagedMutation.historyNamespace(domain),
+                          EventHistoryCorrelation.keyAttribute -> entry.print,
+                          ComponentManagedMutation.RootIdAttribute -> entry.print,
+                          ComponentManagedMutation.RevisionAttribute -> revision.value.toString),
+                        now, true, EventRecord.Status.Stored, EventLane.Transactional)
+                      created <- EventRecordJsonV2.prepareCreateC(domain.eventCollection, event, sequence)
+                      bytes <- created._2.record.getString("event_json").map(Consequence.success)
+                        .getOrElse(Consequence.stateConflict("Prepared component event has no envelope"))
+                      index <- ComponentMutationEventIndex.createC(domain.deliveryIndexCollection, created._1, bytes)
+                      _ <- _insert(connection, domain.eventCollection, created._2.entryId, _record_columns(created._2.record))
+                      _ <- _insert(connection, domain.deliveryIndexCollection, index.entryId, _record_columns(index.record))
+                    } yield previous :+ io.circe.Json.obj("id" -> io.circe.Json.fromString(created._2.entryId.print),
+                      "name" -> io.circe.Json.fromString(name), "sequence" -> io.circe.Json.fromLong(sequence))
+                  }
+                  count <- _update_count(connection, domain.cursorCollection, _component_domain_cursor_id,
+                    _record_columns(proposal.next.toRecord))
+                  _ <- if (count == 1) Consequence.unit else Consequence.stateConflict("Component cursor update failed")
+                  _ <- _component_receipt_c(connection, domain, receiptId, request, record, revision, true, refs)
+                  _ = stagedNew = true
+                  _ <- versioned_mutation_checkpoint(EntityVersionedMutationCheckpoint.BeforePublish)
+                  _ <- _managed_borrow_admission.get.apply()
+                } yield ComponentManagedMutation.Result(record, revision, changed = true, replayed = false)
+                case EntityVersionedMutationResult.NoOp(record) => for {
+                  revision <- EntityVersionedMutationSupport.revision(record, field)
+                  _ <- if (revision == expected && record.getString("id").contains(entry.print)) Consequence.unit
+                    else Consequence.stateConflict("Component no-op root differs")
+                  _ <- _component_receipt_c(connection, domain, receiptId, request, record, revision, false, Vector.empty)
+                  _ = stagedNew = true
+                  _ <- versioned_mutation_checkpoint(EntityVersionedMutationCheckpoint.BeforePublish)
+                  _ <- _managed_borrow_admission.get.apply()
+                } yield ComponentManagedMutation.Result(record, revision, changed = false, replayed = false)
+                case _ => Consequence.stateConflict("Component mutation result is invalid")
+              }
+            } yield result
+          }
+          _ <- admission.verifyC(this, domain, collection, eventNames)
+          _ <- _managed_borrow_admission.get.apply()
+        } yield result
+      }
+      outcome match {
+        case failure @ Consequence.Failure(conclusion) if conclusion.observation.cause.descriptor.facets.exists {
+            case Descriptor.Facet.Reason("transaction-indeterminate") => true
+            case _ => false
+          } =>
+          val recovered = _with_connection { connection =>
+            val original = connection.getAutoCommit
+            connection.setAutoCommit(false)
+            try for {
+              _ <- admission.verifyC(this, domain, collection, eventNames)
+              _ <- _managed_borrow_admission.get.apply()
+              cursor <- _verify_component_domain(connection, domain)
+              current <- _required_record(connection, collection, entry)
+              _ <- authorize(current)
+              receipt <- _required_record(connection, domain.receiptCollection, ComponentManagedMutation.receiptId(identity, facts))
+              result <- _component_replay_c(connection, domain, receipt,
+                ComponentManagedMutation.requestJson(identity, facts, eventNames), current,
+                root.get.revisionBinding.storageFieldName, eventNames, cursor)
+              _ <- admission.verifyC(this, domain, collection, eventNames)
+              _ <- _managed_borrow_admission.get.apply()
+            } yield result.copy(replayed = !stagedNew)
+            finally { try connection.rollback() finally connection.setAutoCommit(original) }
+          }
+          recovered match {
+            case Consequence.Success(result) => Consequence.success(result)
+            case _ => failure
+          }
+        case other => other
+      }
+      }
+    }
+  }
+
+  private def _component_receipt_c(connection: Connection, domain: ComponentEventDomain,
+      id: EntryId, request: io.circe.Json, record: Record,
+      revision: org.simplemodeling.model.datatype.EntityRevision, changed: Boolean,
+      refs: Vector[io.circe.Json]): Consequence[Unit] = for {
+    snapshot <- ComponentManagedMutation.snapshotC(record)
+    body = io.circe.Json.obj("schema" -> io.circe.Json.fromString("cncf.component-mutation-receipt.v1"),
+      "request" -> request, "snapshot" -> snapshot, "revision" -> io.circe.Json.fromLong(revision.value),
+      "changed" -> io.circe.Json.fromBoolean(changed), "events" -> io.circe.Json.fromValues(refs)).noSpaces
+    _ <- if (body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 3145728) Consequence.unit
+      else Consequence.configurationInvalid("Component receipt exceeds the storage bound")
+    _ <- _insert(connection, domain.receiptCollection, id,
+      Vector("owner_key" -> domain.owner.canonicalKey, "epoch" -> domain.epoch, "receipt_json" -> body))
+  } yield ()
+
+  private def _component_replay_c(connection: Connection, domain: ComponentEventDomain,
+      row: Record, request: io.circe.Json, physical: Record, field: String,
+      names: Vector[String], cursor: EventCursorRecordV1): Consequence[ComponentManagedMutation.Result] = for {
+    _ <- if (row.getString("owner_key").contains(domain.owner.canonicalKey) && row.getString("epoch").contains(domain.epoch))
+      Consequence.unit else Consequence.stateConflict("Receipt owner or epoch differs")
+    body <- row.getString("receipt_json").filter(_.length <= 3145728)
+      .filter(_.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 3145728)
+      .flatMap(s => io.circe.parser.parse(s).toOption).flatMap(_.asObject)
+      .map(Consequence.success).getOrElse(Consequence.stateConflict("Invalid component receipt"))
+    _ <- if (body.keys.toSet == Set("schema", "request", "snapshot", "revision", "changed", "events") &&
+      body("schema").flatMap(_.asString).contains("cncf.component-mutation-receipt.v1") && body("request").contains(request))
+      Consequence.unit else Consequence.stateConflict("Component mutation request differs")
+    stored <- body("snapshot").map(Consequence.success).getOrElse(Consequence.stateConflict("Missing retained snapshot"))
+    snapshot <- ComponentManagedMutation.snapshotRecordC(stored)
+    revision <- EntityVersionedMutationSupport.revision(snapshot, field)
+    currentRevision <- EntityVersionedMutationSupport.revision(physical, field)
+    currentSnapshot <- ComponentManagedMutation.snapshotC(physical)
+    _ <- if (snapshot.getString("id") == physical.getString("id") && snapshot.getString("id").nonEmpty &&
+      body("revision").flatMap(_.asNumber).flatMap(_.toLong).contains(revision.value) &&
+      currentRevision.value >= revision.value && (currentRevision != revision || currentSnapshot == stored)) Consequence.unit
+      else Consequence.stateConflict("Retained snapshot identity or revision differs")
+    changed <- body("changed").flatMap(_.asBoolean).map(Consequence.success).getOrElse(Consequence.stateConflict("Missing result"))
+    refs <- body("events").flatMap(_.asArray).map(Consequence.success).getOrElse(Consequence.stateConflict("Missing events"))
+    sequences = refs.flatMap(_.asObject.flatMap(_("sequence")).flatMap(_.asNumber).flatMap(_.toLong))
+    _ <- if ((!changed && refs.isEmpty) || (changed && refs.size == names.size &&
+      sequences.size == refs.size && sequences.distinct.size == sequences.size &&
+      sequences.zip(sequences.drop(1)).forall { case (a, b) => a < b })) Consequence.unit
+      else Consequence.stateConflict("Retained event count or order differs")
+    _ <- refs.zip(names).foldLeft(Consequence.unit) { case (acc, (ref, name)) => acc.flatMap { _ => for {
+      obj <- ref.asObject.map(Consequence.success).getOrElse(Consequence.stateConflict("Invalid event reference"))
+      id <- obj("id").flatMap(_.asString).map(Consequence.success).getOrElse(Consequence.stateConflict("Missing event id"))
+      sequence <- obj("sequence").flatMap(_.asNumber).flatMap(_.toLong).map(Consequence.success)
+        .getOrElse(Consequence.stateConflict("Missing event sequence"))
+      _ <- if (obj.keys.toSet == Set("id", "name", "sequence") && obj("name").flatMap(_.asString).contains(name) &&
+        sequence > 0 && sequence <= cursor.lastSequence) Consequence.unit else Consequence.stateConflict("Invalid event facts")
+      eventRow <- _required_record(connection, domain.eventCollection, DataStore.StringEntryId(id))
+      event <- EventHistoryCorrelation.admitStoredRowC(Record(eventRow.fields.filterNot(_.key == "id")))
+      bytes <- eventRow.getString("event_json").map(Consequence.success).getOrElse(Consequence.stateConflict("Missing event envelope"))
+      index <- ComponentMutationEventIndex.createC(domain.deliveryIndexCollection, event, bytes)
+      actualIndex <- _required_record(connection, domain.deliveryIndexCollection, index.entryId)
+      _ <- if (actualIndex.fields.filterNot(_.key == "id").sortBy(_.key) == index.record.fields.sortBy(_.key)) Consequence.unit
+        else Consequence.stateConflict("Retained component event index differs")
+      _ <- if (event.id.value == id && event.name == name && event.sequence == sequence &&
+        event.attributes.get(EventHistoryCorrelation.namespaceAttribute).contains(ComponentManagedMutation.historyNamespace(domain)) &&
+        event.attributes.get(EventHistoryCorrelation.keyAttribute).contains(physical.getString("id").getOrElse("")) &&
+        event.attributes.get(ComponentManagedMutation.RootIdAttribute).contains(physical.getString("id").getOrElse("")) &&
+        event.attributes.get(ComponentManagedMutation.RevisionAttribute).contains(revision.value.toString)) Consequence.unit
+        else Consequence.stateConflict("Retained event differs")
+    } yield () }}
+  } yield ComponentManagedMutation.Result(snapshot, revision, changed, replayed = true)
+
+  private[cncf] def readComponentAggregateHistoryRowsC(domain: ComponentEventDomain,
+      query: ManagedEventHistory.Query): Consequence[Vector[Record]] =
+    if (domain == null || query == null || dialect.name != SqliteDialectDriver.name ||
+        _managed_borrow_resource.isEmpty || _managed_borrow_admission.isEmpty ||
+        query.correlationNamespace != ComponentManagedMutation.historyNamespace(domain))
+      Consequence.configurationInvalid("Component history requires the admitted domain")
+    else ManagedEventHistory.directiveC(query).flatMap { directive => _with_connection { connection => for {
+      _ <- _managed_borrow_admission.get.apply()
+      _ <- _verify_component_domain(connection, domain)
+      _ <- _event_history_schema_c(connection, domain.eventCollection)
+      rows <- _read_event_history_c(connection, domain.eventCollection, directive, query.limit + 1)
+      _ <- _managed_borrow_admission.get.apply()
+    } yield rows }}
 
   /** Read-only verification of retained infrastructure; missing tables never create storage. */
   private[cncf] def reopenComponentEventDomainC(domain: ComponentEventDomain)(using ExecutionContext): Consequence[EventCursorRecordV1] =
@@ -2232,7 +2452,8 @@ class SqlDataStore(
 
   private def _versioned_mutation(
     connection: Connection,
-    originalplan: EntityVersionedMutationPlan
+    originalplan: EntityVersionedMutationPlan,
+    deferBeforePublish: Boolean = false
   ): Consequence[EntityVersionedMutationResult] =
     for {
       plan <- _pg_effective_versioned(connection, originalplan)
@@ -2284,7 +2505,8 @@ class SqlDataStore(
               connection,
               plan,
               existing,
-              nextrevision
+              nextrevision,
+              deferBeforePublish
             )
           }
     } yield result
@@ -2544,7 +2766,8 @@ class SqlDataStore(
     connection: Connection,
     plan: EntityVersionedMutationPlan,
     existing: Record,
-    nextrevision: EntityRevision
+    nextrevision: EntityRevision,
+    deferBeforePublish: Boolean
   ): Consequence[EntityVersionedMutationResult] = {
     val rootrecord =
       EntityVersionedMutationSupport.applyRootMutation(
@@ -2574,7 +2797,7 @@ class SqlDataStore(
       _ <- versioned_mutation_checkpoint(
         EntityVersionedMutationCheckpoint.SideEffectsPrepared
       )
-      _ <- versioned_mutation_checkpoint(
+      _ <- if (deferBeforePublish) Consequence.unit else versioned_mutation_checkpoint(
         EntityVersionedMutationCheckpoint.BeforePublish
       )
       authoritative <-
@@ -2859,10 +3082,12 @@ class SqlDataStore(
   private def _with_managed_datasource[A](
     f: DataSource => Consequence[A]
   ): Consequence[A] =
-    _managed_borrow_resource.orElse(_managed_resource) match {
-      case Some(resource) =>
-        _managed_borrow_admission.map(_()).getOrElse(Consequence.unit).flatMap(_ => resource.borrowC(f))
-      case None => f(datasource)
+    ComponentMutationArguments.verifyOutsideResolutionC.flatMap { _ =>
+      _managed_borrow_resource.orElse(_managed_resource) match {
+        case Some(resource) =>
+          _managed_borrow_admission.map(_()).getOrElse(Consequence.unit).flatMap(_ => resource.borrowC(f))
+        case None => f(datasource)
+      }
     }
 
   private def _with_connection[A](

@@ -11,16 +11,19 @@ import org.goldenport.Consequence
 import org.goldenport.cncf.EntityIdFixtureBridge
 import org.goldenport.cncf.component.testutil.CarArchiveFixture
 import org.goldenport.cncf.config.RuntimeConfig
-import org.goldenport.cncf.context.{ExecutionContext, Principal, PrincipalId, SecurityContext}
+import org.goldenport.cncf.context.{Capability, ExecutionContext, Principal, PrincipalId, SecurityContext}
 import org.goldenport.cncf.datastore.DataStore
-import org.goldenport.cncf.entity.{EntityConcurrencyPolicy, EntityRevisionModelKind, EntityRevisionRepresentation}
+import org.goldenport.cncf.entity.{EntityConcurrencyPolicy, EntityRevisionBinding, EntityRevisionModelKind, EntityRevisionRepresentation}
 import org.goldenport.cncf.entity.runtime.{EntityKind, EntityMemoryPolicy, EntityRuntimeDescriptor, PartitionStrategy, WorkingSetPolicy}
 import org.goldenport.cncf.security.{EntityApplicationDomain, EntityOperationKind, EntityUsageKind}
-import org.goldenport.cncf.subsystem.{GenericSubsystemComponentBinding, GenericSubsystemDescriptor, GenericSubsystemFactory, Subsystem}
+import org.goldenport.cncf.subsystem.{ComponentEventDomainConstruction, GenericSubsystemComponentBinding, GenericSubsystemDescriptor, GenericSubsystemFactory, Subsystem}
 import org.goldenport.cncf.testutil.RuntimeBindingAdmissionFixture
+import org.goldenport.cncf.validation.ValidationDeclarationProvider
+import org.goldenport.cncf.validation.annotation.ValidationSpecification
 import org.goldenport.configuration.{Configuration, ConfigurationTrace, ConfigurationValue, ResolvedConfiguration}
 import org.goldenport.observation.{Descriptor, Taxonomy}
 import org.goldenport.protocol.{Property, Request}
+import org.goldenport.protocol.operation.OperationResponse
 import org.scalacheck.{Gen, Prop, Test}
 import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
@@ -32,6 +35,16 @@ import org.simplemodeling.model.datatype.EntityCollectionId
  * @version Dec. 22, 2026
  * @author  ASAMI, Tomoharu
  */
+final class PackagedEntityMetadataAdmission extends ValidationDeclarationProvider {
+  import org.goldenport.cncf.validation.ValidationMetadataV1.*
+  def declaration: Declaration = Declaration(
+    purposes = Some(Set(Purpose.ADMISSION, Purpose.FOCUSED, Purpose.FULL)),
+    features = Set(FeatureReference("component:goldenport-cncf", "packaged-aggregate-events")),
+    durationClass = Some(DurationClass.NORMAL)
+  )
+}
+
+@ValidationSpecification(declaration = classOf[PackagedEntityMetadataAdmission])
 final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with GivenWhenThen {
   private val _id = ComponentId("org.example.PackagedEntityFixture")
   private val _collection = fixture.packagedentity.entity.SalesOrder.collectionId
@@ -93,6 +106,92 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
             case Consequence.Success(_) => fail("a stale revision was accepted")
           }
           _stored(database, orderid) shouldBe (4100L, 8L)
+        }
+      }
+    }
+
+    "commit a declared Aggregate event with its root revision through a packaged CAR" in {
+      def stream(name: String) =
+        DataStore.CollectionId.EntityStore(EntityCollectionId("major", "minor", name))
+      val owner = ComponentInstanceId.default(_id)
+      val root = DataStore.CollectionId.EntityStore(_collection)
+      val domain = ComponentEventDomain.createC(owner, "application", "fixture-epoch",
+        Vector(ComponentEventDomain.Root(root, EntityRevisionBinding(EntityRevisionRepresentation.Embedded))),
+        stream("order_cursor"), stream("order_events"), stream("order_event_index"), stream("order_receipts")).TAKE
+      val embedded = _optimistic.updated("revisionRepresentation", Json.fromString("embedded"))
+      _with_car(embedded) { car =>
+        val database = _database(car)
+        val orderid = _seed_order(database, "revision")
+        def request(total: Long, revision: Long, key: String = "original") =
+          _change(orderid, total, revision, "changeTotalWithEvent", Some(key))
+        val history = Request.of(component = _id.name, service = "sales", operation = "totalHistory",
+          properties = List(Property("orderId", orderid, None),
+            Property("textus.runtime.command.execution-mode", "sync-direct-no-job", None)))
+        val app = _caller
+        val observer = ExecutionContext.withSecurityContext(app,
+          app.security.copy(capabilities = app.security.capabilities + Capability("event_view")))
+        val denied = ExecutionContext.create(SecurityContext.Privilege.Anonymous)
+
+        ComponentEventDomainConstruction.withDomains(Vector(domain)) {
+          _with_subsystem(car) { subsystem =>
+            subsystem.componentEventDomainStorageC(owner, install = true)(using observer).TAKE
+            subsystem.executeOperationResponseInContext(request(4100L, 7L), denied).toOption shouldBe None
+            val legacy = _change(orderid, 4100L, 7L, "legacyChangeWithEvent")
+            subsystem.executeOperationResponseInContext(legacy, observer) match {
+              case Consequence.Failure(conclusion) =>
+                conclusion.display should include("transaction-bound root resolution")
+              case _ => fail("legacy Aggregate path bypassed the component event writer")
+            }
+            subsystem.executeOperationResponseInContext(request(-1L, 7L), observer).toOption shouldBe None
+            val nested = subsystem.executeOperationResponseInContext(request(-2L, 7L, "nested"), observer)
+            nested match {
+              case Consequence.Failure(conclusion) =>
+                conclusion.display should include("can only use the supplied transaction root")
+              case _ => fail("nested datastore acquisition was accepted")
+            }
+            _stored(database, orderid, "revision") shouldBe (2900L, 7L)
+
+            val streamTables = Vector(domain.eventCollection, domain.deliveryIndexCollection,
+              domain.receiptCollection, domain.cursorCollection)
+            val before = _stream_count(database, streamTables)
+            val writeTargets = Vector(domain.eventCollection -> "INSERT", domain.deliveryIndexCollection -> "INSERT",
+              domain.cursorCollection -> "UPDATE", domain.receiptCollection -> "INSERT")
+            writeTargets.foreach { case (collection, operation) =>
+              withClue(s"$operation on ${collection.collectionName}: ") {
+                _with_abort_on_write(database, collection, operation) {
+                  subsystem.executeOperationResponseInContext(request(4100L, 7L), observer).toOption shouldBe None
+                  _stored(database, orderid, "revision") shouldBe (2900L, 7L)
+                  _stream_count(database, streamTables) shouldBe before
+                  subsystem.componentEventDomainStorageC(owner, install = false)(using observer).TAKE.lastSequence shouldBe 0L
+                }
+              }
+            }
+
+            val committed = subsystem.executeOperationResponseInContext(request(4100L, 7L), observer).TAKE
+            committed shouldBe OperationResponse.Json(Json.fromLong(8L))
+            subsystem.executeOperationResponseInContext(request(4100L, 7L), observer).TAKE shouldBe committed
+            subsystem.executeOperationResponseInContext(request(5000L, 7L), observer).toOption shouldBe None
+            subsystem.executeOperationResponseInContext(request(5000L, 6L, "stale"), observer).toOption shouldBe None
+            subsystem.executeOperationResponseInContext(request(4100L, 8L, "noop"), observer).TAKE shouldBe committed
+            _stored(database, orderid, "revision") shouldBe (4100L, 8L)
+            subsystem.executeOperationResponseInContext(history, app).toOption shouldBe None
+            val expected = OperationResponse.Json(Json.arr(Json.arr(Json.fromLong(1L),
+              Json.fromString(orderid), Json.fromString("8"))))
+            subsystem.executeOperationResponseInContext(history, observer).TAKE shouldBe expected
+          }
+          _with_subsystem(car) { reopened =>
+            reopened.componentEventDomainStorageC(owner, install = false)(using observer).TAKE.lastSequence shouldBe 1L
+            _stored(database, orderid, "revision") shouldBe (4100L, 8L)
+            val expected = OperationResponse.Json(Json.arr(Json.arr(Json.fromLong(1L),
+              Json.fromString(orderid), Json.fromString("8"))))
+            reopened.executeOperationResponseInContext(history, observer).TAKE shouldBe expected
+            reopened.executeOperationResponseInContext(request(5000L, 8L, "after-noop"), observer).TAKE shouldBe
+              OperationResponse.Json(Json.fromLong(9L))
+            reopened.executeOperationResponseInContext(request(4100L, 7L), observer).TAKE shouldBe
+              OperationResponse.Json(Json.fromLong(8L))
+            _stored(database, orderid, "revision") shouldBe (5000L, 9L)
+            reopened.componentEventDomainStorageC(owner, install = false)(using observer).TAKE.lastSequence shouldBe 2L
+          }
         }
       }
     }
@@ -221,13 +320,13 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
   private def _component(subsystem: Subsystem): Component =
     subsystem.components.find(_.componentId == _id).get
 
-  private def _change(orderid: String, total: Long, revision: Long): Request =
-    Request.of(component = _id.name, service = "sales", operation = "changeTotal", properties = List(
+  private def _change(orderid: String, total: Long, revision: Long, operation: String = "changeTotal", requestKey: Option[String] = None): Request =
+    Request.of(component = _id.name, service = "sales", operation = operation, properties = List(
       Property("orderId", orderid, None),
       Property("total", total.toString, None),
       Property("observedRevision", revision.toString, None),
       Property("textus.runtime.command.execution-mode", "sync-direct-no-job", None)
-    ))
+    ) ++ requestKey.toList.map(Property("requestKey", _, None)))
 
   private def _caller: ExecutionContext = {
     val base = ExecutionContext.create(SecurityContext.Privilege.User)
@@ -244,22 +343,20 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
   private def _table: String =
     "\"" + DataStore.CollectionId.EntityStore(_collection).collectionName + "\""
 
-  private def _revision_column: String =
-    "\"" + EntityRevisionRepresentation.Detached.storageFieldName + "\""
-
-  private def _seed_order(database: Path): String = {
+  private def _seed_order(database: Path,
+    revisionColumn: String = EntityRevisionRepresentation.Detached.storageFieldName): String = {
     val id = EntityIdFixtureBridge.fromParts("single", "global", _collection, entropy = "so001").value
     val permission = """{"owner":{"read":true,"write":true,"execute":true},"group":{"read":false,"write":false,"execute":false},"other":{"read":false,"write":false,"execute":false}}"""
     Using.resource(DriverManager.getConnection(s"jdbc:sqlite:$database")) { connection =>
       Using.resource(connection.createStatement()) { statement =>
         statement.execute(s"""CREATE TABLE ${_table} (
-          id TEXT PRIMARY KEY, number TEXT NOT NULL, total INTEGER NOT NULL, ${_revision_column} INTEGER NOT NULL,
+          id TEXT PRIMARY KEY, number TEXT NOT NULL, total INTEGER NOT NULL, "${revisionColumn}" INTEGER NOT NULL,
           deletedAt TEXT, deleted_at TEXT, deleted_by TEXT, aliveness TEXT, owner_id TEXT, group_id TEXT,
           privilege_id TEXT, permission TEXT, created_at TEXT, created_by TEXT, updated_at TEXT, updated_by TEXT,
           short_id TEXT, name TEXT, stage TEXT, post_status TEXT, trace_id TEXT, correlation_id TEXT)""")
       }
       Using.resource(connection.prepareStatement(s"""INSERT INTO ${_table}
-        (id, number, total, ${_revision_column}, aliveness, owner_id, permission, created_by, post_status)
+        (id, number, total, "${revisionColumn}", aliveness, owner_id, permission, created_by, post_status)
         VALUES (?, 'SO-001', 2900, 7, 'alive', 'alice', ?, 'alice', 'published')""")) { statement =>
         statement.setString(1, id)
         statement.setString(2, permission)
@@ -269,14 +366,38 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
     id
   }
 
-  private def _stored(database: Path, id: String): (Long, Long) =
+  private def _stored(database: Path, id: String,
+    revisionColumn: String = EntityRevisionRepresentation.Detached.storageFieldName): (Long, Long) =
     Using.resource(DriverManager.getConnection(s"jdbc:sqlite:$database")) { connection =>
       Using.resource(connection.prepareStatement(
-        s"SELECT total, ${_revision_column} FROM ${_table} WHERE id = ?")) { statement =>
+        s"""SELECT total, "${revisionColumn}" FROM ${_table} WHERE id = ?""")) { statement =>
         statement.setString(1, id)
         Using.resource(statement.executeQuery()) { rows =>
           rows.next() shouldBe true
           (rows.getLong(1), rows.getLong(2))
+        }
+      }
+    }
+
+  private def _with_abort_on_write[A](
+    database: Path, collection: DataStore.CollectionId, operation: String
+  )(run: => A): A =
+    Using.resource(DriverManager.getConnection(s"jdbc:sqlite:$database")) { connection =>
+      Using.resource(connection.createStatement()) { statement =>
+        statement.execute(s"""CREATE TRIGGER fixture_abort BEFORE $operation ON "${collection.collectionName}"
+          BEGIN SELECT RAISE(ABORT, 'fixture rollback'); END""")
+        try run finally statement.execute("DROP TRIGGER fixture_abort")
+      }
+    }
+
+  private def _stream_count(database: Path, collections: Vector[DataStore.CollectionId]): Vector[Long] =
+    Using.resource(DriverManager.getConnection(s"jdbc:sqlite:$database")) { connection =>
+      Using.resource(connection.createStatement()) { statement =>
+        collections.map { collection =>
+          Using.resource(statement.executeQuery(s"""SELECT COUNT(*) FROM "${collection.collectionName}"""")) { rows =>
+            rows.next() shouldBe true
+            rows.getLong(1)
+          }
         }
       }
     }
@@ -343,7 +464,8 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
           "version" -> Json.fromString("0.1.0")
         ),
         "extensions" -> Json.obj("fixture" -> Json.fromString("packaged")),
-        "config" -> Json.obj("fixture.limit" -> Json.fromString("17")),
+        "config" -> Json.obj("fixture.limit" -> Json.fromString("17"),
+          "fixture.embedded" -> Json.fromString(entity.get("revisionRepresentation").flatMap(_.asString).contains("embedded").toString)),
         "entities" -> Json.arr(entities)
       ).noSpaces)
       val car = root.resolve("packaged-entity-fixture.car")

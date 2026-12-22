@@ -645,6 +645,63 @@ abstract class Component() extends Component.Core.Holder {
   def eventSubscriptionDefinitions: Vector[CmlSubscriptionDefinition] = Vector.empty
   def eventReceptionRuleDefinitions: Vector[EventReceptionRule] = Vector.empty
   def workflowDefinitions: Vector[WorkflowDefinition] = Vector.empty
+  private var _component_aggregate_events = Option.empty[(
+    Vector[AggregateDefinition], Vector[CmlEventDefinition]
+  )]
+
+  private[component] final def _capture_component_aggregate_events(): Unit = {
+    val packaged = _artifact_metadata.exists(m =>
+      (m.sourceType == "car" || m.sourceType == "sar+car") && m.archivePath.nonEmpty &&
+        m.componentId.contains(componentId))
+    val local = (Vector(getClass) ++ factoryOption.toVector.map(_.getClass)).exists { klass =>
+      klass.getClassLoader match {
+        case loader: ComponentLocalFirstClassLoader =>
+          Option(klass.getProtectionDomain).flatMap(x => Option(x.getCodeSource)).map(_.getLocation)
+            .exists(origin => loader.getURLs.headOption.contains(origin) &&
+              origin.getProtocol == "file" && origin.getPath.endsWith(".jar"))
+        case _ => false
+      }
+    }
+    if (packaged && local && _component_aggregate_events.isEmpty)
+      _component_aggregate_events = Some(aggregateDefinitions -> eventReceptionDefinitions)
+  }
+
+  private[cncf] final def _requires_component_event_writer(
+    root: org.simplemodeling.model.datatype.EntityCollectionId, command: String
+  ): Boolean =
+    _component_aggregate_events.exists { case (aggregates, _) =>
+      aggregates.exists(d => d.commands.exists(c => c.name == command && c.events.nonEmpty) &&
+        entitySpace.entityCollectionsByName(d.entityName).exists(_.descriptor.collectionId == root))
+    }
+
+  private[cncf] final def _declared_component_aggregate_events_c(
+    aggregate: String,
+    command: String,
+    root: org.simplemodeling.model.datatype.EntityCollectionId
+  ): Consequence[Vector[String]] =
+    _component_aggregate_events match {
+      case Some((aggregates, events)) =>
+        aggregates.filter(_.name == aggregate) match {
+          case Vector(definition) if definition.members.isEmpty &&
+              entitySpace.entityCollectionsByName(definition.entityName).map(_.descriptor.collectionId) == Vector(root) =>
+            definition.commands.filter(_.name == command) match {
+              case Vector(selected) if selected.events.nonEmpty &&
+                  selected.events.distinct.size == selected.events.size &&
+                  selected.events.forall(name => events.filter(_.name == name) match {
+                    case Vector(event) =>
+                      event.category == org.goldenport.cncf.event.CmlEventCategory.ActionEvent &&
+                        event.kind.contains("updated")
+                    case _ => false
+                  }) =>
+                Consequence.success(selected.events)
+              case _ => Consequence.configurationInvalid("Aggregate command requires unambiguous packaged update events")
+            }
+          case _ =>
+            Consequence.configurationInvalid("Component event command requires one packaged aggregate backed by a single root")
+        }
+      case None => Consequence.configurationInvalid("Component event command requires the admitted CAR")
+    }
+
   def aggregateDefinitions: Vector[AggregateDefinition] = Vector.empty
   def viewDefinitions: Vector[ViewDefinition] = Vector.empty
   def relationshipDefinitions: Vector[CmlEntityRelationshipDefinition] = Vector.empty

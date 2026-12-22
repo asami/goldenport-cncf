@@ -132,6 +132,11 @@ object ContentBodyStoragePolicy {
         )
     }
 
+  private[cncf] def admitComponentAggregateRootC(record: Record): Consequence[Unit] =
+    if (_content(record).isDefined || _is_set_null(record, "content") || _has_overflow_reference(record))
+      Consequence.configurationInvalid("Component Aggregate command does not admit external content effects")
+    else Consequence.unit
+
   def deleteOverflow(
     id: EntityId
   )(using ctx: ExecutionContext): Consequence[Unit] =
