@@ -9,6 +9,7 @@ import com.zaxxer.hikari.{HikariConfig, HikariDataSource}
 import org.goldenport.{Conclusion, Consequence}
 import org.goldenport.record.{Field, Record}
 import org.goldenport.cncf.context.ExecutionContext
+import org.goldenport.cncf.component.ComponentEventDomain
 import org.goldenport.cncf.event.{EventCursorRecordV1, EventHistoryCorrelation, EventStorePersistenceDeclaration, ManagedEventHistory}
 import org.goldenport.cncf.datastore.{
   DataStore,
@@ -156,6 +157,7 @@ class SqlDataStore(
         // that happen to exist from an earlier empty schema installation.
         _ <- schemas.foldLeft(Consequence.unit) { case (previous, (collection, columns)) =>
           previous.flatMap(_ => _validate_event_storage_schema(connection, collection, columns))
+            .flatMap(_ => _require_empty_event_storage(connection, collection))
         }
         _ <- schemas.foldLeft(Consequence.unit) { case (previous, (collection, columns)) =>
           previous.flatMap(_ => _managed_borrow_admission.get.apply()).flatMap(_ => _table_exists(connection, collection).flatMap {
@@ -180,13 +182,89 @@ class SqlDataStore(
     }
 
   private def _event_storage_schemas(declaration: EventStorePersistenceDeclaration):
+      Vector[(CollectionId, Vector[(String, Any)])] =
+    _event_storage_schemas(declaration.cursorCollection, declaration.eventCollection, declaration.deliveryIndexCollection)
+
+  private def _event_storage_schemas(cursor: CollectionId, event: CollectionId, index: CollectionId):
       Vector[(CollectionId, Vector[(String, Any)])] = Vector(
-    declaration.cursorCollection -> Vector("cursor_schema" -> "", "revision" -> 0L, "last_sequence" -> ""),
-    declaration.eventCollection -> Vector("event_json" -> "", EventHistoryCorrelation.namespaceField -> "",
+    cursor -> Vector("cursor_schema" -> "", "revision" -> 0L, "last_sequence" -> ""),
+    event -> Vector("event_json" -> "", EventHistoryCorrelation.namespaceField -> "",
       EventHistoryCorrelation.keyField -> "", EventHistoryCorrelation.nameField -> "",
       EventHistoryCorrelation.sequenceField -> 0L),
-    declaration.deliveryIndexCollection -> Vector("index_schema" -> "", "lookup_key" -> "",
+    index -> Vector("index_schema" -> "", "lookup_key" -> "",
       "event_reference" -> "", "sequence" -> "", "event_body_digest" -> ""))
+
+  private val _component_domain_metadata_id = DataStore.StringEntryId("__cncf_domain_metadata_v1")
+  private val _component_domain_cursor_id = DataStore.StringEntryId("global")
+
+  private def _component_domain_schemas(domain: ComponentEventDomain): Vector[(CollectionId, Vector[(String, Any)])] =
+    _event_storage_schemas(domain.cursorCollection, domain.eventCollection, domain.deliveryIndexCollection) :+
+      (domain.receiptCollection -> Vector("owner_key" -> "", "epoch" -> "", "receipt_json" -> ""))
+
+  /** Installs isolated domain infrastructure only; it grants no mutation capability. */
+  private[cncf] def installComponentEventDomainC(domain: ComponentEventDomain)(using ExecutionContext): Consequence[EventCursorRecordV1] =
+    if (domain == null || dialect.name != SqliteDialectDriver.name ||
+        _managed_borrow_resource.isEmpty || _managed_borrow_admission.isEmpty)
+      Consequence.configurationInvalid("Component domain installation requires borrowed managed SQLite")
+    else _with_conditional_transition { connection =>
+      val schemas = _component_domain_schemas(domain)
+      for {
+        _ <- _managed_borrow_admission.get.apply()
+        _ <- schemas.foldLeft(Consequence.unit) { case (previous, (collection, columns)) =>
+          previous.flatMap(_ => _validate_event_storage_schema(connection, collection, columns))
+            .flatMap(_ => _require_empty_event_storage(connection, collection))
+        }
+        _ <- schemas.foldLeft(Consequence.unit) { case (previous, (collection, columns)) =>
+          previous.flatMap(_ => _managed_borrow_admission.get.apply()).flatMap(_ => _table_exists(connection, collection)).flatMap {
+            case true => Consequence.unit
+            case false => _create_table(connection, collection, columns)
+          }
+        }
+        _ <- _insert(connection, domain.cursorCollection, _component_domain_cursor_id,
+          _record_columns(EventCursorRecordV1.initial.toRecord))
+        _ <- _insert(connection, domain.receiptCollection, _component_domain_metadata_id,
+          Vector("owner_key" -> domain.owner.canonicalKey, "epoch" -> domain.epoch, "receipt_json" -> ""))
+        cursor <- _verify_component_domain(connection, domain)
+        _ <- if (cursor.revision == 1L && cursor.lastSequence == 0L) Consequence.unit
+          else Consequence.stateConflict("Component domain initial cursor differs from initial state")
+        _ <- _managed_borrow_admission.get.apply()
+      } yield cursor
+    }
+
+  /** Read-only verification of retained infrastructure; missing tables never create storage. */
+  private[cncf] def reopenComponentEventDomainC(domain: ComponentEventDomain)(using ExecutionContext): Consequence[EventCursorRecordV1] =
+    if (domain == null || dialect.name != SqliteDialectDriver.name ||
+        _managed_borrow_resource.isEmpty || _managed_borrow_admission.isEmpty)
+      Consequence.configurationInvalid("Component domain reopen requires borrowed managed SQLite")
+    else _with_conditional_transition { connection =>
+      for {
+        _ <- _managed_borrow_admission.get.apply()
+        cursor <- _verify_component_domain(connection, domain)
+        _ <- _managed_borrow_admission.get.apply()
+      } yield cursor
+    }
+
+  private def _verify_component_domain(connection: Connection, domain: ComponentEventDomain): Consequence[EventCursorRecordV1] = for {
+    _ <- _component_domain_schemas(domain).foldLeft(Consequence.unit) { case (previous, (collection, columns)) =>
+      previous.flatMap(_ => _table_exists(connection, collection)).flatMap {
+        case true => _validate_event_storage_schema(connection, collection, columns)
+        case false => Consequence.stateConflict("Component domain infrastructure table is missing")
+      }
+    }
+    metadata <- _select(connection, domain.receiptCollection, _component_domain_metadata_id)
+    _ <- metadata match {
+      case Some(record) if record.getString("id").contains(_component_domain_metadata_id.print) &&
+          record.getString("owner_key").contains(domain.owner.canonicalKey) &&
+          record.getString("epoch").contains(domain.epoch) && record.getString("receipt_json").contains("") => Consequence.unit
+      case _ => Consequence.stateConflict("Component domain metadata is missing or differs from owner and epoch")
+    }
+    physical <- _select(connection, domain.cursorCollection, _component_domain_cursor_id)
+    cursor <- physical match {
+      case Some(record) if record.getString("id").contains(_component_domain_cursor_id.print) =>
+        EventCursorRecordV1.decodeC(Record(record.fields.filterNot(_.key == "id")))
+      case _ => Consequence.stateConflict("Component domain cursor is missing or has the wrong identity")
+    }
+  } yield cursor
 
   /** Type witnesses are schema descriptions only, never inserted sample data.
     * Reuse requires the exact columns/affinities and text primary key; no ALTER.
@@ -224,6 +302,16 @@ class SqlDataStore(
           if (nullable && actual.sortBy(_._1) == expected.sortBy(_._1)) Consequence.unit
           else Consequence.configurationInvalid("EventStore existing infrastructure schema is incompatible")
         }
+      } yield ()
+    }
+
+  /** First-install policy is separate from schema compatibility: retained rows
+    * are expected on reopen, but must never be silently reset on installation.
+    */
+  private def _require_empty_event_storage(connection: Connection, collection: CollectionId): Consequence[Unit] =
+    _table_exists(connection, collection).flatMap {
+      case false => Consequence.unit
+      case true => for {
         empty <- Consequence {
           val statement = connection.createStatement()
           try {

@@ -2,12 +2,15 @@ package org.goldenport.cncf.subsystem
 
 import java.nio.file.{Files, Path}
 import org.goldenport.Consequence
-import org.goldenport.cncf.component.ComponentId
+import org.goldenport.cncf.component.{ComponentEventDomain, ComponentId, ComponentInstanceId}
+import org.goldenport.cncf.entity.{EntityRevisionBinding, EntityRevisionRepresentation}
 import org.goldenport.cncf.context.ExecutionContext
 import org.goldenport.cncf.datastore.*
 import org.goldenport.cncf.event.*
 import org.goldenport.cncf.testutil.TestComponentFactory
 import org.goldenport.cncf.workflow.{WorkflowCursorEventProposal, WorkflowEventSelection, WorkflowPreparedMultiGuardTransition, WorkflowSelectedEventRecords}
+import org.goldenport.cncf.validation.ValidationDeclarationProvider
+import org.goldenport.cncf.validation.annotation.ValidationSpecification
 import org.goldenport.configuration.{Configuration, ConfigurationTrace, ConfigurationValue, ResolvedConfiguration}
 import org.goldenport.record.Record
 import org.goldenport.observation.Descriptor
@@ -22,6 +25,16 @@ import org.simplemodeling.model.datatype.{EntityCollectionId, EntityRevision}
  * @since   Oct. 3, 2026
  * @version Oct. 12, 2026
  */
+final class EventStorePersistenceHostAdmission extends ValidationDeclarationProvider {
+  import org.goldenport.cncf.validation.ValidationMetadataV1.*
+  def declaration: Declaration = Declaration(
+    purposes = Some(Set(Purpose.ADMISSION, Purpose.FOCUSED, Purpose.FULL)),
+    features = Set(FeatureReference("component:goldenport-cncf", "event-store-persistence-host")),
+    durationClass = Some(DurationClass.NORMAL)
+  )
+}
+
+@ValidationSpecification(declaration = classOf[EventStorePersistenceHostAdmission])
 final class EventStorePersistenceHostSpec extends AnyWordSpec with Matchers with GivenWhenThen {
   private given context: ExecutionContext = ExecutionContext.create()
   private val owner = ComponentId("org.goldenport.cncf.test.SelectedEventWorkflow")
@@ -134,6 +147,78 @@ final class EventStorePersistenceHostSpec extends AnyWordSpec with Matchers with
   }
 
   "Subsystem selected-event storage admission" should {
+    "install and reopen isolated component domain infrastructure on managed SQLite" in {
+      val file = path
+      val instance = ComponentInstanceId("test.example.Domain", "domain-owner")
+      def domain(who: ComponentInstanceId, epoch: String) =
+        take(ComponentEventDomain.createC(who, "application", epoch,
+          Vector(ComponentEventDomain.Root(collection("domain_root"),
+            EntityRevisionBinding(EntityRevisionRepresentation.Embedded))),
+          collection("domain_cursor"), collection("domain_event"),
+          collection("domain_index"), collection("domain_receipt")))
+      val selected = domain(instance, "epoch-1")
+      val plan = take(SubsystemStoragePlan.createC(selectedPolicy, declaration, None, Vector(selected)))
+      def withProvider[A](subsystem: Subsystem)(f: org.goldenport.cncf.datastore.sql.SqlDataStore => A): A = {
+        val request = ComponentDataStore.Request.forComponent(instance.componentId, "application")
+        take(subsystem._with_managed_datastore_lease_c { _ =>
+          subsystem.resolveManagedComponentDataStoreC(environment(subsystem), request).flatMap {
+            case sql: org.goldenport.cncf.datastore.sql.SqlDataStore =>
+              sql.managedMultiGuardVerifiedViewC().map(f)
+            case _ => Consequence.configurationInvalid("fixture requires SQLite")
+          }
+        })
+      }
+      plan.withConstruction {
+        TestComponentFactory.withEmptySubsystem(configuration = sharedConfig(file)) { subsystem =>
+          withProvider(subsystem) { sql =>
+            take(sql.installComponentEventDomainC(selected)).lastSequence shouldBe 0L
+            sql.installComponentEventDomainC(selected).toOption shouldBe None
+            take(sql.reopenComponentEventDomainC(selected)).revision shouldBe 1L
+            sql.reopenComponentEventDomainC(domain(instance, "epoch-2")).toOption shouldBe None
+            sql.reopenComponentEventDomainC(domain(ComponentInstanceId("test.example.Domain", "other"), "epoch-1")).toOption shouldBe None
+            sql.load(cursorCollection, declaration.cursorEntryId).toOption.flatten shouldBe None
+          }
+        }
+      }
+      plan.withConstruction {
+        TestComponentFactory.withEmptySubsystem(configuration = sharedConfig(file)) { subsystem =>
+          withProvider(subsystem) { sql =>
+            take(sql.reopenComponentEventDomainC(selected)).lastSequence shouldBe 0L
+            sql.installComponentEventDomainC(selected).toOption shouldBe None
+          }
+        }
+      }
+    }
+
+    "capture distinct component domain declarations without conferring stream authority" in {
+      def domain(instance: String, prefix: String, cursor: DataStore.CollectionId) =
+        take(ComponentEventDomain.createC(ComponentInstanceId("test.example.Domain", instance), "application", "epoch-1",
+          Vector(ComponentEventDomain.Root(collection(prefix + "_root"),
+            EntityRevisionBinding(EntityRevisionRepresentation.Embedded))), cursor,
+          collection(prefix + "_event"), collection(prefix + "_index"), collection(prefix + "_receipt")))
+      val first = domain("one", "one", collection("one_cursor"))
+      val second = domain("two", "two", collection("two_cursor"))
+      val plan = take(SubsystemStoragePlan.createC(selectedPolicy, declaration, None, Vector(first, second)))
+      ComponentEventDomainConstruction.current shouldBe empty
+      plan.withConstruction {
+        ComponentEventDomainConstruction.current shouldBe Vector(first, second)
+        TestComponentFactory.withEmptySubsystem(configuration = sharedConfig(path)) { subsystem =>
+          subsystem.componentEventDomains shouldBe Vector(first, second)
+          subsystem.systemNode.managedDataStoreCount shouldBe 0
+        }
+      }
+      ComponentEventDomainConstruction.current shouldBe empty
+      val legacyAlias = domain("three", "three", collection("cursor"))
+      SubsystemStoragePlan.createC(selectedPolicy, declaration, None, Vector(legacyAlias)).toOption shouldBe None
+      val domainAlias = domain("four", "four", collection("one_cursor"))
+      SubsystemStoragePlan.createC(selectedPolicy, declaration, None, Vector(first, domainAlias)).toOption shouldBe None
+      SubsystemStoragePlan.createC(selectedPolicy, declaration, None, Vector(first, first)).toOption shouldBe None
+      intercept[IllegalStateException] {
+        plan.withConstruction { throw new IllegalStateException("injected") }
+      }
+      ComponentEventDomainConstruction.current shouldBe empty
+    }
+
     "keep declared storage separate from selection and open no resource during pure prepare" in {
       Given("declared storage and a policy selecting progress events as transient")
       val file = path

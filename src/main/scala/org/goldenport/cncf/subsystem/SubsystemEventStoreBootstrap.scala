@@ -1,6 +1,7 @@
 package org.goldenport.cncf.subsystem
 
 import org.goldenport.Consequence
+import org.goldenport.cncf.component.ComponentEventDomain
 import org.goldenport.cncf.cli.RunMode
 import org.goldenport.cncf.context.{ExecutionContext, ScopeContext}
 import org.goldenport.cncf.datastore.{ComponentDataStore, ComponentRecordStorageDeclaration}
@@ -33,6 +34,15 @@ final class SubsystemEventStoreBootstrap private (
     subsystem.initializeEventCursorC(ComponentDataStore.Environment(
       context.runtime.resolvedParameters, Some(subsystem.configuration)))
 
+  /** Infrastructure only; no event-writing capability is returned. */
+  def initializeComponentDomainC(owner: org.goldenport.cncf.component.ComponentInstanceId)
+    (using context: ExecutionContext): Consequence[EventCursorRecordV1] =
+    subsystem.componentEventDomainStorageC(owner, install = true)
+
+  def reopenComponentDomainC(owner: org.goldenport.cncf.component.ComponentInstanceId)
+    (using context: ExecutionContext): Consequence[EventCursorRecordV1] =
+    subsystem.componentEventDomainStorageC(owner, install = false)
+
   /** Logical cleanup always runs; only a node created by this host is closed.
     * A node supplied by the enclosing runtime retains its original owner.
     */
@@ -42,6 +52,15 @@ final class SubsystemEventStoreBootstrap private (
 }
 
 object SubsystemEventStoreBootstrap {
+  /** Captures declarations only; no stream capability is issued by construction. */
+  def createC(
+    policy: EventPersistencePolicy, declaration: EventStorePersistenceDeclaration,
+    scope: ScopeContext, configuration: ResolvedConfiguration,
+    mode: Option[RunMode], aliases: AliasResolver,
+    recordStorage: Option[ComponentRecordStorageDeclaration], domains: Vector[ComponentEventDomain]
+  ): Consequence[SubsystemEventStoreBootstrap] =
+    _createC(policy, declaration, scope, configuration, mode, aliases, recordStorage, domains)
+
   /** Explicit host-owned record authority; preserves the original createC ABI.
     * Capture is pure and never performs first installation or actor admission.
     */
@@ -71,12 +90,13 @@ object SubsystemEventStoreBootstrap {
     policy: EventPersistencePolicy, declaration: EventStorePersistenceDeclaration,
     scope: ScopeContext, configuration: ResolvedConfiguration,
     mode: Option[RunMode], aliases: AliasResolver,
-    records: Option[ComponentRecordStorageDeclaration]
+    records: Option[ComponentRecordStorageDeclaration],
+    domains: Vector[ComponentEventDomain] = Vector.empty
   ): Consequence[SubsystemEventStoreBootstrap] =
     if (policy == null || declaration == null || scope == null || configuration == null ||
         mode == null || aliases == null)
       Consequence.configurationInvalid("EventStore host bootstrap requires policy, declaration and canonical host inputs")
-    else SubsystemStoragePlan.createC(policy, declaration, records).flatMap { plan =>
+    else SubsystemStoragePlan.createC(policy, declaration, records, domains).flatMap { plan =>
       Consequence {
         val ownsNode = SystemNodeConstruction.current.isEmpty
         plan.withConstruction {

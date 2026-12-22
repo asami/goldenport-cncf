@@ -150,6 +150,7 @@ final class Subsystem(
   private val _event_store: EventStore = EventStoreConstruction.current.getOrElse(EventStore.inMemory)
   private val _event_store_persistence_declaration = EventStorePersistenceConstruction.current
   private val _component_record_storage_declaration = ComponentRecordStorageConstruction.current
+  private[cncf] val componentEventDomains = ComponentEventDomainConstruction.current
   private val _component_record_reserved_collections =
     _event_store_persistence_declaration.toVector.flatMap(d =>
       Vector(d.cursorCollection, d.eventCollection, d.deliveryIndexCollection) ++
@@ -1003,6 +1004,47 @@ final class Subsystem(
         sql._initialize_event_storage_c(declaration)
       case _ => Consequence.configurationInvalid("EventStore installation requires borrowed managed SQLite")
     }}
+
+  /** Captured domain declarations authorize infrastructure setup only. Runtime
+    * mutation must separately verify the action's scoped provider identity.
+    */
+  private[cncf] def componentEventDomainStorageC(
+    owner: org.goldenport.cncf.component.ComponentInstanceId,
+    install: Boolean
+  )(using context: org.goldenport.cncf.context.ExecutionContext):
+      Consequence[org.goldenport.cncf.event.EventCursorRecordV1] = {
+    val domains = componentEventDomains.filter(_.owner == owner)
+    val owners = components.filter(_.core.instanceId == owner)
+    if (owner == null || domains.size != 1 || owners.size != 1)
+      Consequence.configurationInvalid("Component domain requires one captured declaration and one registered instance")
+    else {
+      val domain = domains.head
+      val component = owners.head
+      val bindings = domain.roots.map { root => root.collection match {
+        case org.goldenport.cncf.datastore.DataStore.CollectionId.EntityStore(id) =>
+          component.entitySpace.entityOption(id).flatMap(_.descriptor.revisionBinding).map(root.collection -> _)
+        case _ => None
+      }}
+      if (bindings.exists(_.isEmpty))
+        Consequence.configurationInvalid("Component domain root is not registered with a revision binding")
+      else domain.admitC(component.core.instanceId, bindings.flatten.toMap).flatMap { _ =>
+        val environment = org.goldenport.cncf.datastore.ComponentDataStore.componentEnvironment(
+          Some(component), context.runtime.resolvedParameters)
+        val request = org.goldenport.cncf.datastore.ComponentDataStore.Request.forComponent(
+          owner.componentId, domain.storeName)
+        _with_managed_datastore_lease_c { _ =>
+          resolveManagedComponentDataStoreC(environment, request).flatMap {
+            case sql: org.goldenport.cncf.datastore.sql.SqlDataStore =>
+              sql.managedMultiGuardVerifiedViewC().flatMap { verified =>
+                if (install) verified.installComponentEventDomainC(domain)
+                else verified.reopenComponentEventDomainC(domain)
+              }
+            case _ => Consequence.configurationInvalid("Component domain requires borrowed managed SQLite")
+          }
+        }
+      }
+    }
+  }
 
   /** Explicit trusted bootstrap only. Duplicate Create fails; never reset/upsert. */
   private[cncf] def initializeEventCursorC(
