@@ -1,11 +1,13 @@
 # Phase 126 checklist — Component Data Integration Foundation
 
-status=planned
+status=in-progress
 
-This is the progress record for [Phase 126](phase-126.md). Use the
+This lists the acceptance criteria for [Phase 126](phase-126.md). Use the
 [design journal](../journal/2026/12/2026-12-22-phase-126-component-data-integration-design.md)
-and the Phase oracle for expected behavior. Check each item only after its
-evidence is accepted. The first open Step is the resume point.
+and the Phase oracle for expected behavior. The sm-workflow Session is the
+source for accepted results and the resume point. It has accepted the Steps
+through P126-02-query and issued the P126-03-store design. The checklist items
+below retain the criteria bound to each Step.
 
 ## P126-01 — Qualify the contracts
 
@@ -29,6 +31,22 @@ evidence is accepted. The first open Step is the resume point.
 - [ ] P126-02.b: Reject stale revision, missing line, denied actor, quantity 0 or 100 and arithmetic overflow. Assert no committed change or event and no automatic command replay.
 - [ ] P126-02.c: Check typed list and detail Display, stable row keys, localized labels and direct business action against the selected ABI. Exercise pending then refresh and verify unchanged v1 behavior.
 - [ ] P126-02.d: Publish a local fixture, descriptor version, support matrix, limitations and reproducible results in docs/spec/sales-order-projection-handoff.md for Cozy P98-03 and Toolchain Runner P2-00. Separate simulated input from generated evidence.
+
+## P126-02-display — Discover and authorize Display v2 providers
+
+- [ ] P126-02-display: Specify the generic v2 provider interface, metadata and ABI versions. Load a packaged CNCF fixture through ordinary CAR bootstrap and verify provider registration without direct injection or SalesOrder-specific runtime branches.
+- [ ] P126-02-display.b: Resolve both Summary and Detail through authorized typed Queries. Verify SO-001 identity, totals, ordered detail keys and revision against P126-02. Verify neither read mutates state or dispatches the quantity command.
+- [ ] P126-02-display.c: Deny missing grants, unauthorized operations, projections, fields and rows without exposing protected data. Recheck authorization after a principal change.
+- [ ] P126-02-display.d: Reject missing, duplicate, incompatible or wrongly typed v2 bindings with diagnostics. Verify no v1 downgrade and run the unchanged v1 fixture. Record focused tests, compile, test-admission and independent review.
+- [ ] P126-02-display.e: Update the SalesOrder handoff, publish CNCF 0.5.8-SNAPSHOT locally and verify the installed JAR discovers the provider. Give Cozy P98-03 the source commit, coordinates, path, binding example and test evidence. Keep generated-CAR acceptance with Cozy.
+
+## P126-02-query — Connect Display v2 to authorized Entity Queries
+
+- [ ] P126-02-query: Evaluate the existing Query, Entity search and Entity snapshot boundaries. Specify caller context, authorization, authorized enumeration and single-ID retrieval, same-snapshot revision, types, failure behavior and CAR registration. Share the contract and example with Cozy before implementation completes.
+- [ ] P126-02-query.b: Load a CNCF-owned CAR normally and read persisted SO-001 as Summary and Detail. Verify two ordered lines and ¥2,900 with the same resource identity and revision.
+- [ ] P126-02-query.c: Change line 1 quantity from 2 to 3 exactly once. Independently refetch the two read models. Verify ¥4,100, the same new revision and two ordered lines. Exercise the actual persistent Entity path.
+- [ ] P126-02-query.d: Refuse unauthorized list and detail reads without protected data. Preserve v1 and existing v2 cursor-provider behavior. Retain focused, compile, test-admission and independent review evidence.
+- [ ] P126-02-query.e: Update the handoff and locally commit and publish CNCF 0.5.8-SNAPSHOT. Exercise the packaged fixture with the installed JAR and notify Cozy with source commit, coordinates, JAR path and verification evidence.
 
 ## P126-03-store — Prove atomic persistence and stream ownership
 

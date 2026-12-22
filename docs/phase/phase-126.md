@@ -1,8 +1,8 @@
 # Phase 126 — Component Data Integration Foundation (Document / Data Product)
 
-status=planned
+status=in-progress
 planned_at=2026-12-19
-execution_started=false
+execution_started=true
 owner=CNCF
 checklist=[Phase 126 checklist](phase-126-checklist.md)
 
@@ -18,8 +18,7 @@ Read the [proposal, especially section 9](../notes/component-data-integration-fo
 [original rationale](../journal/2026/12/2026-12-19-component-data-integration-foundation.md)
 and [design decisions and protocols](../journal/2026/12/2026-12-22-phase-126-component-data-integration-design.md).
 P126-01 qualifies those decisions and publishes the normative design and
-specification. Record any departures with evidence. Planning leaves existing
-priorities unchanged. No Session has started.
+specification. Record any departures with evidence. Preserve accepted work when adopting a revised plan.
 
 ## SalesOrder acceptance oracle
 
@@ -44,8 +43,10 @@ the new revision before showing success. Refresh a pending View within a
 bound. Resolve an uncertain outcome by reading state. Never replay the
 Command automatically, expose line CRUD or recalculate totals in the client.
 
-P126-02 supplies the CNCF portion of the third demonstration. Use a local
-producer fixture to avoid a circular dependency on Cozy P98-03. Cozy and
+P126-02 qualifies the typed Scala projection. P126-02-display supplies the
+Component discovery path for Cozy P98-03. P126-02-query supplies the
+authorized Entity Query path and same-snapshot revision contract. Use a CNCF-owned CAR fixture to
+avoid a circular dependency on Cozy generation. Cozy and
 simplemodeling-lib supply CML generation and typed bindings. Flutter owns
 rendering and input. Toolchain Runner P2-00 selects compatible releases and
 the demonstration requires real browser re-query. P126-03 through P126-06
@@ -56,6 +57,21 @@ remain mandatory for this Phase and do not gate that demonstration.
 - **P126-01 and P126-02.** Reuse [Phase 96](phase-96.md), Cozy Phase 74
   semantics and PresentationContext. Compare [ABI candidates](../notes/display-model-abi-v2-candidates.md).
   Qualify the shared schema and access checks before exposing projections.
+- **P126-02-display.** After P126-02 and before P126-03-store, define a
+  reusable Display v2 provider contract for normal Component bootstrap.
+  Discover and register the provider from CAR metadata, validate the v2 ABI
+  and resolve one typed binding per declared Summary and Detail Query.
+  Apply current service, operation, projection, field and row authorization
+  before exposing data. Discovery grants no access. Keep the v1 route intact.
+  Reject unsupported or ambiguous v2 declarations without a silent downgrade.
+  Keep SalesOrder business logic in the fixture.
+- **P126-02-query.** After P126-02-display and before P126-03-store, connect
+  the registered provider to component-owned, read-only Query operations with
+  the original caller's runtime context and authorization. Use authorized
+  Entity enumeration and single-ID lookup. Keep the identity and revision
+  from the same persisted snapshot as each projected row. Share the typed
+  interface and registration example with Cozy before implementation completes.
+  Prove the persisted SO-001 round trip inside an ordinary CNCF-owned test CAR.
 - **P126-03.** Qualify transactional persistence first. Issued facts are
   immutable records of observations. Entity remains authoritative.
   [Phase 119](phase-119.md) owns layout, report generation and printing.
@@ -69,13 +85,27 @@ remain mandatory for this Phase and do not gate that demonstration.
   `textus-olap` own analytical storage, SCD2, cubes, aggregation and exports.
   Domain specialists define metrics, dashboards and report formats.
 
+## Display v2 handoff to Cozy P98-03
+
+Load a packaged test CAR through the ordinary Component factory. Verify the
+persisted SO-001 list and detail, one quantity change and two independent
+refetches, including access denial and same-snapshot revisions.
+Direct Scala calls or manual provider registration cannot establish discovery.
+Update the [handoff](../spec/sales-order-projection-handoff.md) with the
+provider interface, registration metadata, supported versions, query bindings,
+negative cases and reproducible results. After validation and independent
+review, publish the corrected CNCF `0.5.8-SNAPSHOT` locally and verify discovery
+using the installed JAR. Send Cozy the coordinates, resolved path, source commit
+and evidence. Cozy verifies its own generated CAR in P98-03. This handoff
+requires no public release or browser run.
+
 ## Execution and evidence
 
 Use the repository identity `goldenport-cncf` and the paired repository paths
 `docs/phase/phase-126.md` and `docs/phase/phase-126-checklist.md` as the
-Goal Phase document source. Select revision 1 when admitted. Start at P126-01.
-The six original IDs mark milestones. Preceding suffixed Steps supply their
-prerequisites. Resume from the first incomplete dependency in the same Session.
+Goal Phase document source. Revision 3 is adopted in the existing sm-workflow
+Session. The accepted prefix runs through P126-02-query. Resume at
+P126-03-store using the Session's retained Step results.
 
 For each Step record the changed paths, fixture and backend, expected and
 observed results and evidence location against each bound item. For P126-01
@@ -93,7 +123,7 @@ falls outside ownership, revise the plan before expanding scope.
   "schemaVersion": "sm-workflow.phase-plan.v1",
   "plan": {
     "identity": "goldenport-cncf-phase-126",
-    "revision": "1",
+    "revision": "3",
     "phase": "PHASE-126",
     "repository": "goldenport-cncf",
     "steps": [
@@ -196,6 +226,59 @@ falls outside ownership, revise the plan before expanding scope.
         ]
       },
       {
+        "identity": "P126-02-display",
+        "purpose": "Discover and authorize typed Display v2 providers through normal CAR loading",
+        "ownedPaths": [
+          "src/test/scala/org/goldenport/cncf/dataintegration",
+          "src/test/resources/component-data-integration",
+          "src/main/scala/org/goldenport/cncf/dataintegration",
+          "src/main/scala/org/goldenport/cncf/display",
+          "src/test/scala/org/goldenport/cncf/display",
+          "src/main/scala/org/goldenport/cncf/projection",
+          "src/test/scala/org/goldenport/cncf/projection",
+          "src/main/scala/org/goldenport/cncf/component",
+          "src/test/scala/org/goldenport/cncf/component",
+          "src/main/scala/org/goldenport/cncf/operation",
+          "src/test/scala/org/goldenport/cncf/operation",
+          "src/main/scala/org/goldenport/cncf/security",
+          "src/test/scala/org/goldenport/cncf/security",
+          "docs/spec/sales-order-projection-handoff.md",
+          "docs/spec/component-data-integration.md"
+        ],
+        "dependencies": [
+          "P126-02"
+        ],
+        "checks": [
+          "compile",
+          "test-admission"
+        ]
+      },
+      {
+        "identity": "P126-02-query",
+        "purpose": "Connect Display v2 to authorized Entity Queries with same-snapshot revisions",
+        "ownedPaths": [
+          "src/main/scala/org/goldenport/cncf/component",
+          "src/main/scala/org/goldenport/cncf/dataintegration",
+          "src/main/scala/org/goldenport/cncf/display",
+          "src/main/scala/org/goldenport/cncf/entity",
+          "src/main/scala/org/goldenport/cncf/subsystem",
+          "src/test/scala/org/goldenport/cncf/component",
+          "src/test/scala/org/goldenport/cncf/dataintegration",
+          "src/test/scala/org/goldenport/cncf/display",
+          "src/test/scala/org/goldenport/cncf/entity",
+          "src/test/resources/component-data-integration",
+          "docs/spec/component-data-integration.md",
+          "docs/spec/sales-order-projection-handoff.md"
+        ],
+        "dependencies": [
+          "P126-02-display"
+        ],
+        "checks": [
+          "compile",
+          "test-admission"
+        ]
+      },
+      {
         "identity": "P126-03-store",
         "purpose": "Prove atomic persistence and stream ownership",
         "ownedPaths": [
@@ -216,7 +299,7 @@ falls outside ownership, revise the plan before expanding scope.
           "src/test/scala/org/goldenport/cncf/component"
         ],
         "dependencies": [
-          "P126-02"
+          "P126-02-query"
         ],
         "checks": [
           "compile",
@@ -411,6 +494,26 @@ falls outside ownership, revise the plan before expanding scope.
         "P126-02.b",
         "P126-02.c",
         "P126-02.d"
+      ]
+    },
+    {
+      "step": "P126-02-display",
+      "items": [
+        "P126-02-display",
+        "P126-02-display.b",
+        "P126-02-display.c",
+        "P126-02-display.d",
+        "P126-02-display.e"
+      ]
+    },
+    {
+      "step": "P126-02-query",
+      "items": [
+        "P126-02-query",
+        "P126-02-query.b",
+        "P126-02-query.c",
+        "P126-02-query.d",
+        "P126-02-query.e"
       ]
     },
     {
