@@ -1250,6 +1250,28 @@ final class Subsystem(
       ExecutionContext.withJobContext(executioncontext, org.goldenport.cncf.job.JobContext.empty)
     )
 
+  /** Dispatch a CAR-admitted Display source through the owning component's Query route. */
+  private[cncf] def _execute_display_query_c(
+    component: Component,
+    service: ServiceDefinition,
+    operation: OperationDefinition,
+    property: Property
+  )(using context: ExecutionContext): Consequence[OperationResponse] = {
+    val registered = component.subsystem.contains(this) && components.exists(_ eq component) &&
+      component.protocol.services.services.exists(_ eq service) &&
+      service.operations.operations.exists(_ eq operation)
+    if (!registered)
+      Consequence.operationNotFound("Display source Query")
+    else {
+      val request = Request.of(component = component.componentId.name, service = service.name,
+        operation = operation.name, properties = List(property))
+      val child = ExecutionContext.withJobContext(context, org.goldenport.cncf.job.JobContext.empty)
+      _prepare_filebundle_parameters(operation, request).flatMap { normalized =>
+        _execute_resolved_operation((component, service, operation), normalized, child, queryonly = true)
+      }
+    }
+  }
+
   /** Executes a framework-admitted in-process call with the caller's existing context. */
   private[cncf] def executeOperationResponse(
     request: Request,

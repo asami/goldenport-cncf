@@ -34,6 +34,29 @@ The normal component service is `display-v2`. A list request selects operation `
 
 Bootstrap validates the complete binding set before publishing the v2 service. Missing, incompatible or ambiguous providers fail admission. Each request applies the bound operation's current subsystem authorization and the Exchange grant, CML rule, projection, field and row checks before returning a model. Existing v1 `display` routes remain separate. [PackagedDisplayV2Spec](../../src/test/scala/org/goldenport/cncf/component/PackagedDisplayV2Spec.scala) supplies a synthetic CAR and normal subsystem requests. Cozy's generated producer requires its own acceptance.
 
+## Registered Entity Queries
+
+Keep the same CAR declaration and service file for operation-backed providers. The provider's `bindings(component)` returns the binding built from its Exchange declaration, its two Query definitions, and the existing typed projections.
+
+```scala
+val source = DisplayV2Provider.QuerySource(
+  declaration, grantSource, tenantFor, policyRevision, permitProjection,
+  permitField, permitTenantRow, permitRow, executor,
+  maxRows = 64, maxNanos = readBudgetNanos,
+  detailIdProperty = "orderId", entityIdField = "orderId"
+)
+val binding = DisplayV2Provider.queryBinding(
+  "order", "Order", DisplayProjectionV2.definitionIdentity, DisplayProjectionV2.version,
+  source, summaryQuery, detailQuery, listView, detailView
+)
+```
+
+The Summary Query receives the server's integer `limit` and returns an Exchange row array in `OperationResponse.Json`. The Detail Query receives the canonical Entity ID in the named property and returns one Exchange row in `OperationResponse.Json` or `OperationResponse.RecordResponse`. Both names default to `id`. Each selected row includes the canonical ID and a positive integral `revision`. The projected resource must match both. The existing Display response represents the revision as a string.
+
+For a model with embedded revisions, enumerate through protected `entity_search` with `EntitySearchScope.Store` and the supplied limit. Use `EntityQuerySnapshots.embeddedC(result)` to pair every authorized row with the revision on that same decoded Entity. For detail, use protected `entity_load_snapshot` or the detached carrier from `entity_load_detached`. Detached enumeration requires a source that captures each Entity and its revision in a single observation.
+
+CNCF admits the Exchange grant and the registered operation and dispatches the same component's Query under the current caller. Tenant, row and field policies apply before typed projection. Missing authority, unknown detail IDs, invalid payloads and exhausted scan budgets return the closed Display read failure. An authorized list can be empty. Cancellation at the time limit is cooperative for the Query and its datastore.
+
 ## Reproducing the local evidence
 
 Use the ordinary Phase 126 `compile` and `test-admission` checks in the owning sm-workflow Session. Inspect the selected testcase identities for `SalesOrderExchangeSpec` and `DisplayProjectionV2Spec`. The executable specs record individual rejection cases, the committed before/after readback, field denial, stable typed amounts and keys, and pending then ready observations. Native check results identify the actual tested candidate. This handoff describes the local fixture and excludes any claim of downstream acceptance.

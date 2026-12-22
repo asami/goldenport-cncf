@@ -16,6 +16,8 @@ The P126-02-display candidate adds an opt-in component descriptor extension `dis
 
 The intended normal routes are `display-v2.query(resourceType, screenId)` and `display-v2.read(resourceType, screenId, resourceId)`. Only authorized, field-restricted rows reach typed projection. Results identify `cncf.display-model.v2`, numeric version 2 and list/detail type; a resource carries its canonical Entity ID and revision string. Existing v1 routes continue independently. The local packaged fixture in [PackagedDisplayV2Spec](../../src/test/scala/org/goldenport/cncf/component/PackagedDisplayV2Spec.scala) describes bootstrap and request inputs; successful compilation, admission, runtime results and downstream producer compatibility remain subject to candidate-bound verification. The producer example and wire details are in [the SalesOrder handoff](sales-order-projection-handoff.md).
 
+A producer can bind its registered same-component Query actions with `DisplayV2Provider.queryBinding`. Query execution inherits the admitted caller and uses normal operation authorization. Each projected entity ID and revision must match the selected Exchange row. The [producer registration and snapshot contract](sales-order-projection-handoff.md#registered-entity-queries) defines the request properties, result shapes and admission behavior.
+
 ## Requests and results
 
 * `query(projection, subject)` returns the authorized current committed View, its source identity and revision, or explicit pending/unavailable. Uncommitted state is never represented as committed. `display` returns admitted fields and presentation metadata only; action invocation is separately authorized.
