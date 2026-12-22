@@ -492,7 +492,7 @@ private[projection] object MetaProjectionSupport {
       }
 
   def entityCollectionRecords(component: Component): Vector[Record] =
-    component.componentDescriptors
+    component.effectiveComponentDescriptors
       .flatMap(_.entityRuntimeDescriptors)
       .groupBy(_.entityName)
       .toVector

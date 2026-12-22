@@ -1784,7 +1784,11 @@ trait ActionCallRepositoryPart extends ActionCallFeaturePart { self: ActionCall.
       targetId = targetid.map(_.toString),
       commandName = commandname
     )
-    DslChokepointRunner.run(ctx)(body(ctx))
+    // Aggregate operations read and write the same component-owned store as the
+    // Entity DSL, also when no Entity operation has bound it on this thread.
+    DslChokepointRunner.run(ctx) {
+      bind_component_application_datastore_c().flatMap(_ => body(ctx))
+    }
   }
 
   private def _aggregate_phase[A](

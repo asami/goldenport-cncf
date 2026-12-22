@@ -4024,7 +4024,7 @@ final class Http4sHttpServer(
   private def _all_entity_table_columns(
     component: org.goldenport.cncf.component.Component
   ): Map[String, Vector[StaticFormAppRenderer.TableColumn]] =
-    component.componentDescriptors.flatMap(_.entityRuntimeDescriptors).flatMap { descriptor =>
+    component.effectiveComponentDescriptors.flatMap(_.entityRuntimeDescriptors).flatMap { descriptor =>
       val entity = descriptor.entityName
       val views = (WebTableColumnResolver.defaultViewName +: descriptor.viewNames).distinct
       views.flatMap { view =>

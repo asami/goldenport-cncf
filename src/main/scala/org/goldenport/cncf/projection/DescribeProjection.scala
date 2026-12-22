@@ -26,7 +26,7 @@ object DescribeProjection {
       case Target.ComponentTarget(component) =>
         val services = component.protocol.services.services.sortBy(_.name)
         val artifact = artifact_record(component)
-        val componentlets = component.componentDescriptors
+        val componentlets = component.effectiveComponentDescriptors
           .flatMap(_.componentlets)
           .sortBy(_.name)
           .map { x =>

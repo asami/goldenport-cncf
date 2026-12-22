@@ -101,3 +101,24 @@ Projected entity values and working-set resident entities may expose only the
 application-facing subset of fields. Therefore runtime search/list visibility
 must evaluate the canonical raw record when projected entity data does not carry
 the full authorization metadata.
+
+## Packaged And Generated Descriptor Merge
+
+A generated Component class declares its model metadata through
+`componentDescriptors`. The CAR descriptor of the same component is merged with
+that declaration, field by field, for every Component instance:
+
+- a value selected by the CAR descriptor wins;
+- a field that the CAR descriptor leaves open keeps the generated value;
+- the collection ID used by the generated codec and the revision model kind
+  always come from the generated declaration;
+- `extensions` and `config` merge by key, and the CAR value wins;
+- the memory, partition, usage and application-domain fields have no presence
+  marker, so a CAR value equal to the format default counts as open.
+
+Runtime consumers read `Component.effectiveComponentDescriptors`. The merge does
+not relax validation: `optimistic` concurrency still requires a managed revision
+representation, and conflicting collection-level declarations remain errors.
+
+Executable specification:
+[PackagedEntityMetadataSpec](../../src/test/scala/org/goldenport/cncf/component/PackagedEntityMetadataSpec.scala).

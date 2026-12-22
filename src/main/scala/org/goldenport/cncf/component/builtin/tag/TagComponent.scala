@@ -370,7 +370,7 @@ object TagComponent {
     entity: String
   ): Option[EntityCollection[?]] =
     component.entitySpace.entityOption[Any](entity).orElse {
-      component.componentDescriptors
+      component.effectiveComponentDescriptors
         .flatMap(_.entityRuntimeDescriptors)
         .find(x => org.goldenport.cncf.naming.NamingConventions.equivalentByNormalized(x.entityName, entity))
         .flatMap(x => component.entitySpace.entityOption(x.collectionId))

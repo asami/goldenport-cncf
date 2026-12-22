@@ -342,7 +342,7 @@ private[http] trait StaticFormAppRendererDashboardPart { self: StaticFormAppRend
       val version = component.artifactMetadata.map(_.version).getOrElse("unversioned")
       val componentlets = componentlet_table(component)
       val componentpath = NamingConventions.toNormalizedSegment(component.name)
-      val entitycount = component.componentDescriptors.flatMap(_.entityRuntimeDescriptors).size
+      val entitycount = component.effectiveComponentDescriptors.flatMap(_.entityRuntimeDescriptors).size
       val datacount = admin_surface_selector_count(webDescriptor, Some(componentpath), "data")
       val aggregatecount = component.aggregateDefinitions.size
       val viewcount = component.viewDefinitions.size
@@ -464,7 +464,7 @@ private[http] trait StaticFormAppRendererDashboardPart { self: StaticFormAppRend
   ): String = {
     val cards = subsystem.components.toVector.flatMap { component =>
       val componentpath = NamingConventions.toNormalizedSegment(component.name)
-      val entitycount = component.componentDescriptors.flatMap(_.entityRuntimeDescriptors).size
+      val entitycount = component.effectiveComponentDescriptors.flatMap(_.entityRuntimeDescriptors).size
       val datacount = admin_surface_selector_count(webDescriptor, Some(componentpath), "data")
       val aggregatecount = component.aggregateDefinitions.size
       val viewcount = component.viewDefinitions.size
@@ -711,7 +711,7 @@ private[http] trait StaticFormAppRendererDashboardPart { self: StaticFormAppRend
   protected def componentlet_table(
     component: Component
   ): String = {
-    val rows = component.componentDescriptors
+    val rows = component.effectiveComponentDescriptors
       .flatMap(_.componentlets)
       .sortBy(_.name)
       .map { componentlet =>

@@ -100,6 +100,7 @@ abstract class Component() extends Component.Core.Holder {
   private var _working_set_entity_names: Set[String] = Set.empty
   private var _artifact_metadata: Option[Component.ArtifactMetadata] = None
   private var _archive_display_v2_abi: Option[String] = None
+  private var _enriched_component_descriptors: Option[Vector[ComponentDescriptor]] = None
   private var _event_reception: Option[EventReception] = None
   private var _event_store: Option[EventStore] = None
   private var _port: Component.Port = Component.Port.empty
@@ -179,8 +180,59 @@ abstract class Component() extends Component.Core.Holder {
   def isComponentletParticipant: Boolean =
     _participant_role == Component.ParticipantRole.Componentlet
 
+  /** Descriptors declared by this Component. Generated classes override this
+    * with their model metadata, which hides the descriptor supplied by the CAR.
+    * Runtime consumers use [[effectiveComponentDescriptors]].
+    */
   def componentDescriptors: Vector[ComponentDescriptor] =
+    _enriched_component_descriptors.getOrElse(_component_descriptors)
+
+  /** The packaged CAR declaration merged with the generated declaration, and
+    * after bootstrap the values that were actually bound.
+    */
+  final def effectiveComponentDescriptors: Vector[ComponentDescriptor] =
+    _enriched_component_descriptors.getOrElse {
+      val declared = componentDescriptors
+      val generated = declared.filterNot(_component_descriptors.contains)
+      if (generated.isEmpty)
+        declared
+      else {
+        val packaged = _packaged_component_descriptors
+        val others = declared.filter(x => _component_descriptors.contains(x) && !packaged.contains(x))
+        ComponentDescriptorMerge.merge(packaged, generated, isPrimaryParticipant) ++ others
+      }
+    }
+
+  /** Unmerged declarations, for rules that depend on the declaration level. */
+  private[component] final def _component_descriptor_sources: Vector[ComponentDescriptor] =
+    (_packaged_component_descriptors ++ componentDescriptors).distinct
+
+  /** The descriptors given to this instance, before generated or bound values. */
+  private[cncf] final def _supplied_component_descriptors: Vector[ComponentDescriptor] =
     _component_descriptors
+
+  private def _packaged_component_descriptors: Vector[ComponentDescriptor] = {
+    val ids = _core.map(_.componentId).toVector ++ _artifact_metadata.flatMap(_.componentId)
+    val names = _core.toVector.flatMap { core =>
+      Vector(core.name, core.componentId.name, core.componentId.localId.value())
+    }
+    def _is_named_(name: String): Boolean =
+      names.exists(NamingConventions.equivalentByNormalized(_, name))
+    _component_descriptors.filter { descriptor =>
+      descriptor.componentlets.exists(x => _is_named_(x.name)) || (
+        if (descriptor.isCanonicalIdentity)
+          descriptor.componentId.exists(ids.contains)
+        else
+          descriptor.componentName.orElse(descriptor.name).exists(_is_named_)
+      )
+    }
+  }
+
+  private[component] final def _with_enriched_component_descriptors(
+    descriptors: Vector[ComponentDescriptor]
+  ): Unit = {
+    _enriched_component_descriptors = Some(descriptors)
+  }
 
   def instanceMetadata: Option[ComponentInstanceMetadata] =
     _instance_metadata
@@ -215,7 +267,7 @@ abstract class Component() extends Component.Core.Holder {
     entityName: String
   ): Option[org.goldenport.cncf.entity.runtime.EntityRuntimeDescriptor] = {
     val name = Option(entityName).getOrElse("").trim
-    (_component_descriptors ++ componentDescriptors).distinct.iterator.flatMap(_.entityRuntimeDescriptors).find { d =>
+    effectiveComponentDescriptors.iterator.flatMap(_.entityRuntimeDescriptors).find { d =>
       NamingConventions.equivalentByNormalized(d.entityName, name) ||
       NamingConventions.equivalentByNormalized(d.collectionId.name, name)
     }
@@ -225,6 +277,7 @@ abstract class Component() extends Component.Core.Holder {
     descriptors: Vector[ComponentDescriptor]
   ): Component = {
     _component_descriptors = descriptors
+    _enriched_component_descriptors = None
     this
   }
 
@@ -265,6 +318,7 @@ abstract class Component() extends Component.Core.Holder {
       _participant_role = params.participantRole
       _subsystem = Some(params.subsystem)
       _component_descriptors = params.componentDescriptors
+      _enriched_component_descriptors = None
       _instance_metadata = params.instanceMetadata
       _initialization_parameters = params.initializationParameters
       _inherit_http_driver(params)

@@ -280,7 +280,7 @@ private[component] trait ComponentFactoryReflectionPart { self: ComponentFactory
       (
         _runtime_component_descriptors_for(component)
           .flatMap(_.entityRuntimeDescriptors) ++
-          component.componentDescriptors.flatMap(_.entityRuntimeDescriptors)
+          component.effectiveComponentDescriptors.flatMap(_.entityRuntimeDescriptors)
       ).distinct
     val descriptors =
       if (owned.nonEmpty) owned else _runtime_entity_descriptors

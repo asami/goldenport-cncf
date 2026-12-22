@@ -135,7 +135,7 @@ private[component] trait ComponentFactoryEntityPlanPart { self: ComponentFactory
     entitynames: Vector[String]
   ): Consequence[Map[String, EntityConcurrencyPolicy]] = {
     val descriptors = (
-      component.componentDescriptors.flatMap(_.entityRuntimeDescriptors) ++
+      component._component_descriptor_sources.flatMap(_.entityRuntimeDescriptors) ++
       _runtime_component_descriptors_for(component)
         .flatMap(_.entityRuntimeDescriptors)
     ).distinct
@@ -184,7 +184,7 @@ private[component] trait ComponentFactoryEntityPlanPart { self: ComponentFactory
     entitynames: Vector[String]
   ): Consequence[Map[String, Option[EntityRevisionBinding]]] = {
     val descriptors = (
-      component.componentDescriptors.flatMap(_.entityRuntimeDescriptors) ++
+      component._component_descriptor_sources.flatMap(_.entityRuntimeDescriptors) ++
       _runtime_component_descriptors_for(component)
         .flatMap(_.entityRuntimeDescriptors)
     ).distinct
@@ -578,7 +578,7 @@ private[component] trait ComponentFactoryEntityPlanPart { self: ComponentFactory
       Some(component.name),
       component.coreOption.map(_.name)
     ).flatten ++
-      component.componentDescriptors.flatMap(d => Vector(d.name, d.componentName).flatten)
+      component._component_descriptor_sources.flatMap(d => Vector(d.name, d.componentName).flatten)
         .distinct
 
   private def _config_working_set_policy(

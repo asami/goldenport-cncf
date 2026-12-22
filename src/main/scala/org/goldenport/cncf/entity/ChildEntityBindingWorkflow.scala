@@ -183,7 +183,7 @@ final class ChildEntityBindingWorkflow(
       entityname: String
   ): Consequence[EntityCollection[?]] =
     component.entitySpace.entityOption[Any](entityname).orElse {
-      component.componentDescriptors
+      component.effectiveComponentDescriptors
         .flatMap(_.entityRuntimeDescriptors)
         .find(x =>
           NamingConventions.equivalentByNormalized(x.entityName, entityname) ||

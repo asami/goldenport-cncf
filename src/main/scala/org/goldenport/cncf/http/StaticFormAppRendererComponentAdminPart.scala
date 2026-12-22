@@ -287,7 +287,7 @@ trait StaticFormAppRendererComponentAdminPart {
   ): Option[Page] =
     find_component(subsystem, componentName).map { component =>
       val componentpath = NamingConventions.toNormalizedSegment(componentName)
-      val rows = component.componentDescriptors.flatMap(_.entityRuntimeDescriptors).map { descriptor =>
+      val rows = component.effectiveComponentDescriptors.flatMap(_.entityRuntimeDescriptors).map { descriptor =>
         val entitypath = NamingConventions.toNormalizedSegment(descriptor.entityName)
         val workingsetpolicy = descriptor.effectiveWorkingSetPolicy.map(_.label).getOrElse("none")
         val policysource = descriptor.effectiveWorkingSetPolicySource.map(_.toString.toLowerCase).getOrElse("none")
@@ -1412,7 +1412,7 @@ trait StaticFormAppRendererComponentAdminPart {
     component: Component,
     entityName: String
   ): Option[Vector[String]] =
-    component.componentDescriptors
+    component.effectiveComponentDescriptors
       .flatMap(_.entityRuntimeDescriptors)
       .find(d => NamingConventions.equivalentByNormalized(d.entityName, entityName))
       .flatMap(_.schema.map(WebSchemaResolver.fromSchema(_).map(_.name)).filter(_.nonEmpty))

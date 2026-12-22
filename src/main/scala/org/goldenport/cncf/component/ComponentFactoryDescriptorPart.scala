@@ -74,7 +74,7 @@ private[component] trait ComponentFactoryDescriptorPart { self: ComponentFactory
     plans: Vector[EntityRuntimePlan[Any]]
   ): Unit = {
     val plansbyentity = plans.map(p => _normalize_entity_name(p.entityName) -> p).toMap
-    val descriptors = component.componentDescriptors.map { descriptor =>
+    val descriptors = component.effectiveComponentDescriptors.map { descriptor =>
       descriptor.copy(
         entityRuntimeDescriptors = descriptor.entityRuntimeDescriptors.map { runtimedescriptor =>
           val effective = plansbyentity
@@ -86,7 +86,7 @@ private[component] trait ComponentFactoryDescriptorPart { self: ComponentFactory
       )
     }
     if (descriptors.nonEmpty)
-      component.withComponentDescriptors(descriptors)
+      component._with_enriched_component_descriptors(descriptors)
   }
 
   private def _apply_entity_runtime_plan(

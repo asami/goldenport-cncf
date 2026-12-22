@@ -120,7 +120,7 @@ private[subsystem] object GenericSubsystemComponentDiscovery {
       case Some(factory) =>
         val instanceparams = params
           .withOrigin(prototype.origin)
-          .withComponentDescriptors(prototype.componentDescriptors)
+          .withComponentDescriptors(prototype._supplied_component_descriptors)
           .withInstanceMetadata(_binding_instance_metadata(binding, prototype))
         val componentc =
           if (prototype.isComponentletParticipant) factory.createComponentletC(instanceparams)
