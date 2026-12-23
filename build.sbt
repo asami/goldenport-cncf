@@ -2,10 +2,10 @@ import sbt.TestFrameworks
 import sbt.Tests
 import java.nio.charset.StandardCharsets
 import java.util.Base64
-import org.goldenport.cncf.phase51.build.{CncfCoreDevelopmentBuild, CncfGenerationBuildContract, CncfGenerationInputs}
+import org.goldenport.cncf.phase51.build.{CncfCoreDevelopmentBuild, CncfGenerationBuildContract, CncfGenerationInputs, CncfReleaseQualification}
 
 val scala3Version = "3.3.8"
-val cozyGeneratorVersion = "0.3.5"
+val cozyGeneratorVersion = "0.3.6"
 val goldenportCoreVersion = "0.4.3"
 
 lazy val admissionTestSelection = taskKey[Seq[String]]("Inspect canonical ADMISSION selection without running test bodies")
@@ -83,6 +83,8 @@ lazy val exportTextusRuntimeCatalog = taskKey[File]("Export Textus runtime catal
 lazy val generateCncfRuntimeDescriptor = taskKey[File]("Generate CNCF runtime self descriptor for the runtime jar.")
 lazy val cncfRuntimeClasspathFile = taskKey[File]("Write the local CNCF runtime classpath consumed by cncf --runtime-dev-dir.")
 lazy val cncfCozyDevelopmentDirectory = settingKey[Option[File]]("Select an explicit canonical Cozy development directory for CNCF generation and provenance validation.")
+lazy val cncfReleaseQualification = settingKey[Option[CncfReleaseQualification]]("Select the isolated Cozy/CNCF release qualification inputs.")
+lazy val cncfExecutingCozyVersion = settingKey[String]("Exact Cozy generator selected for this CNCF build.")
 lazy val resolveInformationCmlGenerationInputs = taskKey[CncfGenerationInputs]("Resolve the exact Cozy generator, CNCF target, and runtime descriptor for Information CML generation.")
 lazy val generateInformationCmlModel = taskKey[Seq[File]]("Generate CNCF Information vocabulary model from CML.")
 lazy val copyTextusRuntimeCatalog = taskKey[File]("Copy the checked-in Textus runtime catalog into the warehouse repository.")
@@ -306,22 +308,30 @@ def runInformationCmlGeneration(
   outputDirectory: File,
   baseDirectory: File,
   log: sbt.util.Logger,
-  cozyDevelopmentDirectory: Option[File]
+  cozyDevelopmentDirectory: Option[File],
+  qualification: Option[CncfReleaseQualification]
 ): Seq[File] = {
-  val generatorroot = CncfGenerationBuildContract.selectedGeneratorRoot(
-    sys.props.get("cncf.cozyGeneratorRoot"),
-    sys.env.get("CNCF_COZY_GENERATOR_ROOT")
-  ).fold(
-    errors => sys.error(errors.mkString("CNCF Cozy generator selection failed: ", " ", "")),
-    identity
-  ).orElse(cozyDevelopmentDirectory)
-  IO.delete(outputDirectory)
-  IO.createDirectory(outputDirectory)
-  val command = CncfGenerationBuildContract.command(
-    inputs,
-    outputDirectory,
-    generatorroot
-  ).fold(
+  val (output, generation, validation) = qualification match {
+    case Some(selected) =>
+      val isolated = selected.outputDirectory(outputDirectory.getParentFile, outputDirectory.getName)
+      (isolated, selected.generationCommand(inputs, isolated), selected.validationCommand(inputs, isolated))
+    case None =>
+      val generatorroot = CncfGenerationBuildContract.selectedGeneratorRoot(
+        sys.props.get("cncf.cozyGeneratorRoot"),
+        sys.env.get("CNCF_COZY_GENERATOR_ROOT")
+      ).fold(
+        errors => sys.error(errors.mkString("CNCF Cozy generator selection failed: ", " ", "")),
+        identity
+      ).orElse(cozyDevelopmentDirectory)
+      IO.delete(outputDirectory)
+      IO.createDirectory(outputDirectory)
+      (
+        outputDirectory,
+        CncfGenerationBuildContract.command(inputs, outputDirectory, generatorroot),
+        CncfGenerationBuildContract.validationCommand(inputs, outputDirectory, generatorroot)
+      )
+  }
+  val command = generation.fold(
     errors => sys.error(errors.mkString("CNCF generation command preparation failed: ", " ", "")),
     identity
   )
@@ -333,12 +343,12 @@ def runInformationCmlGeneration(
   if (exitcode != 0)
     sys.error(CncfGenerationBuildContract.generationFailure(inputs, exitcode))
   val files =
-    ((outputDirectory / "target") ** "*.scala").get
+    ((output / "target") ** "*.scala").get
       .sortBy(_.getAbsolutePath)
   if (files.isEmpty)
     sys.error(s"no CNCF Information CML sources generated from: ${inputs.source.getAbsolutePath}")
   val validationcommand =
-    CncfGenerationBuildContract.validationCommand(inputs, outputDirectory, generatorroot).fold(
+    validation.fold(
       errors => sys.error(errors.mkString("CNCF generation provenance validation preparation failed: ", " ", "")),
       identity
     )
@@ -346,8 +356,11 @@ def runInformationCmlGeneration(
     scala.sys.process.Process(validationcommand, baseDirectory).!(processlogger)
   if (validationexitcode != 0)
     sys.error(
-      s"failed to validate CNCF Information generation provenance: ${CncfGenerationBuildContract.provenanceFile(outputDirectory).getAbsolutePath}"
+      s"failed to validate CNCF Information generation provenance: ${CncfGenerationBuildContract.provenanceFile(output).getAbsolutePath}"
     )
+  qualification.foreach { _ =>
+    log.info(s"CNCF release qualification provenance: ${CncfGenerationBuildContract.provenanceFile(output)}")
+  }
   files
 }
 
@@ -472,7 +485,7 @@ lazy val root = project
   .settings(
     organization := "org.goldenport",
     name := "goldenport-cncf",
-    version := "0.5.8-SNAPSHOT",
+    version := "0.5.8",
 
     scalaVersion := scala3Version,
     Compile / exportJars := true,
@@ -487,6 +500,21 @@ lazy val root = project
       errors => sys.error(errors.mkString("CNCF Cozy development directory selection failed: ", " ", "")),
       identity
     ),
+
+    cncfReleaseQualification := {
+      val selected = CncfReleaseQualification.resolve(
+        baseDirectory.value,
+        version.value,
+        sys.props.get("cncf.releaseQualification.cozyExecutionVersion"),
+        sys.props.get("cncf.releaseQualification.cozyReleaseVersion"),
+        sys.props.get("cncf.releaseQualification.cozyDirectory")
+      ).fold(errors => sys.error(errors.mkString("CNCF release qualification: ", " ", "")), identity)
+      if (selected.exists(_.plannedCozyVersion != cozyGeneratorVersion))
+        sys.error(s"CNCF release qualification requires the Cozy release declared in build.sbt: $cozyGeneratorVersion")
+      selected
+    },
+
+    cncfExecutingCozyVersion := cncfReleaseQualification.value.map(_.executingCozyVersion).getOrElse(cozyGeneratorVersion),
 
     Test / unmanagedSources += baseDirectory.value / "project" / "CncfGenerationBuildContract.scala",
     Test / unmanagedSources += baseDirectory.value / "project" / "CncfCoreDevelopmentBuild.scala",
@@ -604,7 +632,7 @@ lazy val root = project
 
     resolveInformationCmlGenerationInputs := {
       CncfGenerationBuildContract.resolve(
-        cozyGeneratorVersion,
+        cncfExecutingCozyVersion.value,
         version.value,
         generateCncfRuntimeDescriptor.value,
         baseDirectory.value,
@@ -623,7 +651,8 @@ lazy val root = project
         outputdir,
         baseDirectory.value,
         streams.value.log,
-        cncfCozyDevelopmentDirectory.value
+        cncfCozyDevelopmentDirectory.value,
+        cncfReleaseQualification.value
       )
     },
 
@@ -639,7 +668,7 @@ lazy val root = project
 
     Test / sourceGenerators += Def.task {
       val inputs = CncfGenerationBuildContract.resolve(
-        cozyGeneratorVersion,
+        cncfExecutingCozyVersion.value,
         version.value,
         generateCncfRuntimeDescriptor.value,
         baseDirectory.value,
@@ -653,7 +682,8 @@ lazy val root = project
         target.value / "phase100-generated-fixture",
         baseDirectory.value,
         streams.value.log,
-        cncfCozyDevelopmentDirectory.value
+        cncfCozyDevelopmentDirectory.value,
+        cncfReleaseQualification.value
       ).filter { file =>
         val path = file.getAbsolutePath.replace(java.io.File.separatorChar, '/')
         // Compile this fixture's products; shared workflow/UI ABIs already have
@@ -665,7 +695,7 @@ lazy val root = project
 
     Test / sourceGenerators += Def.task {
       val inputs = CncfGenerationBuildContract.resolve(
-        cozyGeneratorVersion,
+        cncfExecutingCozyVersion.value,
         version.value,
         generateCncfRuntimeDescriptor.value,
         baseDirectory.value,
@@ -679,7 +709,8 @@ lazy val root = project
         target.value / "phase115-generated-fixture",
         baseDirectory.value,
         streams.value.log,
-        cncfCozyDevelopmentDirectory.value
+        cncfCozyDevelopmentDirectory.value,
+        cncfReleaseQualification.value
       ).filter { file =>
         val path = file.getAbsolutePath.replace(java.io.File.separatorChar, '/')
         // Compile this fixture's entity/value/datatype families; shared ABIs are already owned.
@@ -720,6 +751,10 @@ lazy val root = project
     },
 
     publishLocal := (publishLocal dependsOn exportTextusRuntimeCatalog).value,
+
+    publish / skip := (publish / skip).value || cncfReleaseQualification.value.nonEmpty,
+    publishLocal / skip := (publishLocal / skip).value || cncfReleaseQualification.value.nonEmpty,
+    publishM2 / skip := (publishM2 / skip).value || cncfReleaseQualification.value.nonEmpty,
 
     Test / fork := true,
     Test / parallelExecution := false,

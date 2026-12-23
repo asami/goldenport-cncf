@@ -11,12 +11,76 @@ import org.scalatest.wordspec.AnyWordSpec
 
 /*
  * @since   Oct.  6, 2026
- * @version Oct. 17, 2026
+ *  version Oct. 17, 2026
+ * @version Dec. 24, 2026
  * @author  ASAMI, Tomoharu
  */
 final class CncfCozyDevelopmentRuntimeSpec extends AnyWordSpec with Matchers with GivenWhenThen {
   // Spec: docs/spec/generation-compatibility-contract.md, R9, examples E12-E22.
   "CNCF Cozy development runtime selection" should {
+    "qualify an unpublished target with either a fixed or a local Cozy candidate" in {
+      _with_workspace("release-qualification") { workspace =>
+        Given("an unpublished CNCF target, a local Cozy checkout and an exact release intent")
+        val cncf = Files.createDirectories(workspace.resolve("cncf"))
+        val local = _cozy_source(workspace.resolve("cozy"))
+        val inputs = _inputs(cncf).copy(
+          cncfTargetVersion = "0.5.8",
+          cozyGeneratorVersion = "0.3.6-SNAPSHOT"
+        )
+
+        When("the build selects candidate generation and its validation")
+        val candidate = CncfReleaseQualification.resolve(
+          cncf.toFile, "0.5.8", Some("0.3.6-SNAPSHOT"), Some("0.3.6"), Some(local.toString)
+        ).toOption.flatten.get
+        val fixed = CncfReleaseQualification.resolve(
+          cncf.toFile, "0.5.8", Some("0.3.6"), Some("0.3.6"), None
+        ).toOption.flatten.get
+        val target = Files.createDirectories(cncf.resolve("target"))
+        val output = candidate.outputDirectory(target.toFile, "information")
+        val generation = candidate.generationCommand(inputs, output).toOption.get
+        val validation = candidate.validationCommand(inputs, output).toOption.get
+
+        Then("each candidate command binds the real generator, expected version, and same target descriptor")
+        val prefix = Vector("cozy", "--runtime", "0.3.6-SNAPSHOT", "--runtime-dev-dir", local.toString)
+        val descriptor = Vector("--cncf-runtime-descriptor", inputs.runtimeDescriptor.getAbsolutePath)
+        Vector(generation, validation).foreach { command =>
+          command.take(prefix.size) shouldBe prefix
+          command.containsSlice(Vector("--cncf-version", "0.5.8")) shouldBe true
+          command.containsSlice(Vector("--cncf-release-candidate", "--cozy-release-version", "0.3.6")) shouldBe true
+          command.containsSlice(descriptor) shouldBe true
+        }
+        validation should contain("generation-provenance-validate")
+        fixed.generationCommand(inputs.copy(cozyGeneratorVersion = "0.3.6"), output).toOption.get
+          .take(4) shouldBe Vector("cozy", "--runtime", "0.3.6", "modeler-scala-value")
+        fixed.generationCommand(inputs, output).isLeft shouldBe true
+        fixed.validationCommand(inputs, output).isLeft shouldBe true
+        output.toPath.getParent shouldBe target.resolve("cncf-release-qualification")
+        candidate.outputDirectory(target.toFile, "information") should not be output
+      }
+    }
+
+    "refuse incomplete or crossed release qualification settings" in {
+      Given("an ordinary build and exact versions supplied with incomplete candidate inputs")
+      _with_workspace("invalid-release-qualification") { workspace =>
+        val project = workspace.toFile
+        val release = Some("0.3.6")
+        val snapshot = Some("0.3.6-SNAPSHOT")
+
+        When("qualification inputs are absent or inconsistent")
+        val absent = CncfReleaseQualification.resolve(project, "0.5.8-SNAPSHOT", None, None, None)
+        val refused = Vector(
+          CncfReleaseQualification.resolve(project, "0.5.8", None, release, None),
+          CncfReleaseQualification.resolve(project, "0.5.8", snapshot, release, None),
+          CncfReleaseQualification.resolve(project, "0.5.8", Some("0.3.5"), release, None),
+          CncfReleaseQualification.resolve(project, "0.5.8-SNAPSHOT", release, release, None)
+        )
+
+        Then("only the completely absent selection keeps the ordinary build")
+        absent shouldBe Right(None)
+        refused.foreach(_.isLeft shouldBe true)
+      }
+    }
+
     "preserve the unset route" which {
       "E12: requires no development directory and preserves both two-argument commands" in {
         Given("project-owned Information inputs and no explicit Cozy directory selection")

@@ -1,11 +1,13 @@
 package org.goldenport.cncf.phase51.build
 
 import java.io.File
+import java.nio.file.{Files, LinkOption}
 import scala.util.control.NonFatal
 
 /*
  * @since   Jul. 28, 2026
- * @version Oct. 17, 2026
+ * @version Dec. 24, 2026
+ *  version Oct. 17, 2026
  */
 final case class CncfGenerationInputs(
   cozyGeneratorVersion: String,
@@ -14,6 +16,62 @@ final case class CncfGenerationInputs(
   source: File,
   sourceIdentity: String
 )
+
+final case class CncfReleaseQualification(
+  executingCozyVersion: String,
+  plannedCozyVersion: String,
+  cozyDirectory: Option[File]
+) {
+  private def _arguments: Vector[String] =
+    Vector("--cncf-release-candidate", "--cozy-release-version", plannedCozyVersion)
+
+  def generationCommand(inputs: CncfGenerationInputs, output: File): Either[Vector[String], Vector[String]] =
+    _bound(inputs).flatMap(CncfGenerationBuildContract.command(_, output, cozyDirectory)).map(_ ++ _arguments)
+
+  def validationCommand(inputs: CncfGenerationInputs, output: File): Either[Vector[String], Vector[String]] =
+    _bound(inputs).flatMap(CncfGenerationBuildContract.validationCommand(_, output, cozyDirectory)).map { command =>
+      command ++ _arguments ++ Vector("--cncf-runtime-descriptor", inputs.runtimeDescriptor.getAbsolutePath)
+    }
+
+  private def _bound(inputs: CncfGenerationInputs): Either[Vector[String], CncfGenerationInputs] =
+    if (inputs.cozyGeneratorVersion == executingCozyVersion)
+      Right(inputs)
+    else
+      Left(Vector("Generation inputs do not match the selected Cozy qualification runtime."))
+
+  def outputDirectory(target: File, name: String): File = {
+    val root = target.toPath.toRealPath().resolve("cncf-release-qualification")
+    Files.createDirectories(root)
+    require(Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS), "Qualification output root must be a directory.")
+    Files.createTempDirectory(root, name + "-").toFile
+  }
+}
+
+object CncfReleaseQualification {
+  def resolve(
+    project: File,
+    cncfVersion: String,
+    executingCozy: Option[String],
+    plannedCozy: Option[String],
+    cozyDirectory: Option[String]
+  ): Either[Vector[String], Option[CncfReleaseQualification]] = {
+    val release = "[0-9]+\\.[0-9]+\\.[0-9]+"
+    (executingCozy, plannedCozy, cozyDirectory) match {
+      case (None, None, None) => Right(None)
+      case (Some(actual), Some(planned), directory) =>
+        if (!cncfVersion.matches(release) || !planned.matches(release))
+          Left(Vector("Qualification requires fixed CNCF and planned Cozy release versions."))
+        else if (actual != planned && actual != planned + "-SNAPSHOT")
+          Left(Vector("The Cozy execution version must match the planned release or its SNAPSHOT."))
+        else if (actual.endsWith("-SNAPSHOT") && directory.isEmpty)
+          Left(Vector("A Cozy SNAPSHOT requires an explicit qualification runtime directory."))
+        else
+          CncfGenerationBuildContract.resolveCozyDevelopmentDirectory(project, directory)
+            .map(root => Some(CncfReleaseQualification(actual, planned, root)))
+      case _ => Left(Vector("Qualification requires both the executing and planned Cozy versions."))
+    }
+  }
+}
 
 object CncfGenerationBuildContract {
   val GENERATION_PROVENANCE_PATH = "target/cozy/generation-provenance.json"

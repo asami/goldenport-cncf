@@ -42,3 +42,48 @@ The ordinary CNCF build, including normal generation, compile and publication,
 continues to use Cozy's compatibility check. The candidate result establishes
 source and build provenance. The consumer qualifies the binary and owns any
 compatibility evidence and subsequent production acceptance.
+
+## CNCF release qualification with Cozy
+
+The CNCF library's own release qualification can select an unpublished Cozy
+generator, an unpublished CNCF target, or both. It uses the CNCF version in
+the build definition and generates the runtime descriptor from that build.
+An explicitly selected Cozy runtime supplies the generator's actual version.
+The planned Cozy release version is a separate input. For an unpublished
+Cozy generator the build must select its local runtime directory. An already
+released generator may be selected by its fixed coordinate if it supports
+the qualification operation.
+
+Use these SBT properties with fixed CNCF and planned Cozy release versions
+declared in `build.sbt`:
+
+```text
+-Dcncf.releaseQualification.cozyExecutionVersion=<executing Cozy version>
+-Dcncf.releaseQualification.cozyReleaseVersion=<planned Cozy release>
+-Dcncf.releaseQualification.cozyDirectory=<absolute Cozy runtime checkout>
+```
+
+Omit `cozyDirectory` only when selecting a fixed Cozy version by coordinate.
+The build can run `test`, `Compile / packageBin`, `Compile / packageSrc` and
+`makePom` in this mode. The SBT publication tasks are disabled in this mode.
+
+The build invokes Cozy's candidate generation and candidate provenance
+validation for Information CML and the normal CML test fixtures. Outputs are
+retained in individual directories under `target/cncf-release-qualification`.
+The ordinary generation and CAR compatibility decisions remain in effect for
+callers that do not select this qualification.
+
+The retained qualification identifies the CNCF and Cozy source revisions,
+the generator used, the exact dependencies, the generated outputs, the
+candidate JAR and POM, and the test results. Validate the generated Scala
+against the actual JAR before accepting the pair. If the preceding Cozy
+release is still used, separately compile and run a fixture produced by that
+actual release against the candidate CNCF JAR. Selecting the new target from
+the preceding generator requires separate evidence. At runtime the CNCF
+runtime range and CAR ABI govern component admission. Components retain
+their generator information as build provenance.
+
+Qualification packages files for review and subsequent authorized release
+distribution. The release procedure requires the qualified tracked build
+inputs and generated release catalog to be committed, the selected staged
+artifacts to be verified, and their public readback after distribution.
