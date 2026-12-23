@@ -2,6 +2,8 @@
 
 Status: PLANNED
 
+[Plan](phase-114.1.md) · [Engine selection rationale](../journal/2026/12/2026-12-23-inference-provider-selection.md)
+
 ## HDR-01 Evidence prototype
 
 - [ ] Define phase-local Evidence = Fact | Measure | Estimate | Judgment.
@@ -22,9 +24,10 @@ Status: PLANNED
 ## HDR-03 Symbolic inference
 
 - [ ] Produce at least one DerivedFact using Phase 32 deterministic inference.
-- [ ] Evaluate whether an external expert-system adapter is needed for the demo.
-- [ ] If used, isolate Drools or another engine behind an adapter/provider boundary.
-- [ ] Preserve rule/input provenance on DerivedFact.
+- [ ] Run the same fixture through a real Drools InferenceEngine adapter. Record JVM and engine versions. Verify built-in operation without Drools dependencies.
+- [ ] Compare normalized conclusions and supporting Fact IDs across providers. Preserve rule ID/version and provider provenance without requiring identical trace order.
+- [ ] Logically insert one conclusion from two independent supports. Withdraw one and verify retention. Correct the last and verify retraction in the same session.
+- [ ] Compare each state with fresh built-in evaluation. Confirm no session leakage, persistent retraction, action firing or constraint evaluation through infer.
 - [ ] Verify symbolic provider cannot mutate Entity/DataStore state directly.
 
 ## HDR-04 SIE semantic evidence
@@ -69,7 +72,8 @@ Status: PLANNED
 - [ ] Live SIE RDF integration demonstrated.
 - [ ] Live SIE vector/similarity integration demonstrated.
 - [ ] Live Codex judgment integration demonstrated.
-- [ ] External symbolic engine demonstrated if HDR-03 determined it useful.
+- [ ] Demonstrate Drools in the hybrid scenario and retain real run evidence separately from deterministic doubles. Report unavailability as unverified.
+- [ ] Hand off the HDR-03 fixture, explanations, TMS results and provider limits to Phase 114.2.
 - [ ] Existing Phase 32 focused regression passes.
 - [ ] Architecture review confirms no provider-specific leakage.
 - [ ] Record ABI/productization recommendation for a successor phase.

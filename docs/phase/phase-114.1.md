@@ -18,7 +18,7 @@ for a later public ABI, not production completeness.
 
 ## Foundation
 
-Phase 114 builds on the closed Phase 32 Rule Engine and Inference Runtime. It
+Phase 114.1 builds on the closed Phase 32 Rule Engine and Inference Runtime. It
 must preserve Phase 32's core invariants:
 
 - evaluation is separated from action firing;
@@ -102,7 +102,7 @@ The fixture domain may be small and synthetic. It must include:
 
 1. at least two StateFacts projected from Entity/Aggregate state through the
    Entity Space path backed by PostgreSQL or a faithful DataStore test fixture;
-2. at least one deterministic DerivedFact produced by symbolic inference;
+2. a deterministic DerivedFact demonstrated with both the built-in provider and Drools on the same admitted inputs;
 3. at least one SIE RDF/Knowledge-derived Fact;
 4. at least one SIE embedding/vector Similarity Measure;
 5. at least one PostgreSQL/analytics-derived Measure or Estimate;
@@ -140,10 +140,19 @@ test suite nondeterministic.
 
 - First prove the path with the existing Phase 32 built-in deterministic
   inference.
-- Add an external expert-system adapter only where needed for the demonstrator;
-  Drools is the reference candidate, not a mandatory CNCF dependency.
-- Normalize deterministic conclusions to DerivedFact with rule/input
-  provenance.
+- Prioritize a real Drools demonstrator behind the Phase 32 InferenceEngine
+  SPI. Isolate its dependencies, sessions and trusted rules in the provider.
+  Keep the built-in provider usable without Drools on the classpath.
+- Compare the same derivation on immutable inputs. Normalize each conclusion
+  to a DerivedFact with stable source Fact IDs, rule ID/version and provider
+  provenance. Compare meaning and supporting inputs independently of firing order.
+- Exercise Drools truth maintenance with two independent supports for one
+  logically inserted conclusion. Remove one support, then correct the last
+  one in the same isolated session. Verify retention followed by retraction.
+  Compare the result with fresh built-in evaluations of the corresponding
+  snapshots. Persistent proposals and approval history remain outside TMS.
+- Keep the inference path derivation-only. Dispose of session state between
+  runs and keep provider objects out of returned evidence.
 - Do not allow an external rule engine to mutate CNCF Domain state directly.
 
 ### HDR-04 SIE semantic evidence adapter
@@ -185,6 +194,9 @@ test suite nondeterministic.
 ### HDR-08 Integration demonstration and design feedback
 
 - Run the deterministic executable specification.
+- Exercise the real Drools adapter in the hybrid scenario. Record runtime
+  compatibility, normalized outputs, explanation and retraction evidence.
+  A replay or substitute cannot establish Drools integration.
 - Run the live integration demonstration with available PostgreSQL, SIE, and
   Codex providers.
 - Record provider substitutions and unavailable optional integrations without
@@ -203,7 +215,8 @@ Phase 114.1 closes only when:
   fixture;
 - SIE RDF and vector results are normalized respectively as DerivedFact and
   Measure;
-- symbolic inference produces DerivedFact and cannot mutate Domain persistence;
+- built-in and Drools agree on the shared derivations, the real Drools
+  support-change test passes, and neither provider mutates Domain persistence;
 - Codex output is represented as AIJudgment rather than Fact/Estimate;
 - the Domain Rule consumes typed Evidence and returns a typed Domain Decision;
 - explanation/provenance identifies contributing Evidence and producer/input
@@ -231,7 +244,9 @@ Phase 114.1 closes only when:
 - Phase 32 Rule Engine and Inference Runtime: required foundation.
 - Entity Runtime / Entity Space / DataStore: StateFact source.
 - PostgreSQL DataStore path: preferred demo persistence and analytics source.
-- SIE: semantic/RDF/vector evidence provider.
+- SIE: semantic/RDF/vector evidence provider. Jena assessment belongs to Phase 114.2.
+- Drools: required for this demonstration only. Record the tested JDK and
+  dependency versions. No new engine dependency in CNCF core.
 - JudgmentAction / Continuation / Candidate Admission: reuse where applicable
   for generative judgment boundaries.
 - AI Audit: record integration where already available; not a closure blocker
@@ -251,3 +266,9 @@ See [Phase 114.1 checklist](phase-114.1-checklist.md).
 ## Split decision (2026-11-26)
 
 Depends on Phase 114. Retains the original full hybrid vertical slice and acceptance obligations. Reuse the typed evaluation SPI and Textus AI adapter from Phase 114; Codex remains an optional provider route, not a core dependency. This phase is independent of sm-workflow Phase 25.5 closure.
+
+## Follow-up
+
+[Engine selection rationale](../journal/2026/12/2026-12-23-inference-provider-selection.md). Pass the HDR-03 fixture and findings to the Jena and common Rule Model study.
+
+[Phase 114.2](phase-114.2.md) compares Information and RDF Fact projections and explores governed rule descriptions and candidate return. Its work is outside this phase’s closure gate.

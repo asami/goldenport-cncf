@@ -1,5 +1,7 @@
 # docs/phase — Engineering Work Management
 
+Information and rule evidence planned 2026-12-23: [Phase 114.2](phase-114.2.md) / [checklist](phase-114.2-checklist.md). KnowledgeHub design drafts precede implementation after [Phase 114.1](phase-114.1.md).
+
 Component data integration foundation planned 2026-12-19: [Phase 126](phase-126.md) / [checklist](phase-126-checklist.md). Components publish Document (OLTP: reports, printing) and Data Product (OLAP/BI) projections derived from CML/SimpleObject, alongside Display; data supply moved from Phase 119. Deferred; no Session or implementation starts.
 
 [SalesOrder](../notes/display-model-v2-abstract-ui.md#salesorder) is the shared reference for Phase 126, Cozy Phase 98 and Toolchain Runner Phase 2. [Revision 1 design](../journal/2026/12/2026-12-22-phase-126-component-data-integration-design.md) maps six milestones to eleven workflow Steps. P126-01 selects the Display scope for the P126-02 handoff.
