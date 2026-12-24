@@ -86,7 +86,7 @@ Stage Status:
 - [ ] P114-11.b: Fact class, grounds, versions, where user permission is applied, and unknown, refused and failed results specified.
 - [ ] P114-11.c: Use of CNCF rule evaluation by SIE confirmed, with call cycles between the two SPIs excluded.
 - [ ] P114-11.d: Source-read decision and the extended Knowledge representation specified, including which Component asks, which answers for each source and what happens without an answer.
-- [ ] P114-11.e: Contents of a generation request, the Event and Job that send it, and how SIE receives Entity and Information content specified.
+- [ ] P114-11.e: Handover of Ideas from their owners to SIE specified, including the Event and Job that start it, versions, deletion and permission. The maker of the Ideas for Entities decided.
 
 ### P114-12 — SPI and test implementation
 
@@ -98,6 +98,7 @@ Stage Status:
 
 - [ ] P114-13: The decision follows the current user's permission on every call, including after a change. Without an answer the Fact is withheld.
 - [ ] P114-13.b: Class, typed value, role, position, premises and definition versions round-trip. Existing Knowledge materializations are read unchanged, and an unknown version is rejected.
+- [ ] P114-13.c: CNCF converts approved Information into Ideas and passes them through the SPI to the test implementation. A revision and a withdrawal are passed with their versions, Candidate and Material are never included, and a repeated handover changes nothing.
 
 ### P114-14 — Handoff
 

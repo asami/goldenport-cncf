@@ -58,9 +58,12 @@ Inference and the fact model
   the fact model. CNCF connects to it through an SPI.
 - SIE is the Component that operates the Rule Engine and the RDF graph engine to
   perform semantic integration.
-- SIE appears to be the right place to manage Ideas. The owner stated this as an
-  inclination, not as a final decision.
-- It is natural for SIE to refer to textus-bok for terms (2026-12-25).
+- The architecture centered on Ideas is accepted (2026-12-25). The owner of each
+  source makes its part of the Ideas and passes it to SIE: textus-bok for terms
+  and CNCF for Information. SIE manages the joined Ideas. This replaces the
+  earlier idea that SIE reads terms from textus-bok.
+- CNCF stores Information physically. Lake manages Material and the Workbench
+  manages Candidates.
 - A separate layer makes a fact model from the application context, including
   security, authentication and authorization, and provides it for processing. It
   has no update operations. Its name is provisional and is not fixed here. This
@@ -112,9 +115,9 @@ replaces them. The owner still has to confirm this reading.
 | Disclosure of a derived Fact | Only when the user can read its subject and every premise. Disclosing a conclusion alone needs explicit permission; who grants it is not decided | Owner, tried in Phase 114.2 |
 | SPI operations and their names | Generate, status, find Facts, network, explain and infer; names are provisional |
 | Who decides whether a user may read a source | The Component that owns the source, asked through a CNCF contract | P114-11 |
-| How a source change reaches the fact model | The source raises an Event. A CNCF Job names the changed sources and versions to SIE, without their content | P114-11 |
-| How SIE reads terms from textus-bok | Not decided. The current SIE design forbids a dependency on textus-bok, which already depends on SIE | SIE and textus-bok |
-| How SIE receives Entity and Information content | Not decided | P114-11 and SIE |
+| How a source change reaches the fact model | The source raises an Event. The owner passes the changed Ideas with their versions to SIE. For Information, a CNCF Job does this | P114-11 |
+| Who makes the Ideas for Entities | CNCF through a common conversion, in place of each Component that holds the Entity | P114-11 |
+| How textus-bok passes Ideas to SIE | Not decided | SIE and textus-bok |
 | How SIE uses CNCF rule evaluation | Through the existing InferenceEngine SPI, adding approved RuleSets by identifier and version, and declared conditions | P114-11 |
 | Multivalued associations as rule input | Not decided | P114-11 and Phase 114.2 |
 | Sharing a fact model between runtimes, its storage and its rebuild unit | Not decided | SIE |
