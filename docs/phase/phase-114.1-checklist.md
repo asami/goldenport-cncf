@@ -12,6 +12,7 @@ Status: PLANNED
 - [ ] Define minimal provenance, validity/version, producer, and input-Evidence links.
 - [ ] Map existing Phase 32 Fact/WorkingMemory to the prototype.
 - [ ] Reconcile naming/semantics with Candidate-Admission Evidence; do not create two generic Evidence authorities.
+- [ ] Record the correspondence to the data, derived and AI fact classes, and the treatment of Measure and Estimate.
 
 ## HDR-02 Entity Space StateFact path
 
@@ -54,6 +55,7 @@ Status: PLANNED
 - [ ] Normalize result to AIJudgment with rationale and evidence references.
 - [ ] Do not map LLM self-confidence to calibrated Estimate.
 - [ ] Supply deterministic test provider/recorded result.
+- [ ] Give the judgment data and DerivedFacts from RDF inference and rules as input, with their classes and sources.
 
 ## HDR-07 Domain Rule and decision
 
@@ -64,6 +66,7 @@ Status: PLANNED
 - [ ] Show the EmbeddingSimilarity Measure in the explanation.
 - [ ] Show the AIJudgment as Judgment, not Fact.
 - [ ] Keep evaluation pure with respect to persistent Domain state.
+- [ ] Record the owner's decision on using AIJudgment as rule input. Under the current proposal, verify that no DerivedFact has an AIJudgment premise and that a decision using one is not returned as derived.
 
 ## HDR-08 End-to-end demonstrator
 
@@ -87,4 +90,4 @@ Status: PLANNED
 - [ ] Phase review completed.
 - [ ] Phase 114.1 marked CLOSED only after the above gates are satisfied.
 
-- [ ] Reuse Phase 114 typed SPI and Textus AI Phase 9 adapter; qualify hybrid evidence composition separately.
+- [ ] Reuse Phase 114 typed SPI and Textus AI Phase 10 adapter (named Phase 9 before 2026-12-24); qualify hybrid evidence composition separately.

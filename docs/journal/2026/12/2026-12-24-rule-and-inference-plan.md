@@ -1,0 +1,99 @@
+# Rules, functions, tables and the fact model in the Phase 114 series
+
+Date: 2026-12-24\
+Status: Planning record for [Phase 114](../../../phase/phase-114.md), [114.1](../../../phase/phase-114.1.md) and [114.2](../../../phase/phase-114.2.md). Proposals are not accepted contracts.
+
+## Starting point
+
+These findings come from reading the CNCF and Cozy sources. No build or CML
+example was run for them.
+
+- RuleSets, expressions and decision tables are assembled in Scala code.
+  Function calls, division, rounding and dates are outside the current
+  expression set.
+- CML has no function definition, and a Rule section is not converted to a
+  CNCF RuleSet.
+- CCL, the CML expression language, is a design note from 2026-09-28. The
+  [runtime note](../../../notes/ccl-constraint-execution-model.md) already lists
+  the coexistence of interpreted evaluation and compiled projection as open.
+- Guideline has neither a specification nor an implementation.
+
+## Decided by the owner
+
+Planning
+- Settle the specification first, then start implementation.
+- Rework Phases 114, 114.1 and 114.2 to include the specifications under
+  discussion, and add a new Phase only if one is still needed.
+
+Rule definition
+- A function body can be written as an expression in CML, and should be
+  projectable to a Scala implementation.
+- The expression language is selectable. The default is not decided.
+- External definitions can override functions. A function follows the Strategy
+  pattern; ideally, loading an external definition adds an implementation.
+- A table can come from an external configuration file or a database. Its
+  default can be placed in CML.
+- When an external table is configured but does not work, it is an error and
+  the default is not used. Removing the setting restores the default.
+- A Guideline stands beside Constraint and only warns.
+
+Inference and the fact model
+- Connect RDF inference, Fact inference by rules and generative AI. Process
+  recorded Facts, inferred Facts and AI results separately.
+- The Fact model inferred by RDF and rules is input to generative AI.
+- Knowledge is the abstraction over Information, BoK terms and Entities.
+- Generate the fact model in advance, retrieve it through MCP, and also infer
+  dynamically. Integrate it with the security model.
+- SIE (`textus-semantic-integration-engine`) is intended to operate and provide
+  the fact model. CNCF connects to it through an SPI.
+
+## Open questions — rule definition
+
+P114-04 answers these.
+
+| Question | Proposal | Main alternative |
+| --- | --- | --- |
+| Default expression language | CCL for rules, functions and guards | FEEL, which has JVM implementations but by default returns null on failure |
+| Further languages | FEEL first, others on demand | Decide them all at the start |
+| Function side effects | None; the current time is passed as an argument | Allow declared effects |
+| Rules for external functions | The same as for tables: error when unusable, default when unset | Separate rules for functions |
+| What an external function may contain | An expression, or the name of a Scala implementation already deployed | Compile code when loading |
+| Running an external expression | Evaluate the checked expression tree | Generate and compile Scala when loading |
+| Replacing a table | Replace all rows | Add or override single rows |
+| Overlapping table rows | Error when loading | Priority or first match |
+| External formats | YAML and JSON files first, plus one dedicated database form | CSV or arbitrary queries from the start |
+| When a wrong setting is reported | At startup | At the first evaluation |
+| Database unreachable after startup | Continue with the definitions already loaded and report the failure | Stop evaluation |
+| Guideline form | A separate kind with its own warning result | A severity on Constraint |
+| CML Rule conversion | To be drafted | — |
+
+Continuing after a later database failure does not contradict the owner's
+decision, provided the loaded external rows stay in use: the CML default never
+replaces them. The owner still has to confirm this reading.
+
+## Open questions — inference and the fact model
+
+| Question | Proposal or current state | Answered by |
+| --- | --- | --- |
+| AI results as rule premises | Not for a DerivedFact. A Domain Decision may use them as declared Evidence, and is not returned as derived. Phase 114.1 HDR-07 already passes an AIJudgment to a rule | Owner, before HDR-07 |
+| Fact class of Measure and Estimate | None; they are never converted into Facts | Phase 114.1 |
+| Disclosure of a derived Fact | Only when the user can read its subject and every premise. Disclosing a conclusion alone needs explicit permission | Owner, tried in Phase 114.2 |
+| SPI operations and their names | Not decided | P114-11 |
+| How SIE uses CNCF rule evaluation | Not decided | P114-11 |
+| Multivalued associations as rule input | Not decided | P114-11 and Phase 114.2 |
+| Sharing a fact model between runtimes, its storage and its rebuild unit | Not decided | SIE |
+| Generative AI calling MCP during an application flow | Conflicts with the Textus AI Phase 7 policy, under which CNCF gathers evidence before the call | Textus AI |
+
+## Allocation
+
+Phase 114 receives rule definition because functions, tables and Guideline are
+implementations and uses of its Value, Selection and Predicate contracts. They
+form a second Stage so that sm-workflow Phase 25.5 does not wait for them.
+Conversion of CML Rules for the built-in engine needs neither Drools nor Jena,
+so it belongs there too. The SPI is a third Stage: it concerns externally
+supplied Facts and can be accepted without the rule definition work.
+
+Phases 114.1 and 114.2 stay demonstrators. Turning either into a product Phase
+would replace its acceptance criteria. Drafts of separate Phases 127 and 128
+were withdrawn on the same day: with the production fact model in SIE, nothing
+remains in CNCF that the Phase 114 series cannot hold.

@@ -1,12 +1,95 @@
-# Phase 114 - Typed Domain Rule Evaluation Checklist
+# Phase 114 - Typed Domain Rule Evaluation and Rule Definition Checklist
 
 Status: PLANNED
+
+[Plan](phase-114.md) · [Planning journal](../journal/2026/12/2026-12-24-rule-and-inference-plan.md)
+
+## Stage 1 — Typed evaluation
+
+Stage Status:
+- Current status: OPEN
+- Owner: CNCF
+- Update rule: Stage 1 is DONE when every item in this section is checked. Stages 2 and 3 do not affect it.
 
 - [ ] Reuse Phase 32 contracts; define typed Predicate, Selection and Value.
 - [ ] Define provider-neutral SPI, decline/failure/invalid output and provenance.
 - [ ] Verify deterministic evaluation, candidate membership and domain constraints.
 - [ ] Preserve evaluation/action separation, authorization, UoW/Safety Sandbox and audit.
 - [ ] Verify provider substitution and deterministic bootstrap routing.
-- [ ] Phase 32 regression and independent review pass; release compatible SPI for Textus AI Phase 9.
+- [ ] Phase 32 regression and independent review pass; release compatible SPI for Textus AI Phase 10 (named Phase 9 before 2026-12-24).
 - [ ] Coordinate downstream integration evidence with sm-workflow 25.5 without circular closure dependencies.
 - [ ] Full hybrid evidence acceptance is relocated to [Phase 114.1](phase-114.1-checklist.md).
+- [ ] The owner accepts the Stage 1 specification before implementation, after one review confirms that functions, tables, warnings and externally supplied Facts can be added compatibly.
+
+## Stage 2 — Rule definition
+
+Stage Status:
+- Current status: OPEN
+- Owner: CNCF
+- Update rule: P114-05 to P114-10 stay unstarted until P114-04 is accepted, which confirms or rewrites them. Mark an item DONE only with linked evidence.
+
+### P114-04 — Settle the specification
+
+- [ ] P114-04: The owner accepts an answer to every open rule-definition question in the planning journal, with its reason.
+- [ ] P114-04.b: Function declaration, types, expression languages, side effects, implementation selection and failures specified.
+- [ ] P114-04.c: Table columns, matching, default rows, external sources, replacement and checks specified.
+- [ ] P114-04.d: Guideline result specified, separate from a constraint violation.
+- [ ] P114-04.e: Loading of an approved definition version and the Event on a change of the active definition specified. A RuleSet can later accept declarations for evaluation timing, accepted conditions and conclusion-only disclosure.
+- [ ] P114-04.f: Differences between the current specification and implementation resolved or assigned: GUARD expressions, the evaluation-order record, and descriptor conditions and outputs that are read but not evaluated.
+- [ ] P114-04.g: Conversion from a CML Rule to a RuleSet specified for each rule family.
+- [ ] P114-04.h: Outcome of PR 6 rechecked, Cozy handoff agreed and implementation explicitly authorized by the owner.
+
+### P114-05 — Functions
+
+- [ ] P114-05: A rule expression calls a function through its declared name and types only.
+- [ ] P114-05.b: Generated Scala and the runtime evaluator return the same value or failure for one shared set of cases, including decimal rounding, absent values, and short-circuit `and` / `or`.
+
+### P114-06 — Decision tables
+
+- [ ] P114-06: A table with default rows from CML evaluates without external configuration.
+- [ ] P114-06.b: Rows from a file and from a database evaluate under the same declared columns and types.
+
+### P114-07 — External definitions
+
+- [ ] P114-07: An unreachable, malformed or wrongly typed configured table is an error. The CML default is never used in its place.
+- [ ] P114-07.b: Removing the setting restores the CML default.
+- [ ] P114-07.c: External function definitions follow the rules accepted in P114-04 and cannot run arbitrary code.
+- [ ] P114-07.d: A failed load leaves the registered implementations and the current selection unchanged.
+- [ ] P114-07.e: Only an approved version is loaded, and changing the active definition raises the specified Event.
+
+### P114-08 — Guideline
+
+- [ ] P114-08: A Guideline produces a warning, and the result carries no violation because of it.
+
+### P114-09 — CML Rule conversion
+
+- [ ] P114-09: A Rule generated from CML and the equivalent RuleSet built in Scala give the same result.
+- [ ] P114-09.b: An unsupported construct is reported during generation with its CML source position.
+
+### P114-10 — Stage acceptance
+
+- [ ] P114-10: One example runs from CML through a function, a table and a Guideline with default, file and database definitions, and its evidence names each implementation, source and version.
+- [ ] P114-10.b: Negative cases, Stage 1 and Phase 32 regressions, the full test gate and independent review pass.
+
+## Stage 3 — Fact model SPI
+
+Stage Status:
+- Current status: OPEN
+- Owner: CNCF
+- Update rule: P114-12 and P114-13 stay unstarted until P114-11 is accepted, which confirms or rewrites them.
+
+### P114-11 — Settle the SPI
+
+- [ ] P114-11: The owner accepts the SPI operations, inputs, results and failures, reviewed with the SIE owner. Every open fact-model question in the planning journal is answered or assigned to SIE.
+- [ ] P114-11.b: Fact class, grounds, versions, permission context, and unknown, refused and failed results specified.
+- [ ] P114-11.c: Use of CNCF rule evaluation by SIE decided, including any addition to the existing engine SPI.
+
+### P114-12 — SPI and test implementation
+
+- [ ] P114-12: The SPI and a deterministic test implementation pass one set of contract tests that a provider can also run.
+- [ ] P114-12.b: Unavailable provider, refusal, unknown result, exceeded limit and an incompatible version are covered. A hidden premise and an absent premise give the same answer.
+- [ ] P114-12.c: No SIE, RDF store or vector store type appears in the SPI, and CNCF runs without SIE.
+
+### P114-13 — Handoff
+
+- [ ] P114-13: Released SPI and contract tests handed to SIE. Acceptance of the SIE implementation stays with SIE.

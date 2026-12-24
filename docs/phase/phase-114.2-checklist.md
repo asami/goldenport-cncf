@@ -1,4 +1,4 @@
-# Phase 114.2 — Information and rule evidence checklist
+# Phase 114.2 — Knowledge-based fact model and rule evidence checklist
 
 Status: PLANNED\
 Plan: [Phase 114.2](phase-114.2.md)
@@ -8,12 +8,15 @@ Plan: [Phase 114.2](phase-114.2.md)
 - [ ] Record the revisions of KnowledgeHub drafts 01–06, distinguish draft choices from adopted runtime contracts, and identify omissions affecting the fixture.
 - [ ] Confirm Phase 114.1 results and document which adapters and evidence types are reusable.
 - [ ] Freeze a synthetic edition, ordered chapters, source fragments, a shared external reference, two contexts, and distinct rule and Information revisions. Include a co-author link with its own attributes.
+- [ ] Fix one Knowledge snapshot covering a term, an Entity and an Information record, under the knowledge-side rules. Obtain the owner's acceptance of the specification needed for the example before implementation.
 
 ## P114.2-02 — Direct Fact projection
 
 - [ ] Map a direct type, scalar year, association, ordered composition and association-class attributes without requiring an RDF store.
 - [ ] Preserve input identity, model version, Information revision, link identity, context, source and evidence kind. Verify stable Fact identity on replay and separation across contexts.
 - [ ] Distinguish a supplied assertion from an observation or an inferred conclusion. Reject malformed values with diagnostics. Represent missing and unresolved values without inventing negative Facts.
+- [ ] Give each Fact its class, typed value, role, position, premises and definition versions. Round-trip chapter order and co-author order.
+- [ ] Generate one fact model from the snapshot and read it through the Phase 114 Stage 3 SPI. Verify that the same snapshot and definition versions reproduce the same Facts.
 
 ## P114.2-03 — RDF comparison and Jena assessment
 
@@ -34,6 +37,7 @@ Plan: [Phase 114.2](phase-114.2.md)
 - [ ] Prototype a rule record with input types, condition, conclusion, context, commons, authority and revision. Bind it to an existing, explicitly selected RuleSet version.
 - [ ] Check rule approval separately from source admissibility. Reject a draft, superseded rule, mismatched context or missing authorization before evaluation.
 - [ ] Verify that arbitrary text in Information never becomes executable code. Document the boundary between rule authoring and execution.
+- [ ] Map one rule with a function call and one with a decision table. Record which targets support them.
 
 ## P114.2-05 — Inference and candidate return
 
@@ -44,6 +48,10 @@ Plan: [Phase 114.2](phase-114.2.md)
 - [ ] Trace the DerivedFact to rule/version, input Facts, context, Information revisions and supporting fragments without exposing restricted content.
 - [ ] Return a review candidate only. Verify no source mutation, approval, publication or action firing. An approved rule does not approve its output.
 - [ ] Replay without duplicate candidates or self-supporting derivations. On source correction or withdrawal, stop serving stale proposals as current while retaining their derivation history.
+- [ ] Pass conflicting premises as unknown.
+- [ ] Evaluate with a declared base year. Verify that the condition is shown in the result and the generated Facts are unchanged.
+- [ ] Keep an AI reading that conflicts with the record as an AI opinion. Verify that the derived conclusion is unchanged.
+- [ ] Decide disclosure for two synthetic users. Verify that a hidden premise and an absent premise give the same answer. Mark the disclosure rule as a proposal until the owner accepts it.
 
 ## P114.2-06 — Demonstration and closure
 
@@ -52,3 +60,4 @@ Plan: [Phase 114.2](phase-114.2.md)
 - [ ] Demonstrate both input routes, isolated contexts and the author counterexample. Verify that a restricted source cannot be recovered through the explanation.
 - [ ] Run focused projection/inference tests and Phase 32 regressions. Record reproducible inputs, observed outcomes and any unavailable integrations.
 - [ ] Review the prototype with the KnowledgeHub draft owners. Record decisions, OPEN items and follow-up owners in the design journal. Reconcile checklist and plan before closure.
+- [ ] Hand the representation, generation, disclosure and conditional-evaluation findings to SIE and to the Phase 114 Stage 3 SPI.

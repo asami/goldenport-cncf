@@ -274,6 +274,9 @@ runtime evaluation use the CNCF Rule Engine.
 
 ## Phase 114 Demonstrator Implementation Plan
 
+Since the 2026-11-26 split, the demonstrator described here is
+[Phase 114.1](../phase/phase-114.1.md). "Phase 114" below refers to it.
+
 Phase 114 is the first implementation proving ground for this note. It should
 prefer thin adapters and one vertical scenario over framework generalization.
 

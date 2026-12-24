@@ -1,19 +1,27 @@
-# Phase 114.2 — Information Model and Knowledge-based Rule Engine
+# Phase 114.2 — Knowledge-based Fact Model and Rule Engine Demonstrator
 
 Status: PLANNED\
 Planned: 2026-12-23\
+Replanned: 2026-12-24\
 Owner: CNCF Rule / Information integration\
 Execution started: no\
 Checklist: [Phase 114.2 acceptance](phase-114.2-checklist.md)\
-Rationale: [Information and rule evidence](../journal/2026/12/2026-12-23-information-rule-evidence.md)
+Rationale: [Information and rule evidence](../journal/2026/12/2026-12-23-information-rule-evidence.md) and [rule and inference plan](../journal/2026/12/2026-12-24-rule-and-inference-plan.md)
 
 ## Outcome
 
-Demonstrate how a versioned Information record supplies admissible Facts to the
-existing rule runtime. Compare direct and RDF-mediated inputs, evaluate a rule
+Demonstrate how a versioned Knowledge snapshot supplies admissible Facts to the
+existing rule runtime. Knowledge covers terms, Entities and Information; the
+example centers on an Information record. Compare direct and RDF-mediated inputs, evaluate a rule
 within its authorized context, and return a traceable candidate for review.
 The result should establish which mappings can be shared and which require
 domain-specific interpretation.
+
+This phase remains a demonstrator on synthetic data. It generates one fact model
+from one snapshot and tries the disclosure decision and conditional evaluation.
+The example reads Facts through the [Phase 114](phase-114.md) Stage 3 SPI and
+its test implementation. SIE owns the production fact model, including storage,
+rebuilding, MCP access and enforcement of permissions.
 
 ## Sequence and boundaries
 
@@ -22,12 +30,22 @@ First, develop the rule and evidence drafts in bok-knowledgehub under
 before CNCF implementation. Record the draft revisions and the decisions needed
 for the example at handoff. Other questions can remain OPEN.
 
-Schedule implementation after [Phase 114.1](phase-114.1.md). Reuse its HDR-01
-through HDR-04 evidence and projection findings, [Phase 114](phase-114.md)
-typed evaluation and [Phase 32](phase-32.md) immutable WorkingMemory. This
+The owner accepts the specification needed for the example in P114.2-01 before
+implementation starts. Schedule implementation after [Phase 114.1](phase-114.1.md). Reuse its HDR-01
+through HDR-04 evidence and projection findings, Phase 114
+Stage 1 typed evaluation and Stage 3 SPI, and [Phase 32](phase-32.md) immutable WorkingMemory. This
 follow-up adds no closure condition to any of those phases. It does not start
 a second engine, mandate RDF storage, publish a generic ABI or authorize
 execution of user-authored code.
+
+## Snapshot, fact classes and routes
+
+Both routes start from the same Knowledge snapshot, normalized once. "Direct"
+means that a route does not pass through RDF. The knowledge side owns the
+snapshot and normalization rules; this phase translates the snapshot for the
+rule runtime and for RDF. Each Fact keeps its class (data, derived or AI),
+premises and definition versions. An RDF conclusion reaches a rule only as an
+explicitly supplied Fact with a fixed version.
 
 ## Provider roles and common Rule Model study
 
@@ -44,7 +62,10 @@ existing RuleSet and RuleProgram. Sketch how Cozy could translate a typed
 condition and conclusion into a built-in program, Drools DRL and Jena rules.
 Use one common example and one unsupported construct. Document differences
 in missing-value semantics, retraction and explanations. Reject unsupported
-mappings explicitly. The study requires neither a production generator nor
+mappings explicitly. Include a rule that calls a declared function and one that
+uses a decision table, following the Phase 114 Stage 2 specification as far as
+it has been accepted. Conversion for the built-in engine belongs to Stage 2;
+this study covers the other targets. The study requires neither a production generator nor
 changes to the SimpleModeling, Cozy or SIE repositories.
 
 P114.2-05 keeps Drools symbolic conclusions and SIE graph entailments
@@ -55,10 +76,10 @@ invalidation across runs. Automatic cross-engine chaining is out of scope.
 ## Work items
 
 - [ ] P114.2-01 — Pin the draft inputs, synthetic book fixture and expected evidence.
-- [ ] P114.2-02 — Project typed Information values and links directly to Facts.
+- [ ] P114.2-02 — Project typed Knowledge values and links directly to Facts and generate one fact model.
 - [ ] P114.2-03 — Compare the RDF route, Jena inference via SIE and shared Statement options.
 - [ ] P114.2-04 — Prototype scoped rule records, resolve an approved RuleSet and assess a common Rule Model.
-- [ ] P114.2-05 — Evaluate evidence and return a proposed Information change with its explanation.
+- [ ] P114.2-05 — Evaluate evidence, try a declared condition and disclosure, and return a proposed Information change with its explanation.
 - [ ] P114.2-06 — Verify the complete scenario and record remaining design choices.
 
 ## Acceptance scenario
@@ -70,10 +91,16 @@ Changing the year to 1945 removes the basis for the earlier candidate.
 An absent year remains unknown. The fixture must also show why the book's
 author cannot automatically be asserted as the chapter's author.
 
+The same record exercises three further cases. Evaluation with a declared base
+year of 1925 returns its own result and leaves the generated Facts unchanged.
+An AI reading of 1950 is kept as an AI opinion and does not change the
+conclusion. A user who cannot read a premise receives the same answer as when
+the fact does not exist.
+
 Completion requires reproducible positive and negative results, Phase 32
 regression evidence, and a documented decision on each prototype boundary.
 Record a recommendation on Jena placement, provider coverage and the
 SimpleModeling/Cozy mapping, including unresolved issues. A decision to defer
 requires reasons and the evidence still needed.
-Any deferred product work must have a destination. No production rollout is
+Any deferred product work must have a destination. SIE receives fact model work and Phase 114 Stage 3 receives SPI findings. No production rollout is
 implied by a successful demonstration.

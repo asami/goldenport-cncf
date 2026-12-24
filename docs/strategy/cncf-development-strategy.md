@@ -5452,14 +5452,22 @@ declarations, migrate ManualSpec, TimingSpec and ForkSpec, and preserve the
 ordinary test selection. CNCF delivered the bounded TCM-05 ADMISSION work in
 `9c6d86d6`. Phase 103 stays closed and label-based invocation remains separate.
 
-### 9.72 Rule definition in CML
+### 9.72 Rules and inference
 
-[Phase 127](../phase/phase-127.md) / [checklist](../phase/phase-127-checklist.md)
-is PLANNED, all items OPEN and execution has not started. Extend the existing
-Rule Engine so that rules, functions and decision tables are defined in CML and
-functions and tables can be replaced from outside. Settling the specification
-is the first Step and gates all implementation. Cozy owns the CML grammar and
-Scala generation. Phase 32 stays closed.
+Three kinds of inference are to work together: RDF inference over Knowledge,
+Fact inference by the Rule Engine, and generative AI. The Phases below are
+PLANNED, and each settles its specification before implementation starts.
+
+- [Phase 114](../phase/phase-114.md) delivers typed evaluation (Stage 1), rule
+  definition in CML with external functions and tables (Stage 2), and the fact
+  model SPI (Stage 3). Only Stage 1 is needed by sm-workflow Phase 25.5, Textus
+  AI Phase 10 and Phase 114.1.
+- [Phase 114.1](../phase/phase-114.1.md) demonstrates hybrid evidence.
+- [Phase 114.2](../phase/phase-114.2.md) demonstrates a fact model generated from
+  a Knowledge snapshot.
+
+SIE owns the production fact model and connects through the CNCF SPI. Cozy owns
+the CML grammar and Scala generation. Phase 32 stays closed.
 
 ## Status Navigation Erratum — 2026-09-28
 
