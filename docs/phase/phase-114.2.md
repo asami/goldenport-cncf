@@ -72,7 +72,8 @@ Use one common example and one unsupported construct. Document differences
 in missing-value semantics, retraction and explanations. Reject unsupported
 mappings explicitly. Include a rule that calls a declared function and one that
 uses a decision table, following the Phase 114 Stage 2 specification as far as
-it has been accepted. Conversion for the built-in engine belongs to Stage 2;
+it has been accepted. In the product, the Component manages the abstract rule
+model in CML; the rule records tried here do not replace it. Conversion for the built-in engine belongs to Stage 2;
 this study covers the other targets. The study requires neither a production generator nor
 changes to the SimpleModeling, Cozy or SIE repositories.
 

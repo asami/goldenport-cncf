@@ -34,7 +34,7 @@ Stage Status:
 - [ ] P114-04.b: Function declaration, types, expression languages, side effects, implementation selection and failures specified.
 - [ ] P114-04.c: Table columns, matching, default rows, external sources, replacement and checks specified.
 - [ ] P114-04.d: Guideline result specified, separate from a constraint violation.
-- [ ] P114-04.e: The owner of the authoritative approved rule and table versions decided. Loading of an approved definition version and the Event on a change of the active definition specified. A RuleSet can later accept declarations for evaluation timing, accepted conditions and conclusion-only disclosure.
+- [ ] P114-04.e: The abstract rule model is managed by the Component. Its scope and version, and the authority and approval of external expressions and tables, specified. Loading of an approved definition version and the Event on a change of the active definition specified. A RuleSet can later accept declarations for evaluation timing, accepted conditions and conclusion-only disclosure.
 - [ ] P114-04.f: Differences between the current specification and implementation resolved or assigned: GUARD expressions, the evaluation-order record, and descriptor conditions and outputs that are read but not evaluated.
 - [ ] P114-04.g: Conversion from a CML Rule to a RuleSet specified for each rule family.
 - [ ] P114-04.h: Outcome of PR 6 rechecked, Cozy handoff agreed and implementation explicitly authorized by the owner.

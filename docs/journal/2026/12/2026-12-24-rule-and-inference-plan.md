@@ -36,6 +36,7 @@ Rule definition
 - When an external table is configured but does not work, it is an error and
   the default is not used. Removing the setting restores the default.
 - A Guideline stands beside Constraint and only warns.
+- The abstract rule model is managed by the Component.
 
 Inference and the fact model
 - Connect RDF inference, Fact inference by rules and generative AI. Process
@@ -79,7 +80,9 @@ P114-04 answers these.
 | When a wrong setting is reported | At startup | At the first evaluation |
 | Database unreachable after startup | Continue with the definitions already loaded and report the failure | Stop evaluation |
 | Guideline form | A separate kind with its own warning result | A severity on Constraint |
-| Who edits, approves and keeps the authoritative version | CML in Git is authoritative: review and merge are the approval, and the Component version is the rule version. For external tables and expressions, the configured file or database is authoritative, and CNCF records the version when loading | — |
+| Scope of the abstract rule model | Premises, the kind of decision and result types, without expressions and table contents. Defined in CML; its version follows the Component version, with a content digest to show whether a rule changed | — |
+| Authority for external expressions and tables | The configured file or database. CNCF records the version and digest when loading and holds no authoritative copy | — |
+| Approval of external definitions in a database | Load only versions approved through an Operation | Treat the database content as approved and only record it |
 | CML Rule conversion | To be drafted | — |
 
 Continuing after a later database failure does not contradict the owner's
