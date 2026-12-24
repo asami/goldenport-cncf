@@ -42,8 +42,10 @@ Rule definition
 - When an external table is configured but does not work, it is an error and
   the default is not used. Removing the setting restores the default.
 - A Guideline stands beside Constraint and only warns.
-- A Fact is the basic unit of meaning that the Rule Engine handles. The owner
-  stated this as a direction on 2026-12-25.
+- A Fact is the basic unit of meaning that the Rule Engine handles. Fact is an
+  abstraction with two forms, an object and a triple. An object is a Fact as it
+  is, and this is the primary form. A triple is term/predicate/term. The owner
+  decided this on 2026-12-25.
 - The standard rule model is the CML description of rules as objects. The
   Component manages it.
 
@@ -101,7 +103,12 @@ P114-04 answers these.
 | Library that holds the model | Not decided; Cozy produces it and CNCF reads it | — |
 | Authority for external expressions and tables | The configured file or database. CNCF records the version and digest it uses and holds no authoritative copy | — |
 | Approval of external definitions in a database | The database is authoritative, a CNCF Operation approves a version, and only approved versions are loaded | Treat the database content as approved and only record it |
-| Subject of a Fact | Add an optional subject. A rule starts from one target and follows single-valued associations; references are resolved to Fact identifiers before evaluation. The current Fact has a name and value but no subject | Add no subject, or let the engine match combinations of targets |
+| Current name-and-value Facts | Move them all at once: a value of a target becomes an attribute of its object, and a condition such as a base year becomes an attribute of a condition Value Object | Keep an adapter for the old form |
+| How an object enters evaluation | An immutable copy with its identifier and revision, taken before evaluation. The engine reads no database | Pass the live object |
+| Rules across objects and triples | Premises bind variables; a term and an object are joined by identifier. Syntax not decided | Object navigation only |
+| Form of a derived result | A triple by default, or an object when the rule declares a Value Object as its result type. The source object is never changed | Always one form |
+| Associations with several values | The expression states the quantifier; comparing one directly with a single value is a check error | Implicit matching |
+| Literal values in a triple | A typed value counts as a term | Terms are identifiers only |
 | CML Rule conversion | To be drafted | — |
 
 Continuing after a later database failure does not contradict the owner's
@@ -122,7 +129,7 @@ replaces them. The owner still has to confirm this reading.
 | Who makes the Ideas for Entities | CNCF through a common conversion, in place of each Component that holds the Entity | P114-11 |
 | How textus-bok passes Ideas to SIE | Not decided | SIE and textus-bok |
 | How SIE uses CNCF rule evaluation | Through the existing InferenceEngine SPI, adding approved RuleSets by identifier and version, and declared conditions | P114-11 |
-| Multivalued associations as rule input | Not decided | P114-11 and Phase 114.2 |
+| Multivalued associations as rule input | See the rule-definition table | P114-04, tried in Phase 114.2 |
 | Sharing a fact model between runtimes, its storage and its rebuild unit | Not decided | SIE |
 | Which queries check source versions before answering | Not decided | SIE |
 | Generative AI calling MCP during an application flow | Conflicts with the Textus AI Phase 7 policy, under which CNCF gathers evidence before the call | Textus AI |

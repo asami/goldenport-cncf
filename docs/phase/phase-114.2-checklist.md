@@ -26,7 +26,7 @@ Plan: [Phase 114.2](phase-114.2.md)
 
 - [ ] Compare the two routes for equivalent typed values, roles and evidence on the same revision. Separate asserted triples from SIE inference results.
 - [ ] Show that identical direct triples can lose link order, identity and provenance. Recover these from the complete exchange or report incomplete input.
-- [ ] Compare a binary Statement with a Record-shaped Fact for multiple roles. Record whether a shared abstraction helps. No universal triple conversion is required.
+- [ ] Compare a binary Statement with a Record-shaped Fact for multiple roles. Both are forms of the Fact abstraction decided on 2026-12-25; record what each form can and cannot carry. No universal triple conversion is required.
 - [ ] Verify that external IRI equality and similarity do not merge records. Document whether any additional semantics would require explicit OWL scope.
 
 ## P114.2-04 — Rule descriptions, authorization and common Rule Model

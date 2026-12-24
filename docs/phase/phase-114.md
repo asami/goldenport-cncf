@@ -30,7 +30,7 @@ Each Stage starts implementation only after the owner accepts its specification.
 - Textus AI implements the AI adapter outside CNCF core; OpenAI Structured Outputs is a provider implementation detail. Keep AI judgments distinct from facts and estimates. Validate domain types, candidate membership and constraints deterministically.
 - External execution uses admitted CNCF capability/UoW and Safety Sandbox boundaries. Preserve deterministic bootstrap routing, authorization and audit; avoid recursive AI routing.
 - Coordinate sm-workflow requirements, CNCF release, Textus AI integration and sm-workflow consumption within Phase 25.5. No temporary duplicate rule engine. Value is supported by CNCF; initial sm-workflow use prioritizes Predicate and Selection.
-- Review the contracts once against Stages 2 and 3, so that functions, tables, warnings and externally supplied Facts can be added without breaking them. This review adds no later function to Stage 1.
+- Review the contracts once against Stages 2 and 3, so that functions, tables, warnings, externally supplied Facts and the two Fact forms can be added without breaking them. This review adds no later function to Stage 1.
 
 ### Acceptance
 
@@ -50,6 +50,7 @@ The proposed mapping to the Stage 1 contracts is below. P114-04 confirms or chan
 | Decision table | Value or Selection |
 
 - **Standard rule model.** The CML description of rules as objects, managed by the Component. It includes the rules, their expressions and the default tables. CNCF derives the executable RuleSet and RuleProgram from it, runs them and records the versions used; it holds no authoritative rule. As a proposal, its version is the Component version with a content digest, and an external expression or table is loaded into the same model form before it replaces the default. No existing model is sufficient: RuleSet and RuleProgram lack input types, functions, missing-value handling and the CML source, and a RuleSet descriptor can be declared only at the Subsystem root.
+- **Facts.** Fact is an abstraction with two forms: an object, which is the primary form, and a term/predicate/term triple. The current Fact is a concrete name-and-value type whose Record content expressions and tables cannot read, so this adds attribute access, variables and matching to the engine. P114-04 decides how current rules move to the two forms.
 - **Functions.** A function declares its name, argument types and result type. A rule depends on the declaration only. Scala generated from a CML expression, handwritten Scala and an external expression are interchangeable implementations.
 - **Tables.** A table declares its columns and types. CML can supply its default rows, and a configured file or database can supply them instead.
 - **External definitions.** Loading takes place outside the engine and adds a checked implementation. Evaluation receives resolved definitions and reads no file, database or configuration. A configured external table that does not work is an error; removing the setting restores the default. P114-04 decides whether functions follow the same rule.

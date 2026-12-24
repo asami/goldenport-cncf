@@ -19,7 +19,7 @@ Stage Status:
 - [ ] Phase 32 regression and independent review pass; release compatible SPI for Textus AI Phase 10 (named Phase 9 before 2026-12-24).
 - [ ] Coordinate downstream integration evidence with sm-workflow 25.5 without circular closure dependencies.
 - [ ] Full hybrid evidence acceptance is relocated to [Phase 114.1](phase-114.1-checklist.md).
-- [ ] The owner accepts the Stage 1 specification before implementation, after one review confirms that functions, tables, warnings and externally supplied Facts can be added compatibly.
+- [ ] The owner accepts the Stage 1 specification before implementation, after one review confirms that functions, tables, warnings, externally supplied Facts and the two Fact forms can be added compatibly.
 
 ## Stage 2 — Rule definition
 
@@ -38,7 +38,7 @@ Stage Status:
 - [ ] P114-04.f: Differences between the current specification and implementation resolved or assigned: GUARD expressions, the evaluation-order record, and descriptor conditions and outputs that are read but not evaluated.
 - [ ] P114-04.g: Conversion from a CML Rule to a RuleSet specified for each rule family.
 - [ ] P114-04.h: Outcome of PR 6 rechecked, Cozy handoff agreed and implementation explicitly authorized by the owner.
-- [ ] P114-04.i: Whether a Fact has a subject decided, with references from expressions and tables, identifiers of derived Facts and compatibility with existing rules.
+- [ ] P114-04.i: Fact specified as an abstraction over objects and term/predicate/term triples, with immutable object input, rules across both forms, the form and identifier of derived results, associations with several values, literal terms and the migration of current name-and-value rules.
 
 ### P114-05 — Functions
 
