@@ -1,4 +1,4 @@
-# Phase 114.2 — Knowledge-based Fact Model and Rule Engine Demonstrator
+# Phase 114.2 — Idea-based Fact Model and Rule Engine Demonstrator
 
 Status: PLANNED\
 Planned: 2026-12-23\
@@ -10,8 +10,9 @@ Rationale: [Information and rule evidence](../journal/2026/12/2026-12-23-informa
 
 ## Outcome
 
-Demonstrate how a versioned Knowledge snapshot supplies admissible Facts to the
-existing rule runtime. Knowledge covers terms, Entities and Information; the
+Demonstrate how a versioned Idea snapshot supplies admissible Facts to the
+existing rule runtime. Idea is the abstraction over
+terms, Entities and Information, represented with the CNCF Knowledge model; the
 example centers on an Information record. Compare direct and RDF-mediated inputs, evaluate a rule
 within its authorized context, and return a traceable candidate for review.
 The result should establish which mappings can be shared and which require
@@ -41,7 +42,7 @@ execution of user-authored code.
 
 ## Snapshot, fact classes and routes
 
-Both routes start from the same Knowledge snapshot, normalized once. "Direct"
+Both routes start from the same Idea snapshot, normalized once. "Direct"
 means that a route does not pass through RDF. The Textus knowledge
 architecture defines the snapshot and normalization rules; this phase translates the snapshot for the
 rule runtime and for RDF. Each Fact keeps its class (data, derived or AI),
@@ -83,7 +84,7 @@ invalidation across runs. Automatic cross-engine chaining is out of scope.
 ## Work items
 
 - [ ] P114.2-01 — Pin the draft inputs, synthetic book fixture and expected evidence.
-- [ ] P114.2-02 — Project typed Knowledge values and links directly to Facts and generate one fact model.
+- [ ] P114.2-02 — Project typed Idea values and links directly to Facts and generate one fact model.
 - [ ] P114.2-03 — Compare the RDF route, Jena inference via SIE and shared Statement options.
 - [ ] P114.2-04 — Prototype scoped rule records, resolve an approved RuleSet and assess a common Rule Model.
 - [ ] P114.2-05 — Evaluate evidence, try a declared condition and disclosure, and return a proposed Information change with its explanation.

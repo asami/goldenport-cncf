@@ -41,7 +41,9 @@ Inference and the fact model
 - Connect RDF inference, Fact inference by rules and generative AI. Process
   recorded Facts, inferred Facts and AI results separately.
 - The Fact model inferred by RDF and rules is input to generative AI.
-- Knowledge is the abstraction over Information, BoK terms and Entities.
+- Idea is the abstraction over Information, BoK terms and Entities. It was first
+  named Knowledge and renamed on the same day. The CNCF Knowledge types keep
+  their name and represent Ideas.
 - Generate the fact model in advance, retrieve it through MCP, and also infer
   dynamically. Integrate it with the security model.
 - SIE (`textus-semantic-integration-engine`) is intended to operate and provide

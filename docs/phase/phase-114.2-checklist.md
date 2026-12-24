@@ -1,4 +1,4 @@
-# Phase 114.2 — Knowledge-based fact model and rule evidence checklist
+# Phase 114.2 — Idea-based fact model and rule evidence checklist
 
 Status: PLANNED\
 Plan: [Phase 114.2](phase-114.2.md)
@@ -8,7 +8,7 @@ Plan: [Phase 114.2](phase-114.2.md)
 - [ ] Record the revisions of KnowledgeHub drafts 01–06 available at the start, distinguish draft choices from adopted runtime contracts, and identify omissions affecting the fixture.
 - [ ] Confirm Phase 114.1 results and document which adapters and evidence types are reusable.
 - [ ] Freeze a synthetic edition, ordered chapters, source fragments, a shared external reference, two contexts, and distinct rule and Information revisions. Include a co-author link with its own attributes.
-- [ ] Fix one Knowledge snapshot covering a term, an Entity and an Information record, under the Textus knowledge architecture rules, without using KnowledgeHub at runtime. Obtain the owner's acceptance of the specification needed for the example before implementation.
+- [ ] Fix one Idea snapshot covering a term, an Entity and an Information record, under the Textus knowledge architecture rules, without using KnowledgeHub at runtime. Obtain the owner's acceptance of the specification needed for the example before implementation.
 
 ## P114.2-02 — Direct Fact projection
 
