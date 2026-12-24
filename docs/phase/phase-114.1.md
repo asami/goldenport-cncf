@@ -109,7 +109,7 @@ The fact model that SIE provides, reached through the
 | DefinedFact, StateFact, ObservedFact, DeclaredFact | Data | Keep the kind as detail |
 | DerivedFact | Derived | Keep the rule or RDF version and its premises |
 | AIJudgment | AI | Store apart from the fact model |
-| HumanJudgment | None | Becomes data when registered on the knowledge side |
+| HumanJudgment | None | Becomes data when registered in the Textus Component that owns the source |
 | Measure, Estimate | None (OPEN) | Never converted into a Fact |
 
 Whether a person has confirmed a value is a separate item, not a class.

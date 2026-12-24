@@ -47,6 +47,9 @@ Inference and the fact model
 - SIE (`textus-semantic-integration-engine`) is intended to operate and provide
   the fact model. CNCF connects to it through an SPI.
 - Cooperation with the Textus Workbench and the layers above it is likely needed.
+- KnowledgeHub is a framework separate from Textus and cannot be used as a basic
+  Textus function. The authoritative rule versions and Information that Textus
+  needs therefore require an owner within Textus.
 
 ## Open questions — rule definition
 
