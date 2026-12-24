@@ -101,14 +101,14 @@ Evidence kind and provenance are independent dimensions.
 
 ### Correspondence to the fact classes
 
-The Facts that SIE holds, reached through the
+The Facts of the FactSpace, reached through the
 [Phase 114](phase-114.md) Stage 3 SPI, separate data and derived content. A conclusion of generative AI is not a Fact. The Evidence kinds stay as the finer distinction.
 
 | Evidence kind | Fact class | Treatment |
 | --- | --- | --- |
 | DefinedFact, StateFact, ObservedFact, DeclaredFact | Data | Keep the kind as detail |
 | DerivedFact | Derived | Keep the rule or RDF version and its premises |
-| AIJudgment | None | Unconfirmed AI explicit knowledge, stored apart from the fact model. It enters the Ideas after a person confirms it and it is registered as Information |
+| AIJudgment | None | Unconfirmed AI explicit knowledge, stored apart from the FactSpace. It enters the Ideas after a person confirms it and it is registered as Information |
 | HumanJudgment | None | Becomes data when registered in the Textus Component that owns the source |
 | Measure, Estimate | None (OPEN) | Never converted into a Fact |
 
@@ -118,7 +118,7 @@ Whether a person has confirmed a value is a separate item, not a class.
 
 The proposal, not yet confirmed by the owner, is as follows. An AIJudgment is
 not a premise of a DerivedFact. A Domain Decision may use it as declared
-Evidence, and that decision is not returned to the fact model as derived.
+Evidence, and that decision is not returned to the FactSpace as derived.
 HDR-07 follows this proposal unless the owner decides otherwise.
 
 ## Required Vertical Slice

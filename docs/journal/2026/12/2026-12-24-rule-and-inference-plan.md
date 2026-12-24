@@ -72,8 +72,14 @@ Inference and the fact model
   manages Candidates.
 - A separate layer makes a fact model from the application context, including
   security, authentication and authorization, and provides it for processing. It
-  has no update operations. Its name is provisional and is not fixed here. This
-  narrows the earlier statement that SIE provides the fact model.
+  has no update operations. Its name, `textus-fact-lens`, is provisional.
+- IdeaSpace is the whole of the joined terms, Entities and Information.
+  FactSpace is the whole of the Facts made from it under criteria common to
+  every user (2026-12-25).
+- `textus-fact-lens` builds the FactSpace internally. It makes a fact model from
+  the user context and parameters such as interests, and the fact model is
+  retrieved through MCP. This narrows the earlier statement that SIE operates
+  and provides the fact model.
 - Cooperation with the Textus Workbench and the layers above it is likely needed.
   The owner sees the Workbench as handling Information, so approving rule
   versions there is not proposed.
@@ -108,10 +114,10 @@ P114-04 answers these.
 | Current name-and-value Facts | Move them all at once: a value of a target becomes an attribute of its object, and a condition such as a base year becomes an attribute of a condition Value Object | Keep an adapter for the old form |
 | How an object enters evaluation | An immutable copy with its identifier and version, taken before evaluation. The engine reads no database | Pass the live object |
 | Rules across objects and triples | Premises bind variables; a term and an object are joined by identifier. Syntax not decided | Object navigation only |
-| Form of a derived result | A triple by default, or an object when the rule declares a Value Object as its result type. The source object is never changed. A Value Object returns to SIE whole, as the value of one attribute of the target that the rule declares | Always one form |
+| Form of a derived result | A triple by default, or an object when the rule declares a Value Object as its result type. The source object is never changed. A Value Object enters the FactSpace whole, as the value of one attribute of the target that the rule declares | Always one form |
 | Associations with several values | The expression states the quantifier; comparing one directly with a single value is a check error | Implicit matching |
 | Missing or conflicting attribute | The result is unknown, kept apart from not matched. Today a derivation does not match, other expressions fail, and a table can select a row that accepts any value. A table result becomes unknown when a row has a condition on the unknown column | Keep the current behavior |
-| Class and grounds of an object | Held per attribute, because one object can mix data and derived values. The version is the Entity revision, or the fact model version for an object assembled by SIE | Held per object |
+| Class and grounds of an object | Held per attribute, because one object can mix data and derived values. The version is the Entity revision, or the FactSpace version for an object assembled from the FactSpace | Held per object |
 | Literal values in a triple | A typed value counts as a term | Terms are identifiers only |
 | CML Rule conversion | To be drafted | — |
 
@@ -129,13 +135,16 @@ replaces them. The owner still has to confirm this reading.
 | Disclosure of a derived Fact | Only when the user can read its subject and every premise. Disclosing a conclusion alone needs explicit permission; who grants it is not decided | Owner, tried in Phase 114.2 |
 | SPI operations and their names | Generate, status, find Facts, network, explain and infer; names are provisional |
 | Who decides whether a user may read a source | The Component that owns the source, asked through a CNCF contract | P114-11 |
-| How a source change reaches the fact model | The source raises an Event. The owner passes the changed Ideas with their versions to SIE. For Information, a CNCF Job does this | P114-11 |
+| Who runs inference and rules for the FactSpace | SIE runs them and `textus-fact-lens` builds the FactSpace with the results; the owner is confirming this | Owner |
+| Which SPI operations SIE and `textus-fact-lens` each provide | Accepting Ideas and inference by SIE; finding, network and grounds by `textus-fact-lens` | P114-11 |
+| Relation of the IdeaSpace to the existing CNCF KnowledgeSpace | Not decided | P114-11 |
+| How a source change reaches the FactSpace | The source raises an Event. The owner passes the changed Ideas with their versions to SIE. For Information, a CNCF Job does this | P114-11 |
 | Who makes the Ideas for Entities | CNCF through a common conversion, in place of each Component that holds the Entity | P114-11 |
 | How textus-bok passes Ideas to SIE | Not decided | SIE and textus-bok |
 | How SIE uses CNCF rule evaluation | Through the existing InferenceEngine SPI, adding approved RuleSets by identifier and version, and declared conditions | P114-11 |
 | Multivalued associations as rule input | See the rule-definition table | P114-04, tried in Phase 114.2 |
-| Sharing a fact model between runtimes, its storage and its rebuild unit | Not decided | SIE |
-| Which queries check source versions before answering | Not decided | SIE |
+| Sharing the FactSpace between runtimes, its storage and its rebuild unit | Not decided | `textus-fact-lens` |
+| Which queries check source versions before answering | Not decided | `textus-fact-lens` |
 | Generative AI calling MCP during an application flow | Conflicts with the Textus AI Phase 7 policy, under which CNCF gathers evidence before the call | Textus AI |
 
 ## Allocation
@@ -149,12 +158,13 @@ supplied Facts and can be accepted without the rule definition work.
 
 Source reading for SIE 0.2.0 found RDF and vector stores, and three read-only
 operations published through MCP. It found no inference, fact classes, retained
-earlier versions or per-user filtering. SIE therefore needs its own plan. Two
+earlier versions or per-user filtering. SIE and
+`textus-fact-lens` therefore each need a plan. Two
 contracts stay in CNCF beside the SPI: the source-read decision, because the
 owner of each source must answer it, and the Knowledge representation,
 because CNCF owns those types.
 
 Phases 114.1 and 114.2 stay demonstrators. Turning either into a product Phase
 would replace its acceptance criteria. Drafts of separate Phases 127 and 128
-were withdrawn on the same day: with the production fact model outside CNCF, nothing
+were withdrawn on the same day: with the production FactSpace outside CNCF, nothing
 remains in CNCF that the Phase 114 series cannot hold.

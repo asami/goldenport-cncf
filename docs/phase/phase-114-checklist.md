@@ -85,7 +85,7 @@ Stage Status:
 
 - [ ] P114-11: The owner accepts the SPI operations, inputs, results and failures, reviewed with the SIE owner. Every open fact-model question in the planning journal is answered or assigned to SIE or the outward layer.
 - [ ] P114-11.b: Fact class, grounds, versions, where user permission is applied, and unknown, refused and failed results specified.
-- [ ] P114-11.c: Use of CNCF rule evaluation by SIE confirmed, with call cycles between the two SPIs excluded.
+- [ ] P114-11.c: The operations provided by SIE and by the outward layer divided, and the passing of derived Facts into the FactSpace specified. Use of CNCF rule evaluation by SIE confirmed, with call cycles between the two SPIs excluded.
 - [ ] P114-11.d: Source-read decision and the extended Knowledge representation specified, including which Component asks, which answers for each source and what happens without an answer.
 - [ ] P114-11.e: Handover of Ideas from their owners to SIE specified, including the Event and Job that start it, versions, deletion and permission. The maker of the Ideas for Entities decided.
 
