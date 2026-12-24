@@ -81,8 +81,8 @@ P114-04 answers these.
 | Database unreachable after startup | Continue with the definitions already loaded and report the failure | Stop evaluation |
 | Guideline form | A separate kind with its own warning result | A severity on Constraint |
 | Scope of the abstract rule model | Premises, the kind of decision and result types, without expressions and table contents. Defined in CML; its version follows the Component version, with a content digest to show whether a rule changed | — |
-| Authority for external expressions and tables | The configured file or database. CNCF records the version and digest when loading and holds no authoritative copy | — |
-| Approval of external definitions in a database | Load only versions approved through an Operation | Treat the database content as approved and only record it |
+| Authority for external expressions and tables | The configured file or database. CNCF records the version and digest it uses and holds no authoritative copy | — |
+| Approval of external definitions in a database | The database is authoritative, a CNCF Operation approves a version, and only approved versions are loaded | Treat the database content as approved and only record it |
 | CML Rule conversion | To be drafted | — |
 
 Continuing after a later database failure does not contradict the owner's

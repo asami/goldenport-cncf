@@ -49,7 +49,7 @@ The proposed mapping to the Stage 1 contracts is below. P114-04 confirms or chan
 | Function and Calculation | Value |
 | Decision table | Value or Selection |
 
-- **Abstract rule model.** The Component manages it. It covers premises, the kind of decision and result types, without the expressions and table contents, and is defined in CML with the Component version. Default expressions and tables sit in the same CML. CNCF combines the model with the selected definitions, runs it and records the versions used; it holds no authoritative rule. P114-04 confirms this scope.
+- **Abstract rule model.** The Component manages it. It covers premises, the kind of decision and result types, without the expressions and table contents, and is defined in CML with the Component version and a content digest. Default expressions and tables sit in the same CML. CNCF combines the model with the selected definitions, runs it and records the versions used; it holds no authoritative rule. P114-04 confirms this scope.
 - **Functions.** A function declares its name, argument types and result type. A rule depends on the declaration only. Scala generated from a CML expression, handwritten Scala and an external expression are interchangeable implementations.
 - **Tables.** A table declares its columns and types. CML can supply its default rows, and a configured file or database can supply them instead.
 - **External definitions.** Loading takes place outside the engine and adds a checked implementation. Evaluation receives resolved definitions and reads no file, database or configuration. A configured external table that does not work is an error; removing the setting restores the default. P114-04 decides whether functions follow the same rule.
