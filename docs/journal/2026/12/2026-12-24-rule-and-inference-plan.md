@@ -72,7 +72,7 @@ Inference and the fact model
   manages Candidates.
 - A separate layer makes a fact model from the application context, including
   security, authentication and authorization, and provides it for processing. It
-  has no update operations. Its name, `textus-fact-lens`, is provisional.
+  has no update operations. Its name is `textus-fact-lens` (decided 2026-12-25).
 - IdeaSpace is the whole of the joined terms, Entities and Information.
   FactSpace is the whole of the Facts made from it under criteria common to
   every user (2026-12-25).
@@ -135,7 +135,7 @@ replaces them. The owner still has to confirm this reading.
 | --- | --- | --- |
 | AI results as rule premises | Not for a DerivedFact. A Domain Decision may use them as declared Evidence, and is not returned as derived. Phase 114.1 HDR-07 already passes an AIJudgment to a rule | Owner, before HDR-07 |
 | Fact class of Measure and Estimate | None; they are never converted into Facts | Phase 114.1 |
-| Where user permission is applied | In the outward layer; SIE receives only readable premises and does not handle permissions | P114-11 |
+| Where user permission is applied | In `textus-fact-lens`; SIE receives only readable premises and does not handle permissions | P114-11 |
 | Disclosure of a derived Fact | Only when the user can read its subject and every premise. Disclosing a conclusion alone needs explicit permission; who grants it is not decided | Owner, tried in Phase 114.2 |
 | SPI operations and their names | Update and status of the IdeaSpace, snapshot and search; names are provisional. Finding Facts, network, grounds and dynamic inference are Operations of `textus-fact-lens` | P114-11 |
 | Who decides whether a user may read a source | The Component that owns the source, asked through a CNCF contract | P114-11 |

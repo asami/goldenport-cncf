@@ -21,7 +21,7 @@ domain-specific interpretation.
 This phase remains a demonstrator on synthetic data. It generates one fact model
 from one snapshot and tries the disclosure decision and conditional evaluation.
 The example obtains the snapshot through the [Phase 114](phase-114.md) Stage 3 SPI and
-its test implementation, and makes the Facts itself. In the product, a planned outward layer builds and holds the FactSpace, and owns
+its test implementation, and makes the Facts itself. In the product, the planned `textus-fact-lens` builds and holds the FactSpace, and owns
 MCP access and enforcement of permissions.
 
 ## Sequence and boundaries
@@ -113,5 +113,5 @@ regression evidence, and a documented decision on each prototype boundary.
 Record a recommendation on Jena placement, provider coverage and the
 SimpleModeling/Cozy mapping, including unresolved issues. A decision to defer
 requires reasons and the evidence still needed.
-Any deferred product work must have a destination. SIE receives work on the IdeaSpace and inference, the planned outward layer receives work on the FactSpace and disclosure, and Phase 114 Stage 3 receives SPI findings. No production rollout is
+Any deferred product work must have a destination. SIE receives work on the IdeaSpace and inference, the planned `textus-fact-lens` receives work on the FactSpace and disclosure, and Phase 114 Stage 3 receives SPI findings. No production rollout is
 implied by a successful demonstration.

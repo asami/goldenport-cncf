@@ -5467,8 +5467,8 @@ PLANNED, and each settles its specification before implementation starts.
 - [Phase 114.2](../phase/phase-114.2.md) demonstrates a fact model generated from
   an Idea snapshot.
 
-SIE manages the IdeaSpace and connects through the CNCF SPI. A planned read-only
-outward layer holds the FactSpace and provides fact models for a user context. Cozy owns
+SIE manages the IdeaSpace and connects through the CNCF SPI. The planned
+`textus-fact-lens` holds the FactSpace and provides fact models for a user context. Cozy owns
 the CML grammar and Scala generation. Phase 32 stays closed.
 
 ## Status Navigation Erratum — 2026-09-28
