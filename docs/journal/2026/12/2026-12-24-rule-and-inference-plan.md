@@ -52,6 +52,8 @@ Rule definition
 Inference and the fact model
 - Connect RDF inference, Fact inference by rules and generative AI. Process
   recorded Facts, inferred Facts and AI results separately.
+- A conclusion of generative AI is not a Fact. It is called unconfirmed AI
+  explicit knowledge (確認前のAI形式知).
 - The Fact model inferred by RDF and rules is input to generative AI.
 - Idea is the abstraction over Information, BoK terms and Entities. It was first
   named Knowledge and renamed on the same day. The CNCF Knowledge types keep

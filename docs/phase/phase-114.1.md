@@ -99,16 +99,16 @@ Evidence
 
 Evidence kind and provenance are independent dimensions.
 
-### Correspondence to the three fact classes
+### Correspondence to the fact classes
 
 The Facts that SIE holds, reached through the
-[Phase 114](phase-114.md) Stage 3 SPI, separates data, derived and AI content. The Evidence kinds stay as the finer distinction.
+[Phase 114](phase-114.md) Stage 3 SPI, separate data and derived content. A conclusion of generative AI is not a Fact. The Evidence kinds stay as the finer distinction.
 
 | Evidence kind | Fact class | Treatment |
 | --- | --- | --- |
 | DefinedFact, StateFact, ObservedFact, DeclaredFact | Data | Keep the kind as detail |
 | DerivedFact | Derived | Keep the rule or RDF version and its premises |
-| AIJudgment | AI | Store apart from the fact model |
+| AIJudgment | None | Unconfirmed AI explicit knowledge, stored apart from the fact model. It enters the Ideas after a person confirms it and it is registered as Information |
 | HumanJudgment | None | Becomes data when registered in the Textus Component that owns the source |
 | Measure, Estimate | None (OPEN) | Never converted into a Fact |
 
@@ -156,7 +156,7 @@ test suite nondeterministic.
   evidence graph.
 - Record the mapping to Candidate-Admission Evidence and avoid a second
   competing generic Evidence authority.
-- Record the correspondence between Evidence kinds and the three fact classes,
+- Record the correspondence between Evidence kinds and the two fact classes,
   including where the fixture shows that it does not fit.
 
 ### HDR-02 Entity Space StateFact adapter

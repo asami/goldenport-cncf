@@ -12,7 +12,7 @@ Status: PLANNED
 - [ ] Define minimal provenance, validity/version, producer, and input-Evidence links.
 - [ ] Map existing Phase 32 Fact/WorkingMemory to the prototype.
 - [ ] Reconcile naming/semantics with Candidate-Admission Evidence; do not create two generic Evidence authorities.
-- [ ] Record the correspondence to the data, derived and AI fact classes, and the treatment of Measure and Estimate.
+- [ ] Record the correspondence to the data and derived fact classes, and the treatment of AIJudgment, Measure and Estimate.
 
 ## HDR-02 Entity Space StateFact path
 
@@ -64,7 +64,7 @@ Status: PLANNED
 - [ ] Produce explanation/provenance showing contributing Evidence.
 - [ ] Show at least one DerivedFact chain.
 - [ ] Show the EmbeddingSimilarity Measure in the explanation.
-- [ ] Show the AIJudgment as Judgment, not Fact.
+- [ ] Show the AIJudgment as Judgment and unconfirmed AI explicit knowledge, not Fact.
 - [ ] Keep evaluation pure with respect to persistent Domain state.
 - [ ] Record the owner's decision on using AIJudgment as rule input. Under the current proposal, verify that no DerivedFact has an AIJudgment premise and that a decision using one is not returned as derived.
 
