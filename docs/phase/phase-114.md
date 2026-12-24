@@ -15,7 +15,7 @@ Deliver a reusable typed Domain Rule evaluation mechanism, then let rules, funct
 | 2. Rule definition | Functions, decision tables, external definitions, Guideline and CML Rule conversion | No other Phase |
 | 3. Fact model SPI | The SPI, source-read decision, Knowledge representation, contract tests and a test implementation | [Phase 114.2](phase-114.2.md), SIE |
 
-Stage 1 is released on its own. Stages 2 and 3 are not conditions for sm-workflow Phase 25.5, Textus AI Phase 10 or Phase 114.1 to start or close, and neither depends on the other. Phase 114 itself closes after all three Stages.
+Stage 1 is released on its own. Stages 2 and 3 are not conditions for sm-workflow Phase 25.5, Textus AI Phase 10 or Phase 114.1 to start or close, and Stages 2 and 3 are accepted separately. The Stage 3 contract refers to a RuleSet only by identifier and version; Stage 2 implements loading it. Phase 114 itself closes after all three Stages.
 
 The full hybrid evidence demonstrator remains in [Phase 114.1](phase-114.1.md), which is not a Phase 25.5 closure dependency.
 
@@ -65,7 +65,7 @@ Production rules are not added. Their removal is a separate change, [PR 6](https
 
 SIE operates and provides the fact model. CNCF connects to it through an SPI that CNCF defines. This Stage delivers the SPI definition, the two CNCF contracts it needs, contract tests and a deterministic test implementation, and no production fact model.
 
-- The SPI covers obtaining Facts, their network and their grounds, and requesting inference with declared conditions. P114-11 decides the exact operations.
+- The proposed SPI covers six operations: request generation, report status, find Facts, obtain their network, explain their grounds, and infer with declared conditions. P114-11 decides the exact operations and names.
 - Each Fact carries its class (data, derived or AI), grounds, definition versions and fact model version. Provider types do not appear in the SPI.
 - The caller's identity and permission context reach the provider. The SPI distinguishes an unknown result, a refusal and a failure, without revealing that a hidden premise exists.
 - **Source-read decision.** SIE does not depend on business Components, so it cannot decide whether a user may read a source object. CNCF defines a contract that answers this for the current user. No answer means that the Fact is withheld.

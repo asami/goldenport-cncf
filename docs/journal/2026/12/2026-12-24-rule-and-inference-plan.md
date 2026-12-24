@@ -46,6 +46,7 @@ Inference and the fact model
   dynamically. Integrate it with the security model.
 - SIE (`textus-semantic-integration-engine`) is intended to operate and provide
   the fact model. CNCF connects to it through an SPI.
+- Cooperation with the Textus Workbench and the layers above it is likely needed.
 
 ## Open questions — rule definition
 
@@ -65,6 +66,7 @@ P114-04 answers these.
 | When a wrong setting is reported | At startup | At the first evaluation |
 | Database unreachable after startup | Continue with the definitions already loaded and report the failure | Stop evaluation |
 | Guideline form | A separate kind with its own warning result | A severity on Constraint |
+| Who edits, approves and keeps the authoritative version | Editing and approval in the Textus Workbench or a layer above it; loading in CNCF. Who keeps the authoritative version is not proposed | — |
 | CML Rule conversion | To be drafted | — |
 
 Continuing after a later database failure does not contradict the owner's
@@ -77,13 +79,14 @@ replaces them. The owner still has to confirm this reading.
 | --- | --- | --- |
 | AI results as rule premises | Not for a DerivedFact. A Domain Decision may use them as declared Evidence, and is not returned as derived. Phase 114.1 HDR-07 already passes an AIJudgment to a rule | Owner, before HDR-07 |
 | Fact class of Measure and Estimate | None; they are never converted into Facts | Phase 114.1 |
-| Disclosure of a derived Fact | Only when the user can read its subject and every premise. Disclosing a conclusion alone needs explicit permission | Owner, tried in Phase 114.2 |
+| Disclosure of a derived Fact | Only when the user can read its subject and every premise. Disclosing a conclusion alone needs explicit permission; who grants it is not decided | Owner, tried in Phase 114.2 |
 | SPI operations and their names | Generate, status, find Facts, network, explain and infer; names are provisional |
 | Who decides whether a user may read a source | The Component that owns the source, asked through a CNCF contract | P114-11 |
 | How a source change reaches the fact model | The source raises an Event; CNCF requests generation with a snapshot | P114-11 |
 | How SIE uses CNCF rule evaluation | Through the existing InferenceEngine SPI, adding approved RuleSets by identifier and version, and declared conditions | P114-11 |
 | Multivalued associations as rule input | Not decided | P114-11 and Phase 114.2 |
 | Sharing a fact model between runtimes, its storage and its rebuild unit | Not decided | SIE |
+| Which queries check source versions before answering | Not decided | SIE |
 | Generative AI calling MCP during an application flow | Conflicts with the Textus AI Phase 7 policy, under which CNCF gathers evidence before the call | Textus AI |
 
 ## Allocation
