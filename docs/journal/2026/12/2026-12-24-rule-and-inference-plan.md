@@ -55,6 +55,8 @@ Inference and the fact model
   has no update operations. Its name is provisional and is not fixed here. This
   narrows the earlier statement that SIE provides the fact model.
 - Cooperation with the Textus Workbench and the layers above it is likely needed.
+  The owner sees the Workbench as handling Information, so approving rule
+  versions there is not proposed.
 - KnowledgeHub is a framework separate from Textus and cannot be used as a basic
   Textus function. The authoritative rule versions and Information that Textus
   needs therefore require an owner within Textus.
@@ -77,7 +79,7 @@ P114-04 answers these.
 | When a wrong setting is reported | At startup | At the first evaluation |
 | Database unreachable after startup | Continue with the definitions already loaded and report the failure | Stop evaluation |
 | Guideline form | A separate kind with its own warning result | A severity on Constraint |
-| Who edits, approves and keeps the authoritative version | Editing and approval in the Textus Workbench or a layer above it; loading in CNCF. Who keeps the authoritative version is not proposed | — |
+| Who edits, approves and keeps the authoritative version | CML in Git is authoritative: review and merge are the approval, and the Component version is the rule version. For external tables and expressions, the configured file or database is authoritative, and CNCF records the version when loading | — |
 | CML Rule conversion | To be drafted | — |
 
 Continuing after a later database failure does not contradict the owner's
