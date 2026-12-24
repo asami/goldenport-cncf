@@ -104,10 +104,12 @@ P114-04 answers these.
 | Authority for external expressions and tables | The configured file or database. CNCF records the version and digest it uses and holds no authoritative copy | — |
 | Approval of external definitions in a database | The database is authoritative, a CNCF Operation approves a version, and only approved versions are loaded | Treat the database content as approved and only record it |
 | Current name-and-value Facts | Move them all at once: a value of a target becomes an attribute of its object, and a condition such as a base year becomes an attribute of a condition Value Object | Keep an adapter for the old form |
-| How an object enters evaluation | An immutable copy with its identifier and revision, taken before evaluation. The engine reads no database | Pass the live object |
+| How an object enters evaluation | An immutable copy with its identifier and version, taken before evaluation. The engine reads no database | Pass the live object |
 | Rules across objects and triples | Premises bind variables; a term and an object are joined by identifier. Syntax not decided | Object navigation only |
 | Form of a derived result | A triple by default, or an object when the rule declares a Value Object as its result type. The source object is never changed | Always one form |
 | Associations with several values | The expression states the quantifier; comparing one directly with a single value is a check error | Implicit matching |
+| Missing or conflicting attribute | The result is unknown, kept apart from not matched. Today a derivation does not match, other expressions fail, and a table can select a row that accepts any value. A table result becomes unknown when a row has a condition on the unknown column | Keep the current behavior |
+| Class and grounds of an object | Held per attribute, because one object can mix data and derived values. The version is the Entity revision, or the fact model version for an object assembled by SIE | Held per object |
 | Literal values in a triple | A typed value counts as a term | Terms are identifiers only |
 | CML Rule conversion | To be drafted | — |
 

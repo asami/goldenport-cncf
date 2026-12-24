@@ -38,7 +38,7 @@ Stage Status:
 - [ ] P114-04.f: Differences between the current specification and implementation resolved or assigned: GUARD expressions, the evaluation-order record, and descriptor conditions and outputs that are read but not evaluated.
 - [ ] P114-04.g: Conversion from a CML Rule to a RuleSet specified for each rule family.
 - [ ] P114-04.h: Outcome of PR 6 rechecked, Cozy handoff agreed and implementation explicitly authorized by the owner.
-- [ ] P114-04.i: Fact specified as an abstraction over objects and term/predicate/term triples, with immutable object input, rules across both forms, the form and identifier of derived results, associations with several values, literal terms and the migration of current name-and-value rules.
+- [ ] P114-04.i: Fact specified as an abstraction over objects and term/predicate/term triples, with immutable object input, rules across both forms, the form and identifier of derived results, associations with several values, missing and conflicting attributes, class and grounds per attribute, literal terms and the migration of current name-and-value rules.
 
 ### P114-05 — Functions
 
