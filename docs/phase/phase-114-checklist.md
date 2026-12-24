@@ -38,6 +38,7 @@ Stage Status:
 - [ ] P114-04.f: Differences between the current specification and implementation resolved or assigned: GUARD expressions, the evaluation-order record, and descriptor conditions and outputs that are read but not evaluated.
 - [ ] P114-04.g: Conversion from a CML Rule to a RuleSet specified for each rule family.
 - [ ] P114-04.h: Outcome of PR 6 rechecked, Cozy handoff agreed and implementation explicitly authorized by the owner.
+- [ ] P114-04.i: Whether a Fact has a subject decided, with references from expressions and tables, identifiers of derived Facts and compatibility with existing rules.
 
 ### P114-05 — Functions
 

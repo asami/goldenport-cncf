@@ -42,6 +42,8 @@ Rule definition
 - When an external table is configured but does not work, it is an error and
   the default is not used. Removing the setting restores the default.
 - A Guideline stands beside Constraint and only warns.
+- A Fact is the basic unit of meaning that the Rule Engine handles. The owner
+  stated this as a direction on 2026-12-25.
 - The standard rule model is the CML description of rules as objects. The
   Component manages it.
 
@@ -99,6 +101,7 @@ P114-04 answers these.
 | Library that holds the model | Not decided; Cozy produces it and CNCF reads it | — |
 | Authority for external expressions and tables | The configured file or database. CNCF records the version and digest it uses and holds no authoritative copy | — |
 | Approval of external definitions in a database | The database is authoritative, a CNCF Operation approves a version, and only approved versions are loaded | Treat the database content as approved and only record it |
+| Subject of a Fact | Add an optional subject. A rule starts from one target and follows single-valued associations; references are resolved to Fact identifiers before evaluation. The current Fact has a name and value but no subject | Add no subject, or let the engine match combinations of targets |
 | CML Rule conversion | To be drafted | — |
 
 Continuing after a later database failure does not contradict the owner's
