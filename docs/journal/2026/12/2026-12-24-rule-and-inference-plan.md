@@ -48,6 +48,10 @@ Inference and the fact model
   the fact model. CNCF connects to it through an SPI.
 - SIE is the Component that operates the Rule Engine and the RDF graph engine to
   perform semantic integration.
+- A separate layer makes a fact model from the application context, including
+  security, authentication and authorization, and provides it for processing. It
+  has no update operations. Its name is provisional and is not fixed here. This
+  narrows the earlier statement that SIE provides the fact model.
 - Cooperation with the Textus Workbench and the layers above it is likely needed.
 - KnowledgeHub is a framework separate from Textus and cannot be used as a basic
   Textus function. The authoritative rule versions and Information that Textus
@@ -84,6 +88,7 @@ replaces them. The owner still has to confirm this reading.
 | --- | --- | --- |
 | AI results as rule premises | Not for a DerivedFact. A Domain Decision may use them as declared Evidence, and is not returned as derived. Phase 114.1 HDR-07 already passes an AIJudgment to a rule | Owner, before HDR-07 |
 | Fact class of Measure and Estimate | None; they are never converted into Facts | Phase 114.1 |
+| Where user permission is applied | In the outward layer; SIE receives only readable premises and does not handle permissions | P114-11 |
 | Disclosure of a derived Fact | Only when the user can read its subject and every premise. Disclosing a conclusion alone needs explicit permission; who grants it is not decided | Owner, tried in Phase 114.2 |
 | SPI operations and their names | Generate, status, find Facts, network, explain and infer; names are provisional |
 | Who decides whether a user may read a source | The Component that owns the source, asked through a CNCF contract | P114-11 |
@@ -106,11 +111,11 @@ supplied Facts and can be accepted without the rule definition work.
 Source reading for SIE 0.2.0 found RDF and vector stores, and three read-only
 operations published through MCP. It found no inference, fact classes, retained
 earlier versions or per-user filtering. SIE therefore needs its own plan. Two
-contracts stay in CNCF beside the SPI: the source-read decision, because SIE
-does not depend on business Components, and the Knowledge representation,
+contracts stay in CNCF beside the SPI: the source-read decision, because the
+owner of each source must answer it, and the Knowledge representation,
 because CNCF owns those types.
 
 Phases 114.1 and 114.2 stay demonstrators. Turning either into a product Phase
 would replace its acceptance criteria. Drafts of separate Phases 127 and 128
-were withdrawn on the same day: with the production fact model in SIE, nothing
+were withdrawn on the same day: with the production fact model outside CNCF, nothing
 remains in CNCF that the Phase 114 series cannot hold.

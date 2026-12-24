@@ -7,7 +7,7 @@ Checklist: [Phase 114 acceptance](phase-114-checklist.md)
 
 ## Goal
 
-Deliver a reusable typed Domain Rule evaluation mechanism, then let rules, functions and tables be defined in CML, with functions and tables replaceable from outside. Define the SPI through which CNCF uses a fact model held by the [semantic integration engine (SIE)](https://github.com/asami/textus-semantic-integration-engine). The three parts are separate Stages with separate acceptance.
+Deliver a reusable typed Domain Rule evaluation mechanism, then let rules, functions and tables be defined in CML, with functions and tables replaceable from outside. Define the SPI through which CNCF uses Facts held by the [semantic integration engine (SIE)](https://github.com/asami/textus-semantic-integration-engine). The three parts are separate Stages with separate acceptance.
 
 | Stage | Result | Who waits for it |
 | --- | --- | --- |
@@ -63,16 +63,16 @@ Production rules are not added. Their removal is a separate change, [PR 6](https
 
 ## Stage 3 — Fact model SPI
 
-SIE operates the Rule Engine and the RDF graph engine, integrates their results, and provides the fact model. The Rule Engine itself stays in CNCF. CNCF connects to it through an SPI that CNCF defines. This Stage delivers the SPI definition, the two CNCF contracts it needs, contract tests and a deterministic test implementation, and no production fact model.
+SIE operates the Rule Engine and the RDF graph engine, integrates their results, and holds the resulting Facts independently of any application context. A separate read-only outward layer (planned, name undecided) makes a fact model from those Facts for one application context, including authentication and authorization, and provides it. The Rule Engine itself stays in CNCF. CNCF connects to it through an SPI that CNCF defines. This Stage delivers the SPI definition, the two CNCF contracts it needs, contract tests and a deterministic test implementation, and no production fact model.
 
 - The proposed SPI covers six operations: request generation, report status, find Facts, obtain their network, explain their grounds, and infer with declared conditions. P114-11 decides the exact operations and names.
 - Each Fact carries its class (data, derived or AI), grounds, definition versions and fact model version. Provider types do not appear in the SPI.
-- The caller's identity and permission context reach the provider. The SPI distinguishes an unknown result, a refusal and a failure, without revealing that a hidden premise exists.
-- **Source-read decision.** SIE does not depend on business Components, so it cannot decide whether a user may read a source object. CNCF defines a contract that answers this for the current user. No answer means that the Fact is withheld.
+- As a proposal, SIE does not handle user permissions: the outward layer narrows the Facts and passes SIE only the premises the user may read. P114-11 confirms this. The SPI distinguishes an unknown result, a refusal and a failure, without revealing that a hidden premise exists.
+- **Source-read decision.** The outward layer has to know whether a user may read a source object, and the Component that owns the source decides. CNCF defines a contract that answers this for the current user. No answer means that the Fact is withheld.
 - **Knowledge representation.** The Knowledge types belong to CNCF. They gain fact class, typed value, role, position, premises and definition versions, while existing materializations stay readable. No second graph or Information model is added.
 - SIE calls CNCF rule evaluation through the existing InferenceEngine SPI, with the Stage 2 additions. An InferenceEngine implementation does not call back into the fact model SPI.
 
-SIE plans and owns translation between Facts and RDF, the order of the engines, integration of conclusions, generation, storage, rebuilding, retrieval, MCP access and dynamic inference in its own repository. Calling MCP from generative AI also depends on a review of the Textus AI Phase 7 policy and does not hold this Stage.
+SIE plans and owns translation between Facts and RDF, the order of the engines, integration of conclusions, generation, storage and rebuilding, and answers retrieval and dynamic inference through the SPI. The outward layer owns public Operations, MCP access and narrowing by user. Each needs a plan of its own outside CNCF. Calling MCP from generative AI also depends on a review of the Textus AI Phase 7 policy and does not hold this Stage.
 
 ## Boundaries
 

@@ -101,7 +101,7 @@ Evidence kind and provenance are independent dimensions.
 
 ### Correspondence to the three fact classes
 
-The fact model that SIE provides, reached through the
+The Facts that SIE holds, reached through the
 [Phase 114](phase-114.md) Stage 3 SPI, separates data, derived and AI content. The Evidence kinds stay as the finer distinction.
 
 | Evidence kind | Fact class | Treatment |

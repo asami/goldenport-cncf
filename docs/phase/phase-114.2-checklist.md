@@ -60,4 +60,4 @@ Plan: [Phase 114.2](phase-114.2.md)
 - [ ] Demonstrate both input routes, isolated contexts and the author counterexample. Verify that a restricted source cannot be recovered through the explanation.
 - [ ] Run focused projection/inference tests and Phase 32 regressions. Record reproducible inputs, observed outcomes and any unavailable integrations.
 - [ ] Share the prototype findings with the KnowledgeHub draft owners for reference; their review is not a closure condition. Record decisions, OPEN items and follow-up owners in the design journal. Reconcile checklist and plan before closure.
-- [ ] Hand the representation, generation, disclosure and conditional-evaluation findings to SIE and to the Phase 114 Stage 3 SPI.
+- [ ] Hand the representation, generation, disclosure and conditional-evaluation findings to SIE, the planned outward layer and the Phase 114 Stage 3 SPI.

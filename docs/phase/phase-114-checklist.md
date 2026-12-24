@@ -82,10 +82,10 @@ Stage Status:
 
 ### P114-11 — Settle the SPI
 
-- [ ] P114-11: The owner accepts the SPI operations, inputs, results and failures, reviewed with the SIE owner. Every open fact-model question in the planning journal is answered or assigned to SIE.
-- [ ] P114-11.b: Fact class, grounds, versions, permission context, and unknown, refused and failed results specified.
+- [ ] P114-11: The owner accepts the SPI operations, inputs, results and failures, reviewed with the SIE owner. Every open fact-model question in the planning journal is answered or assigned to SIE or the outward layer.
+- [ ] P114-11.b: Fact class, grounds, versions, where user permission is applied, and unknown, refused and failed results specified.
 - [ ] P114-11.c: Use of CNCF rule evaluation by SIE confirmed, with call cycles between the two SPIs excluded.
-- [ ] P114-11.d: Source-read decision and the extended Knowledge representation specified, including which Component answers for each source and what happens without an answer.
+- [ ] P114-11.d: Source-read decision and the extended Knowledge representation specified, including which Component asks, which answers for each source and what happens without an answer.
 
 ### P114-12 — SPI and test implementation
 
@@ -100,4 +100,4 @@ Stage Status:
 
 ### P114-14 — Handoff
 
-- [ ] P114-14: Released SPI and contract tests handed to SIE. Acceptance of the SIE implementation stays with SIE.
+- [ ] P114-14: Released SPI and contract tests handed to SIE, and the source-read contract to the outward layer. Acceptance of each implementation stays with its owner.

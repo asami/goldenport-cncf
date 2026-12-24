@@ -5466,7 +5466,8 @@ PLANNED, and each settles its specification before implementation starts.
 - [Phase 114.2](../phase/phase-114.2.md) demonstrates a fact model generated from
   a Knowledge snapshot.
 
-SIE owns the production fact model and connects through the CNCF SPI. Cozy owns
+SIE holds the production Facts and connects through the CNCF SPI. A planned
+read-only outward layer provides fact models for an application context. Cozy owns
 the CML grammar and Scala generation. Phase 32 stays closed.
 
 ## Status Navigation Erratum — 2026-09-28

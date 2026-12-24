@@ -20,8 +20,8 @@ domain-specific interpretation.
 This phase remains a demonstrator on synthetic data. It generates one fact model
 from one snapshot and tries the disclosure decision and conditional evaluation.
 The example reads Facts through the [Phase 114](phase-114.md) Stage 3 SPI and
-its test implementation. SIE owns the production fact model, including storage,
-rebuilding, MCP access and enforcement of permissions.
+its test implementation. In the product, SIE owns storage and rebuilding of the
+Facts. A planned outward layer owns MCP access and enforcement of permissions.
 
 ## Sequence and boundaries
 
@@ -109,5 +109,5 @@ regression evidence, and a documented decision on each prototype boundary.
 Record a recommendation on Jena placement, provider coverage and the
 SimpleModeling/Cozy mapping, including unresolved issues. A decision to defer
 requires reasons and the evidence still needed.
-Any deferred product work must have a destination. SIE receives fact model work and Phase 114 Stage 3 receives SPI findings. No production rollout is
+Any deferred product work must have a destination. SIE receives work on generating and holding Facts, the planned outward layer receives disclosure work, and Phase 114 Stage 3 receives SPI findings. No production rollout is
 implied by a successful demonstration.
