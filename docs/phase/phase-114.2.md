@@ -48,6 +48,9 @@ rule runtime and for RDF. Each Fact keeps its class (data, derived or AI),
 premises and definition versions. An RDF conclusion reaches a rule only as an
 explicitly supplied Fact with a fixed version.
 
+The translation and RDF inference in P114.2-02 and P114.2-03 demonstrate work
+that SIE performs in the product. They are not a CNCF product implementation.
+
 KnowledgeHub is a framework separate from Textus. Its drafts are design input
 here. The fixture, both routes and the SPI run without KnowledgeHub.
 

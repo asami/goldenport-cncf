@@ -63,7 +63,7 @@ Production rules are not added. Their removal is a separate change, [PR 6](https
 
 ## Stage 3 — Fact model SPI
 
-SIE operates and provides the fact model. CNCF connects to it through an SPI that CNCF defines. This Stage delivers the SPI definition, the two CNCF contracts it needs, contract tests and a deterministic test implementation, and no production fact model.
+SIE operates the Rule Engine and the RDF graph engine, integrates their results, and provides the fact model. The Rule Engine itself stays in CNCF. CNCF connects to it through an SPI that CNCF defines. This Stage delivers the SPI definition, the two CNCF contracts it needs, contract tests and a deterministic test implementation, and no production fact model.
 
 - The proposed SPI covers six operations: request generation, report status, find Facts, obtain their network, explain their grounds, and infer with declared conditions. P114-11 decides the exact operations and names.
 - Each Fact carries its class (data, derived or AI), grounds, definition versions and fact model version. Provider types do not appear in the SPI.
@@ -72,7 +72,7 @@ SIE operates and provides the fact model. CNCF connects to it through an SPI tha
 - **Knowledge representation.** The Knowledge types belong to CNCF. They gain fact class, typed value, role, position, premises and definition versions, while existing materializations stay readable. No second graph or Information model is added.
 - SIE calls CNCF rule evaluation through the existing InferenceEngine SPI, with the Stage 2 additions. An InferenceEngine implementation does not call back into the fact model SPI.
 
-SIE plans and owns generation, storage, rebuilding, retrieval, MCP access and dynamic inference in its own repository. Calling MCP from generative AI also depends on a review of the Textus AI Phase 7 policy and does not hold this Stage.
+SIE plans and owns translation between Facts and RDF, the order of the engines, integration of conclusions, generation, storage, rebuilding, retrieval, MCP access and dynamic inference in its own repository. Calling MCP from generative AI also depends on a review of the Textus AI Phase 7 policy and does not hold this Stage.
 
 ## Boundaries
 
