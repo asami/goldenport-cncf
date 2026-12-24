@@ -17,6 +17,12 @@ example was run for them.
   [runtime note](../../../notes/ccl-constraint-execution-model.md) already lists
   the coexistence of interpreted evaluation and compiled projection as open.
 - Guideline has neither a specification nor an implementation.
+- No model holds a CML rule as an object. Cozy metadata refers to rules from
+  Workflows and Activities but holds no rule definition, and keeps expressions as text.
+  In CNCF, RuleSet keeps conditions and outputs as untyped Records that
+  evaluation ignores, while RuleProgram holds the executable expressions and
+  tables and can only be built in Scala. A RuleSet descriptor belongs to the
+  Subsystem root, not to a Component.
 
 ## Decided by the owner
 
@@ -36,7 +42,8 @@ Rule definition
 - When an external table is configured but does not work, it is an error and
   the default is not used. Removing the setting restores the default.
 - A Guideline stands beside Constraint and only warns.
-- The abstract rule model is managed by the Component.
+- The standard rule model is the CML description of rules as objects. The
+  Component manages it.
 
 Inference and the fact model
 - Connect RDF inference, Fact inference by rules and generative AI. Process
@@ -80,7 +87,10 @@ P114-04 answers these.
 | When a wrong setting is reported | At startup | At the first evaluation |
 | Database unreachable after startup | Continue with the definitions already loaded and report the failure | Stop evaluation |
 | Guideline form | A separate kind with its own warning result | A severity on Constraint |
-| Scope of the abstract rule model | Premises, the kind of decision and result types, without expressions and table contents. Defined in CML; its version follows the Component version, with a content digest to show whether a rule changed | — |
+| Version of the standard rule model | The Component version, with a content digest to show whether a rule changed | The Component version alone |
+| Form of external expressions and tables | Load them into the same standard rule model form, check them, then replace the default | A separate form for external definitions |
+| Relation to RuleSet and RuleProgram | A new typed model; RuleSet and RuleProgram are derived from it for execution | Extend RuleSet and RuleProgram |
+| Library that holds the model | Not decided; Cozy produces it and CNCF reads it | — |
 | Authority for external expressions and tables | The configured file or database. CNCF records the version and digest it uses and holds no authoritative copy | — |
 | Approval of external definitions in a database | The database is authoritative, a CNCF Operation approves a version, and only approved versions are loaded | Treat the database content as approved and only record it |
 | CML Rule conversion | To be drafted | — |
