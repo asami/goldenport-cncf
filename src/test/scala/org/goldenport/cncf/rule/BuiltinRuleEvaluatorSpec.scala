@@ -202,7 +202,7 @@ final class BuiltinRuleEvaluatorSpec extends AnyWordSpec with Matchers with Give
       _is_failure(result) shouldBe true
     }
 
-    "plan matching production actions without firing them during evaluation" in {
+    "return matching production recommendations as evaluation output only" in {
       Given("a production Rule whose predicate depends on a supplied Fact")
       val ruleset = _ruleset(Vector(_rule("notify", RuleFamily.Production)))
       val plan = RuleActionPlan.Recommendation(
@@ -227,7 +227,7 @@ final class BuiltinRuleEvaluatorSpec extends AnyWordSpec with Matchers with Give
         _memory(_fact("exceptional", "exceptional", true))
       ))
 
-      Then("evaluation returns the immutable plan and explanation without executing a runtime action")
+      Then("evaluation returns the immutable recommendation and explanation without changing WorkingMemory")
       result.actionPlans shouldBe Vector(plan)
       result.explanations.map(_.kind) should contain(RuleExplanationKind.Planned)
       result.workingMemory.facts.map(_.id.value) shouldBe Vector("exceptional")

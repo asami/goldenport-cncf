@@ -16,8 +16,10 @@ for ActionCall, UnitOfWork, authorization, Event, Job, or observability.
 - goldenport core owns generic values, `Record`, `Consequence`, and expression
   primitives that do not depend on CNCF runtime semantics.
 - CNCF owns rule/inference models, rule evaluation contracts, deterministic
-  built-in evaluation, provider SPI, ActionCall/Event/Job action planning, and
-  execution diagnostics.
+  built-in evaluation, provider SPI, and evaluation diagnostics.
+- StateMachine owns transition permission, target selection, and the actions
+  that accompany a transition. A Domain Rule in the broad sense is realized by
+  the Rule Engine and the StateMachine together, without overlapping functions.
 - Providers may implement optimized or external engines behind the CNCF SPI.
   Provider-specific rule languages, execution objects, and payloads must not
   leak through the CNCF public model.
@@ -36,8 +38,6 @@ The normative foundation-model contract is
 - `Agenda` is the deterministic ordered set of eligible rule activations.
 - `RuleEvaluationResult` reports matches, derived facts, calculations,
   validation issues, recommendations, and explanations without side effects.
-- `RuleFireResult` reports the admitted action plans and their execution
-  outcomes when firing is explicitly requested.
 
 Rule-family semantics are distinct:
 
@@ -46,38 +46,24 @@ Rule-family semantics are distinct:
 - calculation rules produce values such as tax, totals, prices, or scores;
 - derivation and inference rules add explainable facts;
 - decision-table rules select rows deterministically from normalized inputs;
-- production rules create planned runtime actions only after their conditions
-  match.
+- production rules return recommendations only after their conditions match.
 
-## Evaluation and Firing
+## Evaluation and Recommendation
 
 Evaluation is pure with respect to CNCF persistent state. Given the same
 RuleSet version, normalized facts, and execution profile, built-in evaluation
 MUST produce the same agenda order, selected decision-table rows, derived
 facts, values, and explanations.
 
-Firing is separate from evaluation. A production-rule result contains an action
-plan, not a direct repository mutation. The runtime admits each action through
-the appropriate canonical boundary:
+A production-rule result contains advice, not a runtime request. The only plan
+is `Recommendation`, a summary with structural details. The Rule Engine does not
+start an Operation, publish an Event, or submit a Job, and CNCF provides no
+adapter that executes a plan.
 
-- domain operation through `ActionCall` and UnitOfWork;
-- reactive work through Event reception;
-- asynchronous work through Job/Task management;
-- non-mutating advice as a recommendation output.
-
-Rule actions MUST NOT call EntityStore, repositories, provider runtimes, or
-threads directly.
-
-The initial production-plan vocabulary is `Operation`, `Event`, `Job`, and
-`Recommendation`. An operation or Job plan identifies an operation selector and
-Record-shaped input only; it never retains an `Action`, `ActionCall`, repository
-handle, or closure. `RuleActionAdmission` resolves the selector only when a
-caller explicitly fires a completed evaluation. Operation plans use the target
-component's `ComponentLogic` path, Event plans use `EventBus.publishAuthorized`,
-and Job plans use the target component's `JobEngine` with an `ActionTask`.
-Recommendations remain evaluation output. Firing stops at the first structured
-failure and does not define a cross-plan transaction or workflow; business
-process/saga behavior remains outside the baseline.
+A caller that acts on a recommendation does so through its own Operation or
+StateMachine transition. This leaves one owner for condition-triggered runtime
+work and keeps authorization, UnitOfWork, and observability on their canonical
+paths.
 
 The built-in decision-table evaluator is a pure selection function. It returns
 the selected row, ordered candidate rows, Record-shaped output, and structural
@@ -143,8 +129,8 @@ RuleSets as read-only `ruleSets` metadata. `RuleProjection.projectEvaluation`
 projects an in-memory evaluation as agenda entries, explanations, calculation
 names, decision-table/selected-row identities, constraint summaries, derived-
 Fact provenance, and planned action kinds. Neither projection serializes raw
-Fact values, calculation or decision output values, action parameters/Event
-payloads, provider raw payloads, or secrets.
+Fact values, calculation or decision output values, recommendation details,
+provider raw payloads, or secrets.
 
 ## Diagnostics
 
@@ -155,21 +141,6 @@ providers do not add a duplicate wrapper span. The span and its
 `spi.invocation` metric contain only RuleSet identity/version, agenda,
 explanation, and planned-action counts, provider/socket selection metadata, and
 structured success or `Conclusion` diagnostic information.
-
-Rule firing is observed once at `RuleActionAdmission` as `rule:fire` with
-`calltree_kind=rule`. The `rule.execution` runtime metric records firing
-operation, RuleSet identity, outcome, elapsed time, and a
-`ConclusionDiagnostics`-derived diagnostic key for failures. Firing traces and
-`RuleProjection.projectFiring` may identify planned-action count, outcome count,
-Event dispatch count, and submitted Job identifiers. They do not serialize
-WorkingMemory values, calculation values, action parameters, Event payloads,
-recommendation details, provider raw payloads, or secrets.
-
-Nested ActionCall, Event, Job, and Task observability remains canonical; rule
-tracing does not replace those boundaries. ActionCall CallTree request and
-response summaries are structural by default, so a rule-fired operation cannot
-reintroduce plan parameter values into the enclosing trace.
-
 
 ## Domain Evidence and Hybrid Inference Direction
 

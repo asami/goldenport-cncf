@@ -185,8 +185,7 @@ resuming an existing activation preserves its ID.
 
 `RuleActionPlanId` is a dedicated UniversalId-based identity for one action
 plan associated with a rule. Reloading or referencing the same plan retains
-its ID. A job started from that plan refers to its executing action by the
-separate `ActionId`.
+its ID. A plan is a recommendation and never starts a job.
 
 `FactId` is a dedicated UniversalId-based identity for one fact in rule
 evaluation. Rules declare their inputs and outputs by `FactName`. Facts with

@@ -8,9 +8,22 @@ This specification fixes the engine-neutral value-model, decision-table, and
 restricted built-in evaluation contracts introduced by Phase 32 RE-02 through
 RE-04. It covers RuleSet identity, immutable fact storage, agenda ordering,
 evaluation explanation structure, deterministic decision-table selection, and
-pure calculation/constraint/derivation evaluation and the first production
-action-admission contract. It does not specify general host-language expression
+pure calculation/constraint/derivation evaluation and production
+recommendations. It does not specify general host-language expression
 evaluation or arbitrary executable-code embedding.
+
+## Responsibility Boundary
+
+A Domain Rule in the broad sense is realized by the Rule Engine and the
+StateMachine together. Their responsibilities do not overlap:
+
+- the Rule Engine evaluates Facts and returns values, Facts, violations,
+  selections, and recommendations; and
+- the StateMachine decides whether a transition is permitted, selects its
+  target, and owns the actions that accompany it.
+
+The Rule Engine MUST NOT start an Operation, publish an Event, or submit a Job,
+and its result model has no plan that requests one.
 
 ## RuleSet Identity And Ordering
 
@@ -165,44 +178,26 @@ Derived Facts are appended only to the evaluation's returned immutable
 Derivation explanations expose Rule and Fact identifiers and optional declared
 summaries, never raw Fact values by default.
 
-## Production Action Plans And Admission
+## Production Recommendations
 
 A production instruction has a boolean predicate and one or more immutable
-`RuleActionPlan` values. The plan vocabulary is intentionally restricted:
-
-- `Operation`: an operation selector plus a Record-shaped parameter value;
-- `Event`: a name, kind, Record-shaped payload, safe string attributes, and
-  persistence request;
-- `Job`: an operation selector plus Record-shaped parameters for asynchronous
-  Job submission; and
-- `Recommendation`: non-mutating advice with structural details.
+`RuleActionPlan` values. The only plan is `Recommendation`: non-mutating advice
+with a summary and structural details.
 
 Plan identifiers are non-empty and unique across a RuleProgram. A plan's Rule
-identifier MUST equal the enclosing production Rule identifier. Operation and
-Job selectors, Event names/kinds, and recommendation summaries are non-empty.
-Program declaration order is not semantic: production Rules use canonical Rule
-order and a matched Rule's plans use ascending plan identifier order.
+identifier MUST equal the enclosing production Rule identifier. Recommendation
+summaries are non-empty. Program declaration order is not semantic: production
+Rules use canonical Rule order and a matched Rule's plans use ascending plan
+identifier order.
 
 Production evaluation is pure. A true predicate appends plans to
 `RuleEvaluationResult.actionPlans` and emits a `planned` explanation. A missing
-Fact means that the production is not eligible; it is not an error. Evaluation
-does not resolve an operation, create an ActionCall, publish an Event, submit a
-Job, mutate a store, or start a thread.
+Fact means that the production is not eligible; it is not an error.
 
-Firing is explicit through `RuleActionAdmission`. It resolves an `Operation`
-or `Job` selector through the subsystem `OperationResolver`, creates the target
-component's normal operation request, and delegates to the existing
-`ComponentLogic` execution path. Therefore ActionCall authorization,
-UnitOfWork, observability, and normal command execution policy remain active.
-Events are sent only through `EventBus.publishAuthorized`; event publish and
-dispatch capability checks remain active. Job plans create `ActionTask` values
-and submit them through the target component's `JobEngine`; they return the
-tracked Job identifier. Recommendations create no runtime work.
-
-Firing admits plans sequentially and stops at the first structured
-`Consequence.Failure`. Phase 32 does not define cross-plan atomicity, saga
-compensation, or a process-engine transaction. Such orchestration remains
-outside this Rule Engine baseline.
+CNCF provides no path that executes a plan. A caller that acts on a
+recommendation does so through its own Operation or StateMachine transition,
+where authorization, UnitOfWork, observability, and command execution policy
+already apply.
 
 ## Rule And Inference SPI
 
@@ -212,8 +207,8 @@ values and return `Consequence`; they do not receive persistence handles,
 ActionCall handles, or provider-specific execution values.
 
 - `RuleEngine.evaluate` runs the complete built-in evaluation contract:
-  constraints, calculations, decision tables, derivations, and production-plan
-  selection.
+  constraints, calculations, decision tables, derivations, and production
+  recommendations.
 - `InferenceEngine.infer` runs derivation-only inference. It does not evaluate
   calculations or constraint predicates, so a rejecting constraint cannot
   change inference-only semantics.
@@ -269,10 +264,10 @@ on subsystem targets through `ruleSets`. Component targets do not duplicate
 subsystem-owned RuleSets. `RuleProjection.projectEvaluation` exposes agenda,
 explanations, structural calculation/decision-table/constraint/derivation
 metadata, and planned action kinds. It MUST NOT expose raw WorkingMemory Fact
-values, calculation or decision-table output values, action parameters, Event
-payloads, provider state, or secrets.
+values, calculation or decision-table output values, recommendation details,
+provider state, or secrets.
 
-## Diagnostics And Firing Trace
+## Diagnostics
 
 The common SPI resolver wraps installed `RuleEngine` and `InferenceEngine`
 services at the consumer socket. Evaluation and inference therefore emit one
@@ -282,16 +277,6 @@ The trace records only contract/operation/provider/socket metadata, RuleSet
 identity/version, structural counts, outcome, duration, and a structured
 diagnostic projection when evaluation fails. It MUST NOT record WorkingMemory
 Fact values, provider request/response payloads, or secrets.
-
-Explicit plan admission emits one `rule:fire` CallTree span and a
-`rule.execution` runtime metric. The trace and metric identify RuleSet,
-planned-action count, outcome, duration, resulting Job identifiers, and a
-`ConclusionDiagnostics`-derived diagnostic key on failure. Nested ActionCall,
-Event, Job, and Task traces remain their canonical execution evidence. Their
-request and response summaries MUST remain structural by default; a fired Rule
-plan MUST NOT cause action parameters or Event payload values to appear in the
-Rule trace. `RuleProjection.projectFiring` exposes structural outcome metadata
-only.
 
 ## Acceptance Evidence
 
@@ -317,14 +302,7 @@ proves:
   ordering; and
 - structured failures for invalid program family references and floating-point
   arithmetic; and
-- matching production plans remain immutable evaluation output until explicit
-  firing.
-
-`src/test/scala/org/goldenport/cncf/rule/RuleActionAdmissionSpec.scala`
-proves operation plans execute through ActionCall, Event plans pass the
-authorized EventBus boundary, Job plans return tracked Job identifiers,
-recommendations remain non-mutating, and Rule firing records payload-safe
-CallTree/metric diagnostics.
+- matching production recommendations remain immutable evaluation output.
 
 `RuleSetDescriptorSpec`, `RuleSetSubsystemDescriptorSpec`, and
 `RuleSetProjectionIntegrationSpec` prove restricted RuleSet descriptor loading,

@@ -8,7 +8,8 @@ import org.goldenport.record.Record
  * It evaluates supplied facts only and never invokes runtime actions or stores.
  *
  * @since   Jul. 16, 2026
- * @version Jul. 16, 2026
+ *  version Jul. 16, 2026
+ * @version Dec. 24, 2026
  * @author  ASAMI, Tomoharu
  */
 sealed abstract class RuleExpression {
@@ -208,7 +209,7 @@ object RuleProgram {
     else if (productions.exists(production => production.plans.exists(_.ruleId != production.ruleId)))
       Consequence.argumentInvalid("RuleProgram action plan rule ids must match their production Rule")
     else if (productions.exists(production => production.plans.exists(_invalid_action_plan)))
-      Consequence.argumentInvalid("RuleProgram action plans must have valid target metadata")
+      Consequence.argumentInvalid("RuleProgram action plans must have non-empty summaries")
     else if (expressionfactids.exists(_.value.trim.isEmpty))
       Consequence.argumentInvalid("RuleProgram expression Fact ids must be non-empty")
     else
@@ -226,10 +227,6 @@ object RuleProgram {
 
   private def _invalid_action_plan(plan: RuleActionPlan): Boolean =
     plan match {
-      case RuleActionPlan.Operation(_, _, selector, _) => selector.trim.isEmpty
-      case RuleActionPlan.Event(_, _, name, kind, _, attributes, _) =>
-        name.trim.isEmpty || kind.trim.isEmpty || attributes.exists { case (key, value) => key.trim.isEmpty || value == null }
-      case RuleActionPlan.Job(_, _, selector, _) => selector.trim.isEmpty
       case RuleActionPlan.Recommendation(_, _, summary, _) => summary.trim.isEmpty
     }
 
@@ -422,7 +419,7 @@ object BuiltinRuleEvaluator {
       z.flatMap { case (plans, explanations) =>
         _derivation_matches_c(production.predicate, memory).map {
           case true =>
-            val summary = _summary(production.explanation, s"Planned ${production.plans.size} runtime action(s)")
+            val summary = _summary(production.explanation, s"Planned ${production.plans.size} recommendation(s)")
             val explanation = RuleExplanation(
               production.ruleId,
               RuleExplanationKind.Planned,
