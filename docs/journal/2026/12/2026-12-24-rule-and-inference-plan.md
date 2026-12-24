@@ -60,6 +60,7 @@ Inference and the fact model
   perform semantic integration.
 - SIE appears to be the right place to manage Ideas. The owner stated this as an
   inclination, not as a final decision.
+- It is natural for SIE to refer to textus-bok for terms (2026-12-25).
 - A separate layer makes a fact model from the application context, including
   security, authentication and authorization, and provides it for processing. It
   has no update operations. Its name is provisional and is not fixed here. This
@@ -111,7 +112,9 @@ replaces them. The owner still has to confirm this reading.
 | Disclosure of a derived Fact | Only when the user can read its subject and every premise. Disclosing a conclusion alone needs explicit permission; who grants it is not decided | Owner, tried in Phase 114.2 |
 | SPI operations and their names | Generate, status, find Facts, network, explain and infer; names are provisional |
 | Who decides whether a user may read a source | The Component that owns the source, asked through a CNCF contract | P114-11 |
-| How a source change reaches the fact model | The source raises an Event. A CNCF Job reads the source through its public Operation with service permission and passes the changed content and version to SIE, which makes the snapshot | P114-11 |
+| How a source change reaches the fact model | The source raises an Event. A CNCF Job names the changed sources and versions to SIE, without their content | P114-11 |
+| How SIE reads terms from textus-bok | Not decided. The current SIE design forbids a dependency on textus-bok, which already depends on SIE | SIE and textus-bok |
+| How SIE receives Entity and Information content | Not decided | P114-11 and SIE |
 | How SIE uses CNCF rule evaluation | Through the existing InferenceEngine SPI, adding approved RuleSets by identifier and version, and declared conditions | P114-11 |
 | Multivalued associations as rule input | Not decided | P114-11 and Phase 114.2 |
 | Sharing a fact model between runtimes, its storage and its rebuild unit | Not decided | SIE |
