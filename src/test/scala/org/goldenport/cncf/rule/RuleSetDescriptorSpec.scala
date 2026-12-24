@@ -18,7 +18,7 @@ import org.scalatest.wordspec.AnyWordSpec
 final class RuleSetDescriptorSpec extends AnyWordSpec with Matchers with GivenWhenThen {
   "RuleSetDescriptor" should {
     "decode a restricted Record definition and project only declaration metadata" in {
-      Given("a Record-shaped RuleSet descriptor with calculation and production Rules")
+      Given("a Record-shaped RuleSet descriptor with calculation and constraint Rules")
       val descriptor = Record.data(
         "id" -> "pricing",
         "version" -> "2026-07",
@@ -34,8 +34,8 @@ final class RuleSetDescriptorSpec extends AnyWordSpec with Matchers with GivenWh
             "explanation" -> "Calculate consumption tax"
           ),
           Record.data(
-            "id" -> "notify",
-            "family" -> "production",
+            "id" -> "tax-country",
+            "family" -> "constraint",
             "priority" -> 0
           )
         )
@@ -46,7 +46,7 @@ final class RuleSetDescriptorSpec extends AnyWordSpec with Matchers with GivenWh
       val projection = RuleProjection.project(ruleset)
 
       Then("canonical Rule order and declaration metadata are available without executable code or runtime handles")
-      ruleset.orderedRules.map(_.id.value) shouldBe Vector("tax", "notify")
+      ruleset.orderedRules.map(_.id.value) shouldBe Vector("tax", "tax-country")
       projection.getString("id") shouldBe Some("pricing")
       projection.getAny("rules") should not be empty
       projection.toString should not include "ActionCall"
@@ -80,43 +80,36 @@ final class RuleSetDescriptorSpec extends AnyWordSpec with Matchers with GivenWh
             Record.data("taxRate" -> "confidential-tax-rate"),
             Vector(FactId("customer"))
           )
-        ),
-        actionPlans = Vector(
-          RuleActionPlan.Recommendation(
-            RuleActionPlanId("review"),
-            RuleId("tax"),
-            "Review tax",
-            Record.data("internal" -> "confidential-action-detail")
-          )
         )
       ).normalized
 
       When("the evaluation is rendered for a read-only diagnostic surface")
       val projection = RuleProjection.projectEvaluation(result)
 
-      Then("agenda, explanation, and action kinds are available without raw values")
+      Then("agenda, explanations, and decision tables are available without raw values")
       projection.getAny("agenda") should not be empty
       projection.getAny("explanations") should not be empty
       projection.getAny("decisionTables") should not be empty
-      projection.getAny("plannedActions") should not be empty
       projection.toString should not include "confidential-customer"
       projection.toString should not include "confidential-tax"
       projection.toString should not include "confidential-tax-rate"
-      projection.toString should not include "confidential-action-detail"
     }
 
     "reject malformed rule family and non-integral priority values" in {
       Given("descriptors whose declared Rule values cannot be interpreted deterministically")
       val invalidfamily = _descriptor("unknown", 0)
+      val productionfamily = _descriptor("production", 0)
       val fractionalpriority = _descriptor("calculation", BigDecimal("1.5"))
 
       When("the decoder validates the restricted vocabulary")
       val first = RuleSetDescriptor.decodeC(invalidfamily)
       val second = RuleSetDescriptor.decodeC(fractionalpriority)
+      val third = RuleSetDescriptor.decodeC(productionfamily)
 
-      Then("both invalid forms remain structured Consequence failures")
+      Then("every invalid form, including the withdrawn production family, remains structured Consequence failures")
       _is_failure(first) shouldBe true
       _is_failure(second) shouldBe true
+      _is_failure(third) shouldBe true
     }
 
     "reject scalar structural fields instead of silently removing descriptor metadata" in {

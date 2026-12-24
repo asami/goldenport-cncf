@@ -183,10 +183,6 @@ activation of a rule on matched facts. Distinct activations of the same rule
 carry distinct activation IDs and refer to the same `RuleId`. Reloading or
 resuming an existing activation preserves its ID.
 
-`RuleActionPlanId` is a dedicated UniversalId-based identity for one action
-plan associated with a rule. Reloading or referencing the same plan retains
-its ID. A plan is a recommendation and never starts a job.
-
 `FactId` is a dedicated UniversalId-based identity for one fact in rule
 evaluation. Rules declare their inputs and outputs by `FactName`. Facts with
 the same name can have distinct IDs. Issue a new `FactId` for a newly derived

@@ -166,9 +166,9 @@ Subsystem descriptors may declare read-only RuleSet metadata at root
 `ruleSets`, but Phase 32 deliberately does not define executable YAML/JSON rule
 programs, table rows, expressions, or action plans. Keep executable program
 construction in typed component code until a later declarative rule-language
-slice defines syntax, validation, and review boundaries. Production Rules return
-recommendations only. Start any resulting work from the consuming Operation or
-StateMachine transition.
+slice defines syntax, validation, and review boundaries. Rules return
+values, Facts, violations, and selections only. Start any resulting work from
+the consuming Operation or StateMachine transition.
 
 Locale, timezone, and formatting assumptions are runtime context, not domain
 logic defaults. Component logic should read them from the current

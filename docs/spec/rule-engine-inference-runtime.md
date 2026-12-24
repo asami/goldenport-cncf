@@ -8,8 +8,7 @@ This specification fixes the engine-neutral value-model, decision-table, and
 restricted built-in evaluation contracts introduced by Phase 32 RE-02 through
 RE-04. It covers RuleSet identity, immutable fact storage, agenda ordering,
 evaluation explanation structure, deterministic decision-table selection, and
-pure calculation/constraint/derivation evaluation and production
-recommendations. It does not specify general host-language expression
+pure calculation/constraint/derivation evaluation. It does not specify general host-language expression
 evaluation or arbitrary executable-code embedding.
 
 ## Responsibility Boundary
@@ -18,12 +17,14 @@ A Domain Rule in the broad sense is realized by the Rule Engine and the
 StateMachine together. Their responsibilities do not overlap:
 
 - the Rule Engine evaluates Facts and returns values, Facts, violations,
-  selections, and recommendations; and
+  and selections; and
 - the StateMachine decides whether a transition is permitted, selects its
   target, and owns the actions that accompany it.
 
 The Rule Engine MUST NOT start an Operation, publish an Event, or submit a Job,
-and its result model has no plan that requests one.
+and its result model has no plan that requests one. There is no production Rule
+family: `production` is not an admitted family token. A caller that needs advice
+expresses it as a derived Fact or a decision-table output.
 
 ## RuleSet Identity And Ordering
 
@@ -132,9 +133,8 @@ values as decision tables. Floating-point input and text-to-number coercion
 are rejected as structured `Consequence` failures. Division, rounding policy,
 date/time operations, functions, and arbitrary extension code are deferred.
 
-A `RuleProgram` binds calculation, decision-table, constraint, derivation, and
-production instructions to
-Rules already declared in one `RuleSet`. Each instruction references exactly
+A `RuleProgram` binds calculation, decision-table, constraint, and derivation
+instructions to Rules already declared in one `RuleSet`. Each instruction references exactly
 one Rule with the matching family; an instruction cannot silently select a
 different Rule or family. Calculation output names, constraint codes, and
 derived Fact identifiers are non-empty and unique. Rule declaration order and
@@ -178,27 +178,6 @@ Derived Facts are appended only to the evaluation's returned immutable
 Derivation explanations expose Rule and Fact identifiers and optional declared
 summaries, never raw Fact values by default.
 
-## Production Recommendations
-
-A production instruction has a boolean predicate and one or more immutable
-`RuleActionPlan` values. The only plan is `Recommendation`: non-mutating advice
-with a summary and structural details.
-
-Plan identifiers are non-empty and unique across a RuleProgram. A plan's Rule
-identifier MUST equal the enclosing production Rule identifier. Recommendation
-summaries are non-empty. Program declaration order is not semantic: production
-Rules use canonical Rule order and a matched Rule's plans use ascending plan
-identifier order.
-
-Production evaluation is pure. A true predicate appends plans to
-`RuleEvaluationResult.actionPlans` and emits a `planned` explanation. A missing
-Fact means that the production is not eligible; it is not an error.
-
-CNCF provides no path that executes a plan. A caller that acts on a
-recommendation does so through its own Operation or StateMachine transition,
-where authorization, UnitOfWork, observability, and command execution policy
-already apply.
-
 ## Rule And Inference SPI
 
 `RuleEngine` and `InferenceEngine` are provider-neutral CNCF SPI contracts.
@@ -207,8 +186,7 @@ values and return `Consequence`; they do not receive persistence handles,
 ActionCall handles, or provider-specific execution values.
 
 - `RuleEngine.evaluate` runs the complete built-in evaluation contract:
-  constraints, calculations, decision tables, derivations, and production
-  recommendations.
+  constraints, calculations, decision tables, and derivations.
 - `InferenceEngine.infer` runs derivation-only inference. It does not evaluate
   calculations or constraint predicates, so a rejecting constraint cannot
   change inference-only semantics.
@@ -255,17 +233,15 @@ silently discarded.
 
 The descriptor does not define an executable rule language in this phase. It
 MUST NOT decode host-language code, reflection handles, provider handles,
-`Action`, `ActionCall`, storage handles, expressions, decision-table rows, or
-production action plans. Typed `RuleProgram` construction remains the only
+`Action`, `ActionCall`, storage handles, expressions, or decision-table rows. Typed `RuleProgram` construction remains the only
 baseline path for those executable instructions.
 
 `DescribeProjection` and `SchemaProjection` expose the declared RuleSets only
 on subsystem targets through `ruleSets`. Component targets do not duplicate
 subsystem-owned RuleSets. `RuleProjection.projectEvaluation` exposes agenda,
 explanations, structural calculation/decision-table/constraint/derivation
-metadata, and planned action kinds. It MUST NOT expose raw WorkingMemory Fact
-values, calculation or decision-table output values, recommendation details,
-provider state, or secrets.
+metadata. It MUST NOT expose raw WorkingMemory Fact
+values, calculation or decision-table output values, provider state, or secrets.
 
 ## Diagnostics
 
@@ -301,8 +277,7 @@ proves:
 - deterministic forward derivation to a fixed point across canonical Rule
   ordering; and
 - structured failures for invalid program family references and floating-point
-  arithmetic; and
-- matching production recommendations remain immutable evaluation output.
+  arithmetic.
 
 `RuleSetDescriptorSpec`, `RuleSetSubsystemDescriptorSpec`, and
 `RuleSetProjectionIntegrationSpec` prove restricted RuleSet descriptor loading,

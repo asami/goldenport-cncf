@@ -3,8 +3,8 @@
 ## Purpose
 
 CNCF provides an engine-neutral Rule and Inference runtime for domain logic.
-It supports constraint, calculation, derivation, decision-table, production,
-and inference rules without making CNCF core depend on JESS, RETE, Drools, or
+It supports constraint, calculation, derivation, decision-table, and
+inference rules without making CNCF core depend on JESS, RETE, Drools, or
 another concrete rule engine.
 
 Rules express domain decisions such as tax calculation, price lookup, tiered
@@ -37,7 +37,7 @@ The normative foundation-model contract is
   metadata.
 - `Agenda` is the deterministic ordered set of eligible rule activations.
 - `RuleEvaluationResult` reports matches, derived facts, calculations,
-  validation issues, recommendations, and explanations without side effects.
+  validation issues, and explanations without side effects.
 
 Rule-family semantics are distinct:
 
@@ -45,25 +45,19 @@ Rule-family semantics are distinct:
   failures and do not mutate state;
 - calculation rules produce values such as tax, totals, prices, or scores;
 - derivation and inference rules add explainable facts;
-- decision-table rules select rows deterministically from normalized inputs;
-- production rules return recommendations only after their conditions match.
+- decision-table rules select rows deterministically from normalized inputs.
 
-## Evaluation and Recommendation
+## Evaluation
 
 Evaluation is pure with respect to CNCF persistent state. Given the same
 RuleSet version, normalized facts, and execution profile, built-in evaluation
 MUST produce the same agenda order, selected decision-table rows, derived
 facts, values, and explanations.
 
-A production-rule result contains advice, not a runtime request. The only plan
-is `Recommendation`, a summary with structural details. The Rule Engine does not
-start an Operation, publish an Event, or submit a Job, and CNCF provides no
-adapter that executes a plan.
-
-A caller that acts on a recommendation does so through its own Operation or
-StateMachine transition. This leaves one owner for condition-triggered runtime
-work and keeps authorization, UnitOfWork, and observability on their canonical
-paths.
+The Rule Engine has no production family and never requests runtime work. The
+consuming Operation or StateMachine transition decides what to do with a result.
+This leaves one owner for condition-triggered work and keeps authorization,
+UnitOfWork, and observability on their canonical paths.
 
 The built-in decision-table evaluator is a pure selection function. It returns
 the selected row, ordered candidate rows, Record-shaped output, and structural
@@ -119,7 +113,7 @@ component configuration and is not interpreted as a RuleSet declaration.
 The initial descriptor decoder admits only RuleSet identity/version, declared
 input/output fact names, Rule identity/family/priority, declarative condition
 and output Records, and explanation metadata. It does not decode expressions,
-decision-table rows, executable `RuleProgram` instructions, or action plans.
+decision-table rows, or executable `RuleProgram` instructions.
 Those values remain typed component/runtime construction inputs until a later
 explicit declarative-language slice fixes their syntax and validation. A
 descriptor MUST NOT embed arbitrary host-language code.
@@ -127,10 +121,9 @@ descriptor MUST NOT embed arbitrary host-language code.
 `DescribeProjection` and `SchemaProjection` expose declared subsystem
 RuleSets as read-only `ruleSets` metadata. `RuleProjection.projectEvaluation`
 projects an in-memory evaluation as agenda entries, explanations, calculation
-names, decision-table/selected-row identities, constraint summaries, derived-
-Fact provenance, and planned action kinds. Neither projection serializes raw
-Fact values, calculation or decision output values, recommendation details,
-provider raw payloads, or secrets.
+names, decision-table/selected-row identities, constraint summaries, and
+derived-Fact provenance. Neither projection serializes raw
+Fact values, calculation or decision output values, provider raw payloads, or secrets.
 
 ## Diagnostics
 
@@ -138,8 +131,8 @@ Rule evaluation is observed at the consumer-side Rule SPI socket. `RuleEngine`
 and `InferenceEngine` calls create one `spi:rule-engine.evaluate` or
 `spi:inference-engine.infer` CallTree span in the calling component context;
 providers do not add a duplicate wrapper span. The span and its
-`spi.invocation` metric contain only RuleSet identity/version, agenda,
-explanation, and planned-action counts, provider/socket selection metadata, and
+`spi.invocation` metric contain only RuleSet identity/version, agenda
+and explanation counts, provider/socket selection metadata, and
 structured success or `Conclusion` diagnostic information.
 
 ## Domain Evidence and Hybrid Inference Direction

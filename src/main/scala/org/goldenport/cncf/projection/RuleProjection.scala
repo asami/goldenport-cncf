@@ -1,7 +1,7 @@
 package org.goldenport.cncf.projection
 
 import org.goldenport.record.Record
-import org.goldenport.cncf.rule.{Fact, Rule, RuleActionPlan, RuleEvaluationResult, RuleExplanation, RuleSet}
+import org.goldenport.cncf.rule.{Fact, Rule, RuleEvaluationResult, RuleExplanation, RuleSet}
 
 /*
  * Read-only projection for descriptor and help surfaces. It intentionally
@@ -60,8 +60,7 @@ object RuleProjection {
           "sourceFactIds" -> violation.sourceFactIds.map(_.value)
         )
       },
-      "derivedFacts" -> result.derivedFacts.map(_fact_record),
-      "plannedActions" -> result.actionPlans.map(_action_plan_record)
+      "derivedFacts" -> result.derivedFacts.map(_fact_record)
     )
 
   private def _rule_record(rule: Rule): Record =
@@ -91,15 +90,4 @@ object RuleProjection {
       "sourceRuleId" -> value.provenance.sourceRuleId.map(_.value).getOrElse(""),
       "sourceFactIds" -> value.provenance.sourceFactIds.map(_.value)
     )
-
-  private def _action_plan_record(value: RuleActionPlan): Record = {
-    val kind = value match {
-      case _: RuleActionPlan.Recommendation => "recommendation"
-    }
-    Record.data(
-      "id" -> value.id.value,
-      "ruleId" -> value.ruleId.value,
-      "kind" -> kind
-    )
-  }
 }

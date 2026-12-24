@@ -150,8 +150,7 @@ final case class RuleProgram private (
   calculations: Vector[RuleCalculation],
   decisionTables: Vector[RuleDecisionTable],
   constraints: Vector[RuleConstraint],
-  derivations: Vector[RuleDerivation],
-  productions: Vector[RuleProduction]
+  derivations: Vector[RuleDerivation]
 )
 
 final case class RuleInferenceResult(
@@ -173,20 +172,17 @@ object RuleProgram {
     calculations: Vector[RuleCalculation] = Vector.empty,
     decisiontables: Vector[RuleDecisionTable] = Vector.empty,
     constraints: Vector[RuleConstraint] = Vector.empty,
-    derivations: Vector[RuleDerivation] = Vector.empty,
-    productions: Vector[RuleProduction] = Vector.empty
+    derivations: Vector[RuleDerivation] = Vector.empty
   ): Consequence[RuleProgram] = {
-    val allruleids = calculations.map(_.ruleId) ++ decisiontables.map(_.ruleId) ++ constraints.map(_.ruleId) ++ derivations.map(_.ruleId) ++ productions.map(_.ruleId)
+    val allruleids = calculations.map(_.ruleId) ++ decisiontables.map(_.ruleId) ++ constraints.map(_.ruleId) ++ derivations.map(_.ruleId)
     val calculationnames = calculations.map(_.name)
     val constraintcodes = constraints.map(_.code)
     val derivationfactids = derivations.map(_.factId.value)
-    val planids = productions.flatMap(_.plans.map(_.id.value))
     val expressionfactids =
       calculations.flatMap(_.expression.factIds) ++
         decisiontables.flatMap(_.sourceFactIds) ++
         constraints.flatMap(_.predicate.factIds) ++
-        derivations.flatMap(derivation => derivation.when.factIds ++ derivation.expression.factIds) ++
-        productions.flatMap(_.predicate.factIds)
+        derivations.flatMap(derivation => derivation.when.factIds ++ derivation.expression.factIds)
     val byid = ruleset.rules.map(rule => rule.id -> rule).toMap
     if (_has_duplicates(allruleids.map(_.value)))
       Consequence.argumentInvalid("RuleProgram may define one executable instruction for each Rule")
@@ -202,33 +198,19 @@ object RuleProgram {
       Consequence.argumentInvalid("RuleProgram derived Fact ids must be non-empty and unique")
     else if (derivations.exists(_.factName.value.trim.isEmpty))
       Consequence.argumentInvalid("RuleProgram derived Fact names must be non-empty")
-    else if (productions.exists(_.plans.isEmpty))
-      Consequence.argumentInvalid("RuleProgram production Rules must contain at least one action plan")
-    else if (planids.exists(_.trim.isEmpty) || _has_duplicates(planids))
-      Consequence.argumentInvalid("RuleProgram action plan ids must be non-empty and unique")
-    else if (productions.exists(production => production.plans.exists(_.ruleId != production.ruleId)))
-      Consequence.argumentInvalid("RuleProgram action plan rule ids must match their production Rule")
-    else if (productions.exists(production => production.plans.exists(_invalid_action_plan)))
-      Consequence.argumentInvalid("RuleProgram action plans must have non-empty summaries")
     else if (expressionfactids.exists(_.value.trim.isEmpty))
       Consequence.argumentInvalid("RuleProgram expression Fact ids must be non-empty")
     else
-      _validate_families_c(byid, calculations.map(_.ruleId -> RuleFamily.Calculation) ++ decisiontables.map(_.ruleId -> RuleFamily.DecisionTable) ++ constraints.map(_.ruleId -> RuleFamily.Constraint) ++ derivations.map(_.ruleId -> RuleFamily.Derivation) ++ productions.map(_.ruleId -> RuleFamily.Production)).map { _ =>
+      _validate_families_c(byid, calculations.map(_.ruleId -> RuleFamily.Calculation) ++ decisiontables.map(_.ruleId -> RuleFamily.DecisionTable) ++ constraints.map(_.ruleId -> RuleFamily.Constraint) ++ derivations.map(_.ruleId -> RuleFamily.Derivation)).map { _ =>
         new RuleProgram(
           ruleset.identity,
           _order_by_rule(ruleset, calculations)(_.ruleId),
           _order_by_rule(ruleset, decisiontables)(_.ruleId),
           _order_by_rule(ruleset, constraints)(_.ruleId),
-          _order_by_rule(ruleset, derivations)(_.ruleId),
-          _order_by_rule(ruleset, productions)(_.ruleId).map(_.normalized)
+          _order_by_rule(ruleset, derivations)(_.ruleId)
         )
       }
   }
-
-  private def _invalid_action_plan(plan: RuleActionPlan): Boolean =
-    plan match {
-      case RuleActionPlan.Recommendation(_, _, summary, _) => summary.trim.isEmpty
-    }
 
   private def _invalid_decision_table(value: RuleDecisionTable): Boolean = {
     val columns = value.table.inputColumns.map(_.name).toSet
@@ -276,7 +258,6 @@ object BuiltinRuleEvaluator {
         calculations <- _evaluate_calculations_c(program.calculations, memory)
         decisions <- _evaluate_decision_tables_c(program.decisionTables, memory)
         derived <- _derive_c(program.derivations, memory)
-        plans <- _evaluate_productions_c(program.productions, derived._1)
       } yield {
         val values = calculations.foldLeft(Record.empty) { (z, calculation) =>
           z.upsertSingle(calculation.name, calculation.value.value)
@@ -293,8 +274,7 @@ object BuiltinRuleEvaluator {
                 derivation.sourceFactIds,
                 Vector(derivation.factId)
               )
-            } ++
-            plans._2
+            }
         RuleEvaluationResult(
           ruleset.identity,
           derived._1,
@@ -303,8 +283,7 @@ object BuiltinRuleEvaluator {
             calculations = calculations,
             decisionTables = decisions,
             constraintViolations = violations,
-            derivedFacts = derived._3,
-            actionPlans = plans._1
+            derivedFacts = derived._3
         ).normalized
       }
     }
@@ -408,28 +387,6 @@ object BuiltinRuleEvaluator {
             )
           }
         ).normalized
-      }
-    }
-
-  private def _evaluate_productions_c(
-    productions: Vector[RuleProduction],
-    memory: WorkingMemory
-  ): Consequence[(Vector[RuleActionPlan], Vector[RuleExplanation])] =
-    productions.foldLeft(Consequence.success((Vector.empty[RuleActionPlan], Vector.empty[RuleExplanation]))) { (z, production) =>
-      z.flatMap { case (plans, explanations) =>
-        _derivation_matches_c(production.predicate, memory).map {
-          case true =>
-            val summary = _summary(production.explanation, s"Planned ${production.plans.size} recommendation(s)")
-            val explanation = RuleExplanation(
-              production.ruleId,
-              RuleExplanationKind.Planned,
-              summary,
-              production.predicate.factIds
-            )
-            (plans ++ production.plans, explanations :+ explanation)
-          case false =>
-            (plans, explanations)
-        }
       }
     }
 

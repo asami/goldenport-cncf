@@ -7,8 +7,8 @@ Theme-specific detail:
 
 - `rule-engine.svg`: pure Rule Engine inputs, families, evaluation, and result.
 - `component-rule-integration.svg`: activation, binding, and outcome handling.
-  Its ActionPlan admission row shows the withdrawn Phase 32 behavior; production
-  Rules now return recommendations only.
+  Its production and ActionPlan parts show withdrawn Phase 32 behavior; the Rule
+  Engine no longer has a production family.
 
 Authoritative evidence:
 
