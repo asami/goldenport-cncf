@@ -86,6 +86,7 @@ Stage Status:
 - [ ] P114-11.b: Fact class, grounds, versions, where user permission is applied, and unknown, refused and failed results specified.
 - [ ] P114-11.c: Use of CNCF rule evaluation by SIE confirmed, with call cycles between the two SPIs excluded.
 - [ ] P114-11.d: Source-read decision and the extended Knowledge representation specified, including which Component asks, which answers for each source and what happens without an answer.
+- [ ] P114-11.e: Contents of a generation request, the Event and Job that pass source changes to SIE, and the permission used to read a source specified.
 
 ### P114-12 — SPI and test implementation
 

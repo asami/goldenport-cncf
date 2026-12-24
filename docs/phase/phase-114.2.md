@@ -43,8 +43,10 @@ execution of user-authored code.
 ## Snapshot, fact classes and routes
 
 Both routes start from the same Idea snapshot, normalized once. "Direct"
-means that a route does not pass through RDF. The Textus knowledge
-architecture defines the snapshot and normalization rules; this phase translates the snapshot for the
+means that a route does not pass through RDF. In the product, SIE
+is expected to manage Ideas, including normalization, versions and snapshots;
+here the snapshot is a fixed synthetic input. The Textus knowledge architecture
+defines the rules; this phase translates the snapshot for the
 rule runtime and for RDF. Each Fact keeps its class (data, derived or AI),
 premises and definition versions. An RDF conclusion reaches a rule only as an
 explicitly supplied Fact with a fixed version.
