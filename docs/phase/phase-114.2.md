@@ -25,10 +25,11 @@ rebuilding, MCP access and enforcement of permissions.
 
 ## Sequence and boundaries
 
-First, develop the rule and evidence drafts in bok-knowledgehub under
-`docs/phase/information-rule-evidence-plan.md`. That design work may proceed
-before CNCF implementation. Record the draft revisions and the decisions needed
-for the example at handoff. Other questions can remain OPEN.
+Use the rule and evidence drafts in bok-knowledgehub, listed under
+`docs/phase/information-rule-evidence-plan.md`, as a design reference. Their
+completion is not a condition for starting or closing this phase. Record the
+draft revisions used and the decisions needed for the example. Other questions
+can remain OPEN.
 
 The owner accepts the specification needed for the example in P114.2-01 before
 implementation starts. Schedule implementation after [Phase 114.1](phase-114.1.md). Reuse its HDR-01
