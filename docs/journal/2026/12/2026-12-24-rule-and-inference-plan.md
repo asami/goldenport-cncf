@@ -78,8 +78,10 @@ replaces them. The owner still has to confirm this reading.
 | AI results as rule premises | Not for a DerivedFact. A Domain Decision may use them as declared Evidence, and is not returned as derived. Phase 114.1 HDR-07 already passes an AIJudgment to a rule | Owner, before HDR-07 |
 | Fact class of Measure and Estimate | None; they are never converted into Facts | Phase 114.1 |
 | Disclosure of a derived Fact | Only when the user can read its subject and every premise. Disclosing a conclusion alone needs explicit permission | Owner, tried in Phase 114.2 |
-| SPI operations and their names | Not decided | P114-11 |
-| How SIE uses CNCF rule evaluation | Not decided | P114-11 |
+| SPI operations and their names | Generate, status, find Facts, network, explain and infer; names are provisional |
+| Who decides whether a user may read a source | The Component that owns the source, asked through a CNCF contract | P114-11 |
+| How a source change reaches the fact model | The source raises an Event; CNCF requests generation with a snapshot | P114-11 |
+| How SIE uses CNCF rule evaluation | Through the existing InferenceEngine SPI, adding approved RuleSets by identifier and version, and declared conditions | P114-11 |
 | Multivalued associations as rule input | Not decided | P114-11 and Phase 114.2 |
 | Sharing a fact model between runtimes, its storage and its rebuild unit | Not decided | SIE |
 | Generative AI calling MCP during an application flow | Conflicts with the Textus AI Phase 7 policy, under which CNCF gathers evidence before the call | Textus AI |
@@ -92,6 +94,13 @@ form a second Stage so that sm-workflow Phase 25.5 does not wait for them.
 Conversion of CML Rules for the built-in engine needs neither Drools nor Jena,
 so it belongs there too. The SPI is a third Stage: it concerns externally
 supplied Facts and can be accepted without the rule definition work.
+
+Source reading for SIE 0.2.0 found RDF and vector stores, and three read-only
+operations published through MCP. It found no inference, fact classes, retained
+earlier versions or per-user filtering. SIE therefore needs its own plan. Two
+contracts stay in CNCF beside the SPI: the source-read decision, because SIE
+does not depend on business Components, and the Knowledge representation,
+because CNCF owns those types.
 
 Phases 114.1 and 114.2 stay demonstrators. Turning either into a product Phase
 would replace its acceptance criteria. Drafts of separate Phases 127 and 128

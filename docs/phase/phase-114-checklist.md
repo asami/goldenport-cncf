@@ -56,6 +56,8 @@ Stage Status:
 - [ ] P114-07.c: External function definitions follow the rules accepted in P114-04 and cannot run arbitrary code.
 - [ ] P114-07.d: A failed load leaves the registered implementations and the current selection unchanged.
 - [ ] P114-07.e: Only an approved version is loaded, and changing the active definition raises the specified Event.
+- [ ] P114-07.f: An approved RuleSet is evaluated by identifier and version with declared conditions kept apart from data Facts. An unapproved RuleSet or undeclared condition is refused.
+- [ ] P114-07.g: The built-in inference engine is available at runtime without test wiring.
 
 ### P114-08 — Guideline
 
@@ -76,13 +78,14 @@ Stage Status:
 Stage Status:
 - Current status: OPEN
 - Owner: CNCF
-- Update rule: P114-12 and P114-13 stay unstarted until P114-11 is accepted, which confirms or rewrites them.
+- Update rule: P114-12 to P114-14 stay unstarted until P114-11 is accepted, which confirms or rewrites them.
 
 ### P114-11 — Settle the SPI
 
 - [ ] P114-11: The owner accepts the SPI operations, inputs, results and failures, reviewed with the SIE owner. Every open fact-model question in the planning journal is answered or assigned to SIE.
 - [ ] P114-11.b: Fact class, grounds, versions, permission context, and unknown, refused and failed results specified.
-- [ ] P114-11.c: Use of CNCF rule evaluation by SIE decided, including any addition to the existing engine SPI.
+- [ ] P114-11.c: Use of CNCF rule evaluation by SIE confirmed, with call cycles between the two SPIs excluded.
+- [ ] P114-11.d: Source-read decision and the extended Knowledge representation specified, including which Component answers for each source and what happens without an answer.
 
 ### P114-12 — SPI and test implementation
 
@@ -90,6 +93,11 @@ Stage Status:
 - [ ] P114-12.b: Unavailable provider, refusal, unknown result, exceeded limit and an incompatible version are covered. A hidden premise and an absent premise give the same answer.
 - [ ] P114-12.c: No SIE, RDF store or vector store type appears in the SPI, and CNCF runs without SIE.
 
-### P114-13 — Handoff
+### P114-13 — Source-read decision and Knowledge representation
 
-- [ ] P114-13: Released SPI and contract tests handed to SIE. Acceptance of the SIE implementation stays with SIE.
+- [ ] P114-13: The decision follows the current user's permission on every call, including after a change. Without an answer the Fact is withheld.
+- [ ] P114-13.b: Class, typed value, role, position, premises and definition versions round-trip. Existing Knowledge materializations are read unchanged, and an unknown version is rejected.
+
+### P114-14 — Handoff
+
+- [ ] P114-14: Released SPI and contract tests handed to SIE. Acceptance of the SIE implementation stays with SIE.
