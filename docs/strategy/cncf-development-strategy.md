@@ -5460,8 +5460,8 @@ Fact inference by the Rule Engine, and generative AI. The Phases below are
 PLANNED, and each settles its specification before implementation starts.
 
 - [Phase 114](../phase/phase-114.md) delivers typed evaluation (Stage 1), rule
-  definition in CML with external functions and tables (Stage 2), and the fact
-  model SPI (Stage 3). Only Stage 1 is needed by sm-workflow Phase 25.5, Textus
+  definition in CML with external functions and tables (Stage 2), and the
+  IdeaSpace SPI (Stage 3). Only Stage 1 is needed by sm-workflow Phase 25.5, Textus
   AI Phase 10 and Phase 114.1.
 - [Phase 114.1](../phase/phase-114.1.md) demonstrates hybrid evidence.
 - [Phase 114.2](../phase/phase-114.2.md) demonstrates a fact model generated from

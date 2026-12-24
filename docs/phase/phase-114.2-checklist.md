@@ -16,7 +16,7 @@ Plan: [Phase 114.2](phase-114.2.md)
 - [ ] Preserve input identity, model version, Information revision, link identity, context, source and evidence kind. Verify stable Fact identity on replay and separation across contexts.
 - [ ] Distinguish a supplied assertion from an observation or an inferred conclusion. Reject malformed values with diagnostics. Represent missing and unresolved values without inventing negative Facts.
 - [ ] Give each Fact its class, typed value, role, position, premises and definition versions. Round-trip chapter order and co-author order.
-- [ ] Generate one fact model from the snapshot and read it through the Phase 114 Stage 3 SPI. Verify that the same snapshot and definition versions reproduce the same Facts.
+- [ ] Obtain the snapshot through the Phase 114 Stage 3 SPI and generate one fact model from it. Verify that the same snapshot and definition versions reproduce the same Facts.
 
 ## P114.2-03 — RDF comparison and Jena assessment
 

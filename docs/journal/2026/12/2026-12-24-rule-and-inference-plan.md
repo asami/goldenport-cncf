@@ -76,6 +76,9 @@ Inference and the fact model
 - IdeaSpace is the whole of the joined terms, Entities and Information.
   FactSpace is the whole of the Facts made from it under criteria common to
   every user (2026-12-25).
+- The owner suggested that making the IdeaSpace is the work of SIE
+  (2026-12-25). The owner first considered use of the Rule Engine by both CNCF
+  and SIE, then noted that SIE may be unable to use it because it handles Facts.
 - `textus-fact-lens` builds the FactSpace internally. It makes a fact model from
   the user context and parameters such as interests, and the fact model is
   retrieved through MCP. This narrows the earlier statement that SIE operates
@@ -133,15 +136,15 @@ replaces them. The owner still has to confirm this reading.
 | Fact class of Measure and Estimate | None; they are never converted into Facts | Phase 114.1 |
 | Where user permission is applied | In the outward layer; SIE receives only readable premises and does not handle permissions | P114-11 |
 | Disclosure of a derived Fact | Only when the user can read its subject and every premise. Disclosing a conclusion alone needs explicit permission; who grants it is not decided | Owner, tried in Phase 114.2 |
-| SPI operations and their names | Generate, status, find Facts, network, explain and infer; names are provisional |
+| SPI operations and their names | Update and status of the IdeaSpace, snapshot and RDF inference; names are provisional. Finding Facts, network, grounds and dynamic inference are Operations of `textus-fact-lens` | P114-11 |
 | Who decides whether a user may read a source | The Component that owns the source, asked through a CNCF contract | P114-11 |
-| Who runs inference and rules for the FactSpace | SIE runs them and `textus-fact-lens` builds the FactSpace with the results; the owner is confirming this | Owner |
-| Which SPI operations SIE and `textus-fact-lens` each provide | Accepting Ideas and inference by SIE; finding, network and grounds by `textus-fact-lens` | P114-11 |
+| Who derives the Facts of the FactSpace | `textus-fact-lens`, using the CNCF Rule Engine and the RDF inference offered by SIE. SIE does not use the Rule Engine | Owner |
+| Uses permitted for a RuleSet | Business decision and deriving Facts, each with its own RuleSets. A RuleSet declares its uses, and evaluation for another use is refused | P114-04 |
 | Relation of the IdeaSpace to the existing CNCF KnowledgeSpace | Not decided | P114-11 |
 | How a source change reaches the FactSpace | The source raises an Event. The owner passes the changed Ideas with their versions to SIE. For Information, a CNCF Job does this | P114-11 |
 | Who makes the Ideas for Entities | CNCF through a common conversion, in place of each Component that holds the Entity | P114-11 |
 | How textus-bok passes Ideas to SIE | Not decided | SIE and textus-bok |
-| How SIE uses CNCF rule evaluation | Through the existing InferenceEngine SPI, adding approved RuleSets by identifier and version, and declared conditions | P114-11 |
+| How `textus-fact-lens` uses CNCF rule evaluation | Through the existing InferenceEngine SPI, adding approved RuleSets by identifier and version, and declared conditions | P114-11 |
 | Multivalued associations as rule input | See the rule-definition table | P114-04, tried in Phase 114.2 |
 | Sharing the FactSpace between runtimes, its storage and its rebuild unit | Not decided | `textus-fact-lens` |
 | Which queries check source versions before answering | Not decided | `textus-fact-lens` |

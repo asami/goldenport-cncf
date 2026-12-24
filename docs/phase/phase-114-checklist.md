@@ -39,6 +39,7 @@ Stage Status:
 - [ ] P114-04.g: Conversion from a CML Rule to a RuleSet specified for each rule family.
 - [ ] P114-04.h: Outcome of PR 6 rechecked, Cozy handoff agreed and implementation explicitly authorized by the owner.
 - [ ] P114-04.i: Fact specified as an abstraction over objects and term/predicate/term triples, with immutable object input, rules across both forms, the form and identifier of derived results, associations with several values, missing and conflicting attributes, class and grounds per attribute, literal terms and the migration of current name-and-value rules.
+- [ ] P114-04.j: Whether a RuleSet declares the uses it permits (business decision, deriving Facts) decided, with the result when a use is not permitted.
 
 ### P114-05 — Functions
 
@@ -74,7 +75,7 @@ Stage Status:
 - [ ] P114-10: One example runs from CML through a function, a table and a Guideline with default, file and database definitions, and its evidence names each implementation, source and version.
 - [ ] P114-10.b: Negative cases, Stage 1 and Phase 32 regressions, the full test gate and independent review pass.
 
-## Stage 3 — Fact model SPI
+## Stage 3 — IdeaSpace SPI
 
 Stage Status:
 - Current status: OPEN
@@ -85,9 +86,10 @@ Stage Status:
 
 - [ ] P114-11: The owner accepts the SPI operations, inputs, results and failures, reviewed with the SIE owner. Every open fact-model question in the planning journal is answered or assigned to SIE or the outward layer.
 - [ ] P114-11.b: Fact class, grounds, versions, where user permission is applied, and unknown, refused and failed results specified.
-- [ ] P114-11.c: The operations provided by SIE and by the outward layer divided, and the passing of derived Facts into the FactSpace specified. Use of CNCF rule evaluation by SIE confirmed, with call cycles between the two SPIs excluded.
+- [ ] P114-11.c: The component that derives Facts decided, and the passing of derived Facts into the FactSpace specified. Which components use CNCF rule evaluation confirmed, with call cycles between the two SPIs excluded.
 - [ ] P114-11.d: Source-read decision and the extended Knowledge representation specified, including which Component asks, which answers for each source and what happens without an answer.
 - [ ] P114-11.e: Handover of Ideas from their owners to SIE specified, including the Event and Job that start it, versions, deletion and permission. The maker of the Ideas for Entities decided.
+- [ ] P114-11.f: The request to rebuild the FactSpace specified, including the Event and Job that start it and the behavior while the IdeaSpace and FactSpace versions differ.
 
 ### P114-12 — SPI and test implementation
 
@@ -100,6 +102,7 @@ Stage Status:
 - [ ] P114-13: The decision follows the current user's permission on every call, including after a change. Without an answer the Fact is withheld.
 - [ ] P114-13.b: Class, typed value, role, position, premises and definition versions round-trip. Existing Knowledge materializations are read unchanged, and an unknown version is rejected.
 - [ ] P114-13.c: CNCF converts approved Information into Ideas and passes them through the SPI to the test implementation. A revision and a withdrawal are passed with their versions, Candidate and Material are never included, and a repeated handover changes nothing.
+- [ ] P114-13.d: A change of the IdeaSpace or rule version raises one rebuild request to a test receiver. A repeated Event raises no second rebuild, and a failed request is reported and can be retried.
 
 ### P114-14 — Handoff
 

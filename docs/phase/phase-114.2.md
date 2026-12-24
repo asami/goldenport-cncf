@@ -20,8 +20,8 @@ domain-specific interpretation.
 
 This phase remains a demonstrator on synthetic data. It generates one fact model
 from one snapshot and tries the disclosure decision and conditional evaluation.
-The example reads Facts through the [Phase 114](phase-114.md) Stage 3 SPI and
-its test implementation. In the product, a planned outward layer builds and holds the FactSpace, and owns
+The example obtains the snapshot through the [Phase 114](phase-114.md) Stage 3 SPI and
+its test implementation, and makes the Facts itself. In the product, a planned outward layer builds and holds the FactSpace, and owns
 MCP access and enforcement of permissions.
 
 ## Sequence and boundaries
@@ -51,8 +51,8 @@ rule runtime and for RDF. Each Fact keeps its class (data or derived),
 premises and definition versions. An RDF conclusion reaches a rule only as an
 explicitly supplied Fact with a fixed version.
 
-The translation and RDF inference in P114.2-02 and P114.2-03 demonstrate work
-that SIE performs in the product. They are not a CNCF product implementation.
+The RDF inference in P114.2-03 demonstrates work that SIE performs in the
+product, and making Facts in P114.2-02 work on the FactSpace. They are not a CNCF product implementation.
 
 KnowledgeHub is a framework separate from Textus. Its drafts are design input
 here. The fixture, both routes and the SPI run without KnowledgeHub.
@@ -104,7 +104,7 @@ author cannot automatically be asserted as the chapter's author.
 
 The same record exercises three further cases. Evaluation with a declared base
 year of 1925 returns its own result and leaves the generated Facts unchanged.
-An AI reading of 1950 is kept as an AI opinion and does not change the
+An AI reading of 1950 is kept as unconfirmed AI explicit knowledge and does not change the
 conclusion. A user who cannot read a premise receives the same answer as when
 the fact does not exist.
 

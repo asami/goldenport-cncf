@@ -7,13 +7,13 @@ Checklist: [Phase 114 acceptance](phase-114-checklist.md)
 
 ## Goal
 
-Deliver a reusable typed Domain Rule evaluation mechanism, then let rules, functions and tables be defined in CML, with functions and tables replaceable from outside. Define the SPI through which CNCF connects to the [semantic integration engine (SIE)](https://github.com/asami/textus-semantic-integration-engine) and uses Facts. The three parts are separate Stages with separate acceptance.
+Deliver a reusable typed Domain Rule evaluation mechanism, then let rules, functions and tables be defined in CML, with functions and tables replaceable from outside. Define the IdeaSpace SPI through which CNCF connects to the [semantic integration engine (SIE)](https://github.com/asami/textus-semantic-integration-engine). The three parts are separate Stages with separate acceptance.
 
 | Stage | Result | Who waits for it |
 | --- | --- | --- |
 | 1. Typed evaluation | Predicate, Selection and Value contracts and the evaluation SPI | sm-workflow Phase 25.5, Textus AI Phase 10, Phase 114.1 |
 | 2. Rule definition | Functions, decision tables, external definitions, Guideline and CML Rule conversion | No other Phase |
-| 3. Fact model SPI | The SPI, source-read decision, Knowledge representation, Information handover, contract tests and a test implementation | [Phase 114.2](phase-114.2.md), SIE |
+| 3. IdeaSpace SPI | The SPI, FactSpace rebuild request, source-read decision, Knowledge representation, Information handover, contract tests and a test implementation | [Phase 114.2](phase-114.2.md), SIE |
 
 Stage 1 is released on its own. Stages 2 and 3 are not conditions for sm-workflow Phase 25.5, Textus AI Phase 10 or Phase 114.1 to start or close, and Stages 2 and 3 are accepted separately. The Stage 3 contract refers to a RuleSet only by identifier and version; Stage 2 implements loading it. Phase 114 itself closes after all three Stages.
 
@@ -54,7 +54,7 @@ The proposed mapping to the Stage 1 contracts is below. P114-04 confirms or chan
 - **Functions.** A function declares its name, argument types and result type. A rule depends on the declaration only. Scala generated from a CML expression, handwritten Scala and an external expression are interchangeable implementations.
 - **Tables.** A table declares its columns and types. CML can supply its default rows, and a configured file or database can supply them instead.
 - **External definitions.** Loading takes place outside the engine and adds a checked implementation. Evaluation receives resolved definitions and reads no file, database or configuration. A configured external table that does not work is an error; removing the setting restores the default. P114-04 decides whether functions follow the same rule.
-- **Evaluation by identifier.** A provider such as SIE requests evaluation of an approved RuleSet by identifier and version, with declared conditions kept apart from data Facts. The built-in engine is available at runtime without test wiring.
+- **Evaluation by identifier.** A component such as the outward layer requests evaluation of an approved RuleSet by identifier and version, with declared conditions kept apart from data Facts. The built-in engine is available at runtime without test wiring.
 - **Versions.** Loading selects an approved definition version, and a change of the active definition raises an Event. The result evidence names the implementation or table source and its version.
 - **Guideline.** A Guideline reports a warning and never a violation.
 - **CML Rules.** A Rule written in CML becomes a RuleSet for the built-in engine. Mappings to Drools and Jena are studied in Phase 114.2 and are not produced here.
@@ -63,19 +63,21 @@ Cozy owns the CML grammar, expression checking and Scala generation. CNCF owns t
 
 Production rules are not added. Their removal is a separate change, [PR 6](https://github.com/asami/goldenport-cncf/pull/6), open on 2026-12-24. [Phase 32](phase-32.md) stays closed.
 
-## Stage 3 — Fact model SPI
+## Stage 3 — IdeaSpace SPI
 
-Two spaces are kept apart. The IdeaSpace joins terms, Entities and Information, and SIE manages it. The FactSpace holds the Facts made from the IdeaSpace under criteria common to every user, such as the versions, validity period, confirmation and rules applied. A planned read-only outward layer, provisionally named `textus-fact-lens`, builds and holds the FactSpace internally. From it the layer makes a fact model for a user context, including authentication and authorization, and for parameters such as interests, and provides it through MCP. As a proposal the owner is confirming, SIE still operates the Rule Engine and the RDF graph engine and integrates their results. The Rule Engine itself stays in CNCF. CNCF connects to it through an SPI that CNCF defines. This Stage delivers the SPI definition, the two CNCF contracts it needs, the handover of Information as Ideas, contract tests and a deterministic test implementation, and no production fact model.
+Two spaces are kept apart. The IdeaSpace joins terms, Entities and Information, and making it is the work of SIE. The FactSpace holds the Facts made from the IdeaSpace under criteria common to every user, such as the versions, validity period, confirmation and rules applied. A planned read-only outward layer, provisionally named `textus-fact-lens`, builds and holds the FactSpace internally. From it the layer makes a fact model for a user context, including authentication and authorization, and for parameters such as interests, and provides it through MCP. The proposal is that this layer also derives the Facts; the owner is confirming it. The Rule Engine itself stays in CNCF. CNCF connects to SIE through an SPI that CNCF defines. This Stage delivers the SPI definition, the two CNCF contracts it needs, the handover of Information as Ideas, the rebuild request, contract tests and a deterministic test implementation, and no production IdeaSpace or FactSpace.
 
-- The proposed SPI covers six operations: accept Ideas and generate Facts, report status, find Facts, obtain their network, explain their grounds, and infer with declared conditions. P114-11 decides the exact operations and names. Because the outward layer holds the FactSpace, P114-11 also decides which operations SIE provides, which the outward layer provides, and how derived Facts pass from SIE to the FactSpace.
+- The proposed SPI covers three groups of operations: update the IdeaSpace and report its status, obtain a snapshot, and run RDF inference. Finding Facts, their network and grounds, and dynamic inference are Operations of the outward layer and are not in this SPI. P114-11 decides the exact operations and names.
+- **Rebuild request.** When the version of the IdeaSpace or of a rule changes, a CNCF Job asks the outward layer to rebuild the FactSpace.
+- **Shared Rule Engine.** As a proposal the owner is confirming, the one engine has two uses: business decisions in CNCF Operations, and deriving Facts in the outward layer. SIE does not use it, because the engine handles Facts, which are a stage above the IdeaSpace. Each use has its own RuleSets, and P114-04 decides whether a RuleSet declares the uses it permits.
 - **Ideas from their owners.** The owner of each source makes its part of the Ideas and passes it to SIE, which joins the parts. textus-bok makes the Ideas for terms, and CNCF makes them for Information, which it stores physically. CNCF builds on its existing conversion from Information to the Knowledge model. Who makes the Ideas for Entities is not decided. P114-11 decides the form of the handover, including how a change Event starts it.
 - Each Fact carries its class (data or derived), grounds, definition versions and FactSpace version. A conclusion of generative AI is unconfirmed AI explicit knowledge, not a Fact. Provider types do not appear in the SPI.
-- As a proposal, SIE does not handle user permissions: the outward layer narrows the Facts and passes SIE only the premises the user may read. P114-11 confirms this. The SPI distinguishes an unknown result, a refusal and a failure, without revealing that a hidden premise exists.
+- As a proposal, SIE does not handle user permissions: the outward layer narrows the Facts and passes on only the premises the user may read, with their content. P114-11 confirms this. The SPI and the outward layer distinguish an unknown result, a refusal and a failure, without revealing that a hidden premise exists.
 - **Source-read decision.** The outward layer has to know whether a user may read a source object, and the Component that owns the source decides. CNCF defines a contract that answers this for the current user. No answer means that the Fact is withheld.
 - **Knowledge representation.** The Knowledge types belong to CNCF. They gain fact class, typed value, role, position, premises and definition versions, while existing materializations stay readable. No second graph or Information model is added.
-- SIE calls CNCF rule evaluation through the existing InferenceEngine SPI, with the Stage 2 additions. An InferenceEngine implementation does not call back into the fact model SPI.
+- The outward layer, if it derives the Facts, calls CNCF rule evaluation through the existing InferenceEngine SPI, with the Stage 2 additions. An InferenceEngine implementation does not call back into the IdeaSpace SPI.
 
-SIE plans and owns joining the Ideas it receives, versions and snapshots of the IdeaSpace and, under the proposal above, translation between Facts and RDF, the order of the engines, integration of conclusions and dynamic inference. The outward layer owns building, storing and rebuilding the FactSpace, retrieval from it, public Operations, MCP access and narrowing by user. Each needs a plan of its own outside CNCF. Calling MCP from generative AI also depends on a review of the Textus AI Phase 7 policy and does not hold this Stage.
+SIE plans and owns joining the Ideas it receives, versions and snapshots of the IdeaSpace, matching across sources, translation of Ideas into RDF, and RDF inference. The outward layer owns the common criteria, building, storing and rebuilding the FactSpace, retrieval, grounds and dynamic inference, public Operations, MCP access and narrowing by user. The order of the engines and the integration of conclusions follow the decision on who derives the Facts. Each needs a plan of its own outside CNCF. Calling MCP from generative AI also depends on a review of the Textus AI Phase 7 policy and does not hold this Stage.
 
 ## Boundaries
 

@@ -101,8 +101,8 @@ Evidence kind and provenance are independent dimensions.
 
 ### Correspondence to the fact classes
 
-The Facts of the FactSpace, reached through the
-[Phase 114](phase-114.md) Stage 3 SPI, separate data and derived content. A conclusion of generative AI is not a Fact. The Evidence kinds stay as the finer distinction.
+The Facts of the FactSpace, described in
+[Phase 114](phase-114.md) Stage 3, separate data and derived content. A conclusion of generative AI is not a Fact. The Evidence kinds stay as the finer distinction.
 
 | Evidence kind | Fact class | Treatment |
 | --- | --- | --- |
