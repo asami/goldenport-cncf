@@ -1,5 +1,7 @@
 # docs/phase — Engineering Work Management
 
+Rule definition planned 2026-12-24: [Phase 127](phase-127.md) / [checklist](phase-127-checklist.md). Functions, decision tables and rules written in CML, with external replacement of functions and tables. The specification is settled before implementation. Deferred; no Session or implementation starts.
+
 Information and rule evidence planned 2026-12-23: [Phase 114.2](phase-114.2.md) / [checklist](phase-114.2-checklist.md). KnowledgeHub design drafts precede implementation after [Phase 114.1](phase-114.1.md).
 
 Component data integration foundation planned 2026-12-19: [Phase 126](phase-126.md) / [checklist](phase-126-checklist.md). Components publish Document (OLTP: reports, printing) and Data Product (OLAP/BI) projections derived from CML/SimpleObject, alongside Display; data supply moved from Phase 119. Deferred; no Session or implementation starts.

@@ -5452,6 +5452,15 @@ declarations, migrate ManualSpec, TimingSpec and ForkSpec, and preserve the
 ordinary test selection. CNCF delivered the bounded TCM-05 ADMISSION work in
 `9c6d86d6`. Phase 103 stays closed and label-based invocation remains separate.
 
+### 9.72 Rule definition in CML
+
+[Phase 127](../phase/phase-127.md) / [checklist](../phase/phase-127-checklist.md)
+is PLANNED, all items OPEN and execution has not started. Extend the existing
+Rule Engine so that rules, functions and decision tables are defined in CML and
+functions and tables can be replaced from outside. Settling the specification
+is the first Step and gates all implementation. Cozy owns the CML grammar and
+Scala generation. Phase 32 stays closed.
+
 ## Status Navigation Erratum — 2026-09-28
 
 The `Process Status Pointers` and `Current Phase Status Snapshot` sections
