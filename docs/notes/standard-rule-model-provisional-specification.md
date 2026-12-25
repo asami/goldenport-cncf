@@ -332,31 +332,39 @@ the overall list and in the result for each kind. One result for each Rule repla
 
 **Proposed: where they are held.** An entry of `Facet.Definitions` has separate fields for
 the definition kind, identifier, path and version. A Function has no UniversalId, and is identified
-by its path and version. A rule always has all of them. The path makes the rule easy to find,
+by its path and version. A rule always has all of them. The type is `Definition` (kind,
+optional UniversalId, path, optional version) in
+[goldenport-core PR 2](https://github.com/asami/goldenport-core/pull/2), which is not merged yet. The path makes the rule easy to find,
 and the identifier tells whether two errors come from the same rule. `Conclusion.Status.appCode`
 is a number for the application and is not used.
 
 **Proposed: errors of rule evaluation**
 
-- An evaluation that fails, such as a failed calculation, also identifies the rule. A failure
-  before a rule is known, such as an unreadable RuleSet, does not.
+- A Constraint that is false and stops processing becomes the failure that
+  `Consequence.ruleViolation` makes: property / invalid with the cause kind Policy.
+- An evaluation that fails, such as a failed calculation, also identifies the rule, and so
+  does a Constraint that stops because its result is unknown. A failure before a rule is
+  known, such as an unreadable RuleSet, does not.
+- **To be aligned:** PR 2 says that each Rule in a failure is a rule that was violated. The
+  two cases above are not violations. The request is to say that it is a rule that caused
+  the failure, and that the cause kind Policy marks a violation.
 - When several Constraints are violated, the outer Conclusion of the failure lists all the
   violated rules in `Facet.Definitions`. `Conclusion.combine` links the others as previous
   Conclusions, and the standard HTTP response omits previous Conclusions, so it would
   otherwise show one rule only.
 - Logs and responses keep the identifier, path and version even when the details of the reason are withheld.
 
-**Proposed: range and deviation.** The reason uses the structure that goldenport-core
-defines for a range (lower and upper bound, and whether each is included) and for the kind
-of deviation. No rule-specific structure is added.
+**Proposed: range and deviation.** The reason uses the structure of goldenport-core (PR 2):
+`ValueRange` in `Facet.Range` for the lower and upper bound and whether each is included,
+and `DeviationKind` in `Facet.Deviation`. No rule-specific structure is added.
 
 | Rule | Range | Deviation | Actual |
 | --- | --- | --- | --- |
-| `participants <= event.capacity`, capacity 10 | Upper bound 10, included | Above the upper bound | 11 |
+| `participants <= event.capacity`, capacity 10 | Upper bound 10, included | `AboveMaximum` | 11 |
 
 - The Rule Engine makes them when the condition that decided the result compares an
   attribute with a bound. For other conditions, the reason has the position of the condition.
-- A bound that comes from a confidential Fact is held as a `Confidential` value.
+- A bound that comes from a confidential Fact is wrapped with `range.map(Confidential(_))`.
 - An external implementation gives them in the Conclusion that it returns.
 - MESSAGE is text for people. A program does not read it to identify a rule or a cause.
 
@@ -397,12 +405,16 @@ The map given to ConclusionDisclosure comes from the parameters and the response
 the Operation (`OperationConfidentiality`). An attribute of a Fact that is in neither is
 not covered, for example an attribute of an Entity that the Operation reads internally.
 
-The first three changes belong to that separate work, which also fixes the name and the
-exact form of the type. The last two belong to the Rule Engine and are proposed.
+The first three changes belong to that separate work and are in goldenport-core PR 2, not
+merged yet. The type is `org.goldenport.datatype.Confidential`. The last two belong to the
+Rule Engine and are proposed. The Rule Engine wraps a value with
+`Confidential.protect(value, confidentiality)`, which wraps only when the class requires it.
+That ConclusionDisclosure keeps `Facet.Definitions` is still to be tested, after a
+goldenport-core release that CNCF can use.
 
 | Needed change | Where |
 | --- | --- |
-| A value type that holds a value with its DataConfidentiality and is masked in every output except `print`. No such general type was found in goldenport-core | goldenport-core |
+| A value type that holds a value with its DataConfidentiality and is masked in every output except `print`. goldenport-core 0.4.3 has no such general type | goldenport-core |
 | `display`, `show` and `log` of the facets that hold a value use the same operation of the value. `Presentable.display` does so for the elements of a collection | goldenport-core |
 | Conversion of the masked type to a Record or JSON gives the masked form | goldenport-core |
 | The Rule Engine puts a Fact value that is redacted by default into the Conclusion in the masked type. ConclusionDisclosure then redacts it without knowing its name | CNCF |
