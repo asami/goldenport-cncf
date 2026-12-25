@@ -67,8 +67,9 @@ Architectural input:
 ```
 
 The provisional provider names are not an ABI commitment. Implementation must
-first reuse or adapt the existing Phase 32 RuleEngine/InferenceEngine SPI where
-that remains semantically correct.
+first reuse or adapt the rule evaluation SPI that is current when it starts: the
+Phase 32 RuleEngine/InferenceEngine pair, or the single RuleEngine SPI proposed
+for Phase 114 Stage 2.
 
 ## Evidence Prototype
 
@@ -170,8 +171,8 @@ test suite nondeterministic.
 
 - First prove the path with the existing Phase 32 built-in deterministic
   inference.
-- Prioritize a real Drools demonstrator behind the Phase 32 InferenceEngine
-  SPI. Isolate its dependencies, sessions and trusted rules in the provider.
+- Prioritize a real Drools demonstrator behind the current rule
+  evaluation SPI. Isolate its dependencies, sessions and trusted rules in the provider.
   Keep the built-in provider usable without Drools on the classpath.
 - Compare the same derivation on immutable inputs. Normalize each conclusion
   to a DerivedFact with stable source Fact IDs, rule ID/version and provider
@@ -256,7 +257,7 @@ Phase 114.1 closes only when:
 - explanation/provenance identifies contributing Evidence and producer/input
   relationships;
 - external provider details do not leak into the Domain Rule public model;
-- existing Phase 32 focused regression remains green;
+- the focused rule evaluation regression remains green;
 - the implementation review records an explicit recommendation for the next
   ABI/productization phase.
 

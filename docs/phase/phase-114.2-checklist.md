@@ -31,7 +31,7 @@ Plan: [Phase 114.2](phase-114.2.md)
 
 ## P114.2-04 — Rule descriptions, authorization and common Rule Model
 
-- [ ] Compare the proposed SimpleModeling rule structure with RuleSet and RuleProgram. Include typed inputs, condition, conclusion, identity and version.
+- [ ] Compare the proposed SimpleModeling rule structure with the standard rule model of Phase 114 Stage 2. Include typed inputs, condition, conclusion, identity and version.
 - [ ] Sketch Cozy mappings for the same rule to built-in, Drools DRL and Jena rules. Record supported semantics and explicit rejection of unsupported features, including session-local TMS where unavailable.
 
 - [ ] Prototype a rule record with input types, condition, conclusion, context, commons, authority and revision. Bind it to an existing, explicitly selected RuleSet version.
@@ -58,6 +58,6 @@ Plan: [Phase 114.2](phase-114.2.md)
 - [ ] Record the Jena/SIE recommendation and a per-target mapping matrix. Separate observed results, design assumptions and OPEN decisions for SimpleModeling and Cozy.
 
 - [ ] Demonstrate both input routes, isolated contexts and the author counterexample. Verify that a restricted source cannot be recovered through the explanation.
-- [ ] Run focused projection/inference tests and Phase 32 regressions. Record reproducible inputs, observed outcomes and any unavailable integrations.
+- [ ] Run focused projection/inference tests and rule evaluation regressions. Record reproducible inputs, observed outcomes and any unavailable integrations.
 - [ ] Share the prototype findings with the KnowledgeHub draft owners for reference; their review is not a closure condition. Record decisions, OPEN items and follow-up owners in the design journal. Reconcile checklist and plan before closure.
 - [ ] Hand the representation, generation, disclosure and conditional-evaluation findings to SIE, the planned `textus-fact-lens` and the Phase 114 Stage 3 SPI.

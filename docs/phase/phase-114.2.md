@@ -68,8 +68,8 @@ Distinguish a configured reasoner from a plain Fuseki query. Assess JVM and
 deployment compatibility without requiring an embedded Jena dependency.
 
 P114.2-04 compares a provider-neutral SimpleModeling Rule Model with the
-existing RuleSet and RuleProgram. Sketch how Cozy could translate a typed
-condition and conclusion into a built-in program, Drools DRL and Jena rules.
+standard rule model of Phase 114 Stage 2. Sketch how Cozy could translate a typed
+condition and conclusion into the built-in form, Drools DRL and Jena rules.
 Use one common example and one unsupported construct. Document differences
 in missing-value semantics, retraction and explanations. Reject unsupported
 mappings explicitly. Include a rule that calls a declared function and one that

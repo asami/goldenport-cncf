@@ -19,7 +19,7 @@ Stage Status:
 - [ ] Phase 32 regression and independent review pass; release compatible SPI for Textus AI Phase 10 (named Phase 9 before 2026-12-24).
 - [ ] Coordinate downstream integration evidence with sm-workflow 25.5 without circular closure dependencies.
 - [ ] Full hybrid evidence acceptance is relocated to [Phase 114.1](phase-114.1-checklist.md).
-- [ ] The owner accepts the Stage 1 specification before implementation, after one review confirms that functions, tables, warnings, externally supplied Facts and the two Fact forms can be added compatibly.
+- [ ] The owner accepts the Stage 1 specification before implementation, after one review confirms that functions, tables, warnings, externally supplied Facts and the two Fact forms can replace the Phase 32 rule types without changing the Predicate, Selection and Value contracts.
 
 ## Stage 2 — Rule definition
 
@@ -34,13 +34,13 @@ Stage Status:
 - [ ] P114-04.b: Function declaration, types, expression languages, side effects, implementation selection and failures specified.
 - [ ] P114-04.c: Table columns, matching, default rows, external sources, replacement and checks specified.
 - [ ] P114-04.d: Guideline result specified, separate from a constraint violation.
-- [ ] P114-04.e: The standard rule model, its version, its declaration by the Component and its relation to RuleSet, RuleProgram and the Cozy model specified, with the authority and approval of external expressions and tables. Loading of an approved definition version and the Event on a change of the active definition specified. A RuleSet can later accept declarations for evaluation timing, accepted conditions and conclusion-only disclosure.
+- [ ] P114-04.e: The standard rule model, its version, its declaration by the Component and its relation to the Cozy model specified, with the authority and approval of external expressions and tables. Loading of an approved definition version and the Event on a change of the active definition specified. A RuleSet can later accept declarations for evaluation timing, accepted conditions and conclusion-only disclosure.
 - [ ] P114-04.f: Differences between the current specification and implementation resolved or assigned: GUARD expressions, the evaluation-order record, and descriptor conditions and outputs that are read but not evaluated.
 - [ ] P114-04.g: Conversion from a CML Rule to a RuleSet specified for each rule kind, for a referenced Function and for a body written inside the Rule.
 - [ ] P114-04.h: Outcome of PR 6 rechecked, Cozy handoff agreed and implementation explicitly authorized by the owner.
-- [ ] P114-04.i: Fact specified as an abstraction over objects and term/predicate/term triples, with immutable object input, rules across both forms, the form and identifier of derived results, associations with several values, missing and conflicting attributes, class and grounds per attribute, literal terms and the migration of current name-and-value rules.
-- [ ] P114-04.j: Whether a RuleSet declares the uses it permits (business decision, deriving Facts) decided, with the result when a use is not permitted.
-- [ ] P114-04.k: Rule specified as Function and Metadata, including the result type allowed for each kind, the result when the applicability condition is false or unknown, and the rework of Rule, RuleSet, RuleFamily and RuleProgram.
+- [ ] P114-04.i: Fact specified as an abstraction over objects and term/predicate/term triples, with immutable object input, rules across both forms, the form and identifier of derived results, associations with several values, missing and conflicting attributes, class and grounds per attribute and literal terms. No name-and-value form remains.
+- [ ] P114-04.j: The removals listed in the planning journal accepted or rejected one by one. No adapter, migration period or second set of types remains.
+- [ ] P114-04.k: Rule specified as Function and Metadata, including the result type allowed for each kind, and the result when the applicability condition is false or unknown.
 
 ### P114-05 — Functions
 
@@ -62,7 +62,7 @@ Stage Status:
 - [ ] P114-07.d: A failed load leaves the registered implementations and the current selection unchanged.
 - [ ] P114-07.e: Only an approved version is loaded, and changing the active definition raises the specified Event.
 - [ ] P114-07.f: An approved RuleSet is evaluated by identifier and version with declared conditions kept apart from data Facts. An unapproved RuleSet or undeclared condition is refused.
-- [ ] P114-07.g: The built-in inference engine is available at runtime without test wiring.
+- [ ] P114-07.g: The built-in rule engine is available at runtime without test wiring.
 
 ### P114-08 — Guideline
 
@@ -76,7 +76,7 @@ Stage Status:
 ### P114-10 — Stage acceptance
 
 - [ ] P114-10: One example runs from CML through a function, a table and a Guideline with default, file and database definitions, and its evidence names each implementation, source and version.
-- [ ] P114-10.b: Negative cases, Stage 1 and Phase 32 regressions, the full test gate and independent review pass.
+- [ ] P114-10.b: Negative cases, the Stage 1 regression, the full test gate and independent review pass. Phase 32 tests are rewritten for the new types, and each changed result is listed.
 
 ## Stage 3 — IdeaSpace SPI
 
