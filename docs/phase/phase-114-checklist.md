@@ -36,17 +36,20 @@ Stage Status:
 - [ ] P114-04.d: Guideline result specified, separate from a constraint violation.
 - [ ] P114-04.e: The standard rule model, its version, its declaration by the Component and its relation to RuleSet, RuleProgram and the Cozy model specified, with the authority and approval of external expressions and tables. Loading of an approved definition version and the Event on a change of the active definition specified. A RuleSet can later accept declarations for evaluation timing, accepted conditions and conclusion-only disclosure.
 - [ ] P114-04.f: Differences between the current specification and implementation resolved or assigned: GUARD expressions, the evaluation-order record, and descriptor conditions and outputs that are read but not evaluated.
-- [ ] P114-04.g: Conversion from a CML Rule to a RuleSet specified for each rule family.
+- [ ] P114-04.g: Conversion from a CML Rule to a RuleSet specified for each rule kind, for a referenced Function and for a body written inside the Rule.
 - [ ] P114-04.h: Outcome of PR 6 rechecked, Cozy handoff agreed and implementation explicitly authorized by the owner.
 - [ ] P114-04.i: Fact specified as an abstraction over objects and term/predicate/term triples, with immutable object input, rules across both forms, the form and identifier of derived results, associations with several values, missing and conflicting attributes, class and grounds per attribute, literal terms and the migration of current name-and-value rules.
 - [ ] P114-04.j: Whether a RuleSet declares the uses it permits (business decision, deriving Facts) decided, with the result when a use is not permitted.
+- [ ] P114-04.k: Rule specified as Function and Metadata, including the result type allowed for each kind, the result when the applicability condition is false or unknown, and the rework of Rule, RuleSet, RuleFamily and RuleProgram.
 
 ### P114-05 — Functions
 
 - [ ] P114-05: A rule expression calls a function through its declared name and types only.
 - [ ] P114-05.b: Generated Scala and the runtime evaluator return the same value or failure for one shared set of cases, including decimal rounding, absent values, and short-circuit `and` / `or`.
+- [ ] P114-05.c: One Function serves a Constraint in one rule and a Guideline in another. A result type that the kind does not allow is an error.
+- [ ] P114-05.d: When the applicability condition is false the Function is not called and the result is not matched. When it is unknown the result is unknown.
 
-### P114-06 — Decision tables
+### P114-06 — Tables as Function bodies
 
 - [ ] P114-06: A table with default rows from CML evaluates without external configuration.
 - [ ] P114-06.b: Rows from a file and from a database evaluate under the same declared columns and types.

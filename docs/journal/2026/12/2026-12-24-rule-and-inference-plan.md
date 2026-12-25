@@ -52,6 +52,12 @@ Rule definition
   that it accepts unknown. This changes the present behavior, in which a
   derivation does not match, other expressions fail, and a table can select a
   row that accepts any value.
+- A Rule is a Function and Metadata (2026-12-25). The Function takes Facts and
+  returns a result without side effects. Its body is an expression, a table or
+  an external implementation, and only the body can be replaced from outside.
+  The Metadata holds the kind (Constraint, Guideline, Calculation or
+  Derivation), target, applicability condition, validity period, priority,
+  explanation, grounds and message. DecisionTable is no longer a rule kind.
 - The standard rule model is the CML description of rules as objects. The
   Component manages it.
 
@@ -123,8 +129,11 @@ P114-04 answers these.
 | Guideline form | A separate kind with its own warning result | A severity on Constraint |
 | Version of the standard rule model | The Component version, with a content digest to show whether a rule changed | The Component version alone |
 | Form of external expressions and tables | Load them into the same standard rule model form, check them, then replace the default | A separate form for external definitions |
-| Relation to RuleSet and RuleProgram | A new typed model; RuleSet and RuleProgram are derived from it for execution | Extend RuleSet and RuleProgram |
-| Library that holds the model | Not decided; Cozy produces it and CNCF reads it | — |
+| Names in CNCF | Rework Rule and RuleSet into the standard rule model, add RuleFunction and RuleMetadata, and rename RuleFamily to RuleKind. Only RuleProgram is the execution form | Add a second set of types and keep RuleSet and RuleProgram for execution |
+| Writing a Rule in CML | FUNCTION and RULE sections, with a RULE referring to a Function by name. A body used by one rule can be written inside the RULE | Separate sections only |
+| Result type for each kind | Boolean for Constraint and Guideline, any type for Calculation and Derivation. A Derivation Function returns a value, and the Metadata declares the target and attribute of the Fact | A Derivation Function returns Facts |
+| Applicability condition is unknown | Do not call the Function; the result is unknown. A Constraint that stops processing on violation also stops, with a separate reason | Treat it as not matched |
+| Library that holds the model | CNCF; Cozy generates Scala that builds it | A library shared by Cozy and CNCF |
 | Authority for external expressions and tables | The configured file or database. CNCF records the version and digest it uses and holds no authoritative copy | — |
 | Approval of external definitions in a database | The database is authoritative, a CNCF Operation approves a version, and only approved versions are loaded | Treat the database content as approved and only record it |
 | Current name-and-value Facts | Move them all at once: a value of a target becomes an attribute of its object, and a condition such as a base year becomes an attribute of a condition Value Object | Keep an adapter for the old form |
