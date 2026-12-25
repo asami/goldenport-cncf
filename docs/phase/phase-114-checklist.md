@@ -31,6 +31,7 @@ Stage Status:
 ### P114-04 — Settle the specification
 
 - [ ] P114-04: The owner accepts an answer to every open rule-definition question in the planning journal, with its reason.
+- [ ] P114-04.a: The [standard rule model note](../notes/standard-rule-model-provisional-specification.md) is the draft that P114-04 completes and promotes to `docs/spec`.
 - [ ] P114-04.b: Function declaration, types, expression languages, side effects, implementation selection and failures specified.
 - [ ] P114-04.c: Table columns, matching, default rows, external sources, replacement and checks specified.
 - [ ] P114-04.d: Guideline result specified, separate from a constraint violation.
@@ -88,6 +89,7 @@ Stage Status:
 ### P114-11 — Settle the SPI
 
 - [ ] P114-11: The owner accepts the SPI operations, inputs, results and failures, reviewed with the SIE owner. Every open question on inference and Facts in the planning journal is answered or assigned to SIE or `textus-fact-lens`.
+- [ ] P114-11.a: The [Idea and Fact architecture note](../notes/idea-and-fact-space-architecture.md) agrees with the accepted answers, and its CNCF contracts are promoted to `docs/spec`.
 - [ ] P114-11.b: Fact class, grounds, versions, where user permission is applied, and unknown, refused and failed results specified.
 - [ ] P114-11.c: Derivation of Facts by `textus-fact-lens` through CNCF rule evaluation specified, and the form of the SIE operation that derives Facts from RDF specified, with call cycles between the two SPIs excluded.
 - [ ] P114-11.d: Source-read decision and the extended Knowledge representation specified, including which Component asks, which answers for each source and what happens without an answer.

@@ -1,0 +1,73 @@
+# Design history of rules, Facts and Ideas
+
+Date: 2026-12-25\
+Status: History of the discussion on 2026-12-24 and 2026-12-25
+
+This entry records why the design changed. The current content is in the
+[standard rule model](../../../notes/standard-rule-model-provisional-specification.md)
+and the [Idea and Fact architecture](../../../notes/idea-and-fact-space-architecture.md).
+Decisions, open questions and their alternatives are in the
+[planning journal](2026-12-24-rule-and-inference-plan.md). Nothing was implemented or
+run; findings about the present code come from reading it.
+
+## Rules
+
+1. **Expressions, tables and replacement.** The owner asked for expressions in CML,
+   tables from files or databases with defaults in CML, selectable expression
+   languages, and replacement of functions from outside. A configured table that does
+   not work must be an error instead of falling back to the default. The owner chose
+   the Strategy pattern for functions, so that a rule depends on the declaration only.
+2. **Where rules are managed.** Approval in the Workbench was proposed and withdrawn,
+   because the owner sees the Workbench as handling Information. The owner then placed
+   the model in the Component. It was first called an abstract rule model, read as the
+   typed part without expressions and tables. The owner corrected this: it is the
+   standard rule model, the CML description as objects, including both.
+3. **Rule = Function + Metadata.** The kinds had included DecisionTable beside
+   Constraint and Calculation, which mixed how a result is computed with how it is
+   used. The owner proposed Function and Metadata. A table became one form of the
+   Function body, and replacing only the body followed from the same split.
+4. **No compatibility.** A second set of types was first proposed, with RuleSet and
+   RuleProgram kept for execution, and then a rework that kept only RuleProgram. The
+   owner said that rules are not in operation and asked for a simple structure. The
+   Function already holds its checked body, so RuleProgram had no role left. Reading
+   the source also showed that the built-in evaluator never fills Agenda and that
+   RuleEngine evaluation already includes derivation.
+
+## Facts
+
+1. **The present Fact has no subject.** It is a name and a value. Adding a subject was
+   proposed, so that one rule could refer to several targets.
+2. **Object or triple.** The owner noted that CNCF is based on objects and preferred
+   the Drools style, with Fact as an abstraction. A triple is written
+   term/predicate/term. The subject proposal and the name-and-value form were dropped.
+3. **Unknown.** Reading the source showed three behaviors for a missing value: a
+   derivation does not match, other expressions fail, and a table can select a row that
+   accepts any value. The owner accepted one result, unknown, kept apart from not
+   matched.
+4. **AI conclusions.** They were first a class of Fact, then provisionally called
+   opinions. The owner accepted unconfirmed AI explicit knowledge, following the
+   published definitions of AI explicit and tacit knowledge.
+
+## Ideas, spaces and Components
+
+1. **Idea.** The abstraction over Information, terms and Entities was first named
+   Knowledge. The owner renamed it Idea.
+2. **Who makes Ideas.** An intermediate idea was that SIE reads terms from textus-bok.
+   The owner accepted that each owner of a source makes its part: textus-bok for terms,
+   CNCF for Information and, decided later, for Entities.
+3. **Who holds Facts.** SIE was first to operate both the Rule Engine and the RDF graph
+   engine and to provide the fact model. The owner then separated a layer that makes a
+   fact model from the application context, and the IdeaSpace from the FactSpace. The
+   Rule Engine handles Facts, a stage above the IdeaSpace, so SIE does not use it. SIE
+   keeps the function that connects RDF information to derive new Facts.
+4. **Names.** The layer is `textus-fact-lens`. The fact model for a context is
+   FactScene.
+5. **KnowledgeHub.** It is a framework separate from Textus and is not a basic function
+   that this design can use.
+
+## Planning
+
+Drafts of separate Phases for rule definition and for inference were withdrawn at the
+owner's request, and the Phase 114 series took their content. Phases 115 to 126 were
+checked on 2026-12-25: none plans rule evaluation, the IdeaSpace or the FactSpace, and
+no new Phase number is used.

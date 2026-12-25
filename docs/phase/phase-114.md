@@ -21,7 +21,7 @@ The full hybrid evidence demonstrator remains in [Phase 114.1](phase-114.1.md), 
 
 ## Specification before implementation
 
-Each Stage starts implementation only after the owner accepts its specification. The [planning journal](../journal/2026/12/2026-12-24-rule-and-inference-plan.md) separates the owner's decisions from proposals. Its open questions stay open until recorded as decided. This plan changes no code or specification.
+Each Stage starts implementation only after the owner accepts its specification. The [planning journal](../journal/2026/12/2026-12-24-rule-and-inference-plan.md) separates the owner's decisions from proposals. Its open questions stay open until recorded as decided. This plan changes no code or specification. Two provisional notes hold the design: the [standard rule model](../notes/standard-rule-model-provisional-specification.md) for Stage 2 and the [Idea and Fact architecture](../notes/idea-and-fact-space-architecture.md) for Stage 3. The [design history](../journal/2026/12/2026-12-25-rule-and-fact-design-history.md) records how they were reached.
 
 ## Stage 1 — Typed evaluation
 

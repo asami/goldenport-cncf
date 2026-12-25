@@ -150,7 +150,8 @@ decision.
 - Phase 32 RuleEngine remains the deterministic rule-evaluation foundation.
 - Phase 32 InferenceEngine remains the current deterministic derivation
   foundation.
-- WorkingMemory is the current Fact-space mechanism.
+- WorkingMemory is the current Fact-space mechanism. It is not the
+  [FactSpace](idea-and-fact-space-architecture.md) that `textus-fact-lens` builds.
 - JudgmentAction is the natural provider-neutral execution boundary for
   semantic judgment work.
 - Candidate-Admission provides the acceptance boundary for candidate evidence
