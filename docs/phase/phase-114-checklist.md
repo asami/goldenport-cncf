@@ -52,7 +52,8 @@ Stage Status:
 - [ ] P114-05.c: One Function serves a Constraint in one rule and a Guideline in another. A result type that the kind does not allow is an error.
 - [ ] P114-05.d: When the applicability condition is false the Function is not called and the result is not matched. When it is unknown the result is unknown.
 - [ ] P114-05.e: The goldenport-core release that holds the accepted result types is used, and no second set is defined in CNCF. The value and the Conclusion of a Determination stay apart, and every Conclusion carries a reason that names what decided it and the Facts used. Generated Scala and the runtime evaluator give the same reason.
-- [ ] P114-05.f: The Conclusion of a rule result, traces and logs hold no Fact value. A user who cannot read every Fact used gets only the message, with no sign of a hidden premise.
+- [ ] P114-05.f: No confidential Fact value appears in the response, trace, log or text form of a rule result, for an Object and a triple, and for an attribute that is not a parameter or response field of the Operation. The masked value type of goldenport-core is used.
+- [ ] P114-05.g: A user who cannot read every Fact used gets only the message, with no sign of a hidden premise. A result that becomes a failure holds no evidence or Fact value.
 
 ### P114-06 — Tables as Function bodies
 

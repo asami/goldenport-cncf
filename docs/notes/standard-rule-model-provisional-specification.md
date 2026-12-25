@@ -48,7 +48,7 @@ RuleSet             identifier, version, Rules
 RuleEngine.evaluate(RuleSet, Facts) -> one RuleResult for each Rule
 RuleResult[T] = Determination[RuleOutcome[T]]
 ├ value           evaluated with the value of the Function, not matched, or unknown
-└ Conclusion      reason, references to the Facts used, definitions and versions used
+└ Conclusion      reason, Facts used and their values, definitions and versions used
 ```
 
 What changes the computed result belongs to the Function. What only changes how
@@ -121,8 +121,8 @@ is unknown and no other row is selected. A row can state that it accepts unknown
 - Conclusion gets the three [extensions](#extensions-of-conclusion) below: values for a
   normal evaluation, facets for evidence and definitions, and a factory for success.
 
-**Proposed:** `RuleOutcome`, and the mapping of each outcome to a Conclusion. Whether the
-evidence can hold Fact values is open. The five fields of Conclusion do not change.
+**Proposed:** `RuleOutcome`, and the mapping of each outcome to a Conclusion. How Fact
+values are held is under [Confidential values](#confidential-values-in-a-reason). The five fields of Conclusion do not change.
 
 ```scala
 // goldenport-core, package org.goldenport
@@ -185,7 +185,8 @@ value is false. The value, not the Conclusion, tells whether a rule holds.
 | Cause kind | Policy for a rule that is false. Other results have none |
 | `Facet.Reason` | What decided the result: the position of the condition, the selected row, or a code of the external implementation |
 | `Facet.Message` | The message in RuleMetadata, without Fact values |
-| `Facet.Evidence` (new) | Identifier, version and attribute of each Fact used, without its value |
+| `Facet.Evidence` (new) | Identifier, version and attribute of each Fact used |
+| `Facet.Actual`, `Facet.Expected` | The value found and the value required, masked when confidential |
 | `Facet.Definitions` (new) | Rule with its RuleSet version, and Function with its version. The version of an external definition is its digest |
 | Disposition | None in a result |
 
@@ -195,7 +196,7 @@ severity, message and rule definition from the outcome and the kind.
 
 **When processing stops:** a successful Conclusion must not go into `Consequence.Failure`
 as it is, because the failure would have web code 200. One conversion in CNCF sets the
-interpretation to DomainFailure and the disposition to FixInput, and removes the evidence.
+interpretation to DomainFailure and the disposition to FixInput, and removes the evidence and the values.
 `Conclusion.combine` joins several violations.
 
 ### Extensions of Conclusion
@@ -275,22 +276,71 @@ the overall list and in the result for each kind. One result for each Rule repla
 | Definitions in the Conclusion | Every Function that the rule depends on, known when the RuleSet is loaded | Only the Functions that were called, which each body would have to report |
 | Combining results | Only `map`, which changes the value and keeps the Conclusion. No `zip` or `flatMap` on Determination. An expression that calls another Function uses its value only | Join the Conclusions |
 
-### Disclosure of a reason
+### Confidential values in a reason
 
-**Proposed:** a copied value could reach a user without permission, or stay in a log. The
-Conclusion of a result therefore holds references only, in line with the present RuleProjection, which
-does not expose Fact values. The engine does not check permission.
+**Decided:** a value that goes to a log or similar output uses a data type whose output is
+masked when the value is confidential. This is an existing rule of the project.
 
-- The engine does not use the Value, Actual, Expected, Limit and RecordData facets, which
-  can hold a value. The types cannot prevent this, so a test checks it.
-- The caller looks up a value in the immutable Facts that it passed to the engine.
-- A user sees only the message by default. A message embeds no Fact value.
-- The code, Facts and description are shown, with values, only to someone who can read
-  every Fact used. Otherwise the details are withheld without revealing that a hidden
-  premise exists.
-- Traces and logs keep the Rule identifier and the outcome only.
-- A value can be looked up later only while the referenced version is kept. An Operation
-  that must keep the values for audit stores them in a protected record.
+**Proposed:** the Conclusion holds the values that decided the result, in `Facet.Actual`
+and `Facet.Expected`, beside the references in `Facet.Evidence`. The earlier proposal to
+hold references only is withdrawn. Masking is left to the data type and to the existing
+disclosure policy.
+
+- `Presentable` in goldenport-core defines `print` as raw, and `display`, `show` and `log`
+  as masked.
+- `DataConfidentiality` marks Personal, Sensitive and Secret values as redacted by default.
+- `ConclusionDisclosure` in CNCF removes confidential values from the Conclusion sent to
+  HTTP and logs. See the [disclosure specification](../spec/conclusion-http-disclosure.md).
+
+A trial with the released goldenport-core 0.4.3 and goldenport-cncf 0.5.9 used temporary
+code outside the repositories, with the value 250 as the confidential income:
+
+| Case | Result |
+| --- | --- |
+| Masked type in `Facet.Actual`, then `display`, `show` or `log` of the facet, or `show` or `display` of the Conclusion | **Raw value.** The facet defines only `print`, and the others default to it |
+| Masked type in a list or map, `Presentable.display` | **Raw value.** Collections go to `print`. `Presentable.show` of a list masks it |
+| Masked type in a Conclusion, `toJsonString` | The value does not appear, but the whole output is an error record |
+| Masked type, ConclusionDisclosure for HTTP, log and message | Redacted, also without a parameter name |
+| Plain number after `Facet.FieldPath`, attribute marked Personal | **Raw value.** Only `Facet.Parameter` links a name to a value |
+| Plain number after `Facet.Parameter`, attribute marked Personal | Redacted |
+| Same, but `Facet.Limit` holds the number | **Raw value.** Limit is not among the linked facets |
+| Plain number after `Facet.Parameter`, attribute not in the confidentiality map | **Raw value** |
+
+The map given to ConclusionDisclosure comes from the parameters and the response fields of
+the Operation (`OperationConfidentiality`). An attribute of a Fact that is in neither is
+not covered, for example an attribute of an Entity that the Operation reads internally.
+
+| Needed change, proposed | Where |
+| --- | --- |
+| A value type that holds a value with its DataConfidentiality and is masked in every output except `print`. No such general type was found in goldenport-core | goldenport-core |
+| `display`, `show` and `log` of the facets that hold a value use the same operation of the value. `Presentable.display` does so for the elements of a collection | goldenport-core |
+| Conversion of the masked type to a Record or JSON gives the masked form | goldenport-core |
+| The Rule Engine puts a Fact value that is redacted by default into the Conclusion in the masked type. ConclusionDisclosure then redacts it without knowing its name | CNCF |
+| A Fact gives the DataConfidentiality of each attribute: from the schema for an Object, and from its supplier for a triple | CNCF, and the supplier of the Fact |
+
+The masked type is preferred to a wider confidentiality map. A map is matched by attribute
+name, so two Facts with the same attribute name but different classes cannot be told apart.
+
+**Open:**
+
+- The class of a derived or calculated value. The proposal is the highest class among the
+  Facts used, unless the rule declares another.
+- An expected value from the rule itself, such as a threshold, is not confidential by
+  default. With a false result it still shows a bound for the masked value.
+- `Facet.Message` holds the MESSAGE of the rule and embeds no Fact value.
+
+### Facts that a user may not read
+
+Masking does not solve this. A value can be Public or Internal and still belong to a Fact
+that this user may not read. This question stays **open**. The proposal:
+
+- The Rule Engine does not check permission. The Operation, or `textus-fact-lens` for a
+  FactScene, decides before it returns a result.
+- The reason, values and evidence are shown only to someone who can read every Fact used.
+  Others get the message only, with no sign that a hidden premise exists.
+- The conversion to a failure removes the evidence and the values, because a failure goes
+  to the response without this decision.
+- Logs keep values that are not redacted by default. Access to logs is a deployment concern.
 
 ## Facts
 

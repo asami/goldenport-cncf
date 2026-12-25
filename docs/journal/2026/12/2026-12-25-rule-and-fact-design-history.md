@@ -54,6 +54,12 @@ run; findings about the present code come from reading it.
    rules, and decided to extend Conclusion where information is missing. The function type became a
    type declaration, so the identifier and version moved to the side that registers it. The
    owner accepted the three extensions of Conclusion.
+8. **Confidential values.** Asked about references only, the owner said that this is the
+   handling of confidential data, and that logs already use a data type that gives masked
+   information. The proposal changed to holding the values and masking them. A trial
+   showed that the value facets print a masked type raw, and that the disclosure policy
+   does not know the attributes of a Fact. The note lists the changes this needs. A Fact
+   that is not confidential but that a user may not read is kept as a separate question.
 
 ## Facts
 
