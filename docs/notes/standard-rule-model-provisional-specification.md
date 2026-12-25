@@ -39,7 +39,7 @@ Function body, not a kind of rule. Only the body can be replaced from outside.
 
 ```text
 RuleSet             identifier, version, Rules
-└ Rule              identifier
+└ Rule              number, name
    ├ RuleFunction   parameters (Fact), value type, body
    │                body = expression | table | external implementation
    └ RuleMetadata   kind, target, applicability condition, validity period,
@@ -186,8 +186,8 @@ value is false. The value, not the Conclusion, tells whether a rule holds.
 | `Facet.Reason` | What decided the result: the position of the condition, the selected row, or a code of the external implementation |
 | `Facet.Message` | The message in RuleMetadata, without Fact values |
 | `Facet.Evidence` (new) | Identifier, version and attribute of each Fact used |
-| `Facet.Actual`, `Facet.Expected` | The value found and the value required, masked when confidential |
-| `Facet.Definitions` (new) | Rule with its RuleSet version, and Function with its version. The version of an external definition is its digest |
+| `Facet.Actual`, and the range or `Facet.Expected` | The value found and what was required, masked when confidential |
+| `Facet.Definitions` (new) | Rule with its Component, number and version, and Function with its version. The version of an external definition is its digest |
 | Disposition | None in a result |
 
 A Function does not know the kind of the rule that uses it. It returns a normal Conclusion
@@ -276,6 +276,60 @@ the overall list and in the result for each kind. One result for each Rule repla
 | Definitions in the Conclusion | Every Function that the rule depends on, known when the RuleSet is loaded | Only the Functions that were called, which each body would have to report |
 | Combining results | Only `map`, which changes the value and keeps the Conclusion. No `zip` or `flatMap` on Determination. An expression that calls another Function uses its value only | Join the Conclusions |
 
+### Rule number and structured errors
+
+**Decided** by the owner on 2026-12-25:
+
+- When a rule causes an error, the rule number identifies the rule.
+- The range of a value and the kind of deviation are described as structure, not in a
+  string message. String-only messages are deprecated and kept for compatibility only.
+
+**Proposed: the number is the identifier of a Rule.** There is no other rule identifier.
+
+- `NUMBER` is a required positive integer in the CML RULE. It is unique in the Component,
+  across its RuleSets.
+- The name is the CML heading. It is for reading, and can change without changing the
+  number.
+- An error identifies a rule by the Component name, number and version.
+- The number of a removed rule is not used again. Loading cannot detect this, because it
+  sees only the present rules. An old error record can still be resolved, because it has
+  the version.
+- A missing or duplicate number is an error when Cozy generates code, and also when the
+  RuleSet is loaded.
+
+**Proposed: where the number is held.** The entry of the rule in `Facet.Definitions` has
+the Component name, number, name and version as separate fields. The entry of a Function has a
+name instead of a number.
+
+| Alternative | Why it is not proposed |
+| --- | --- |
+| `Conclusion.Status.appCode` | It is one number for the whole application, so it carries neither the Component nor the version, and rules of two Components can have the same number. The present policy gives it to the application, which may already use it |
+| Name as the identifier, with the number beside it | Two identifiers for one rule, and references could use either |
+
+**Proposed: errors of rule evaluation**
+
+- An evaluation that fails, such as a failed calculation, also carries the number. A failure
+  before a rule is known, such as an unreadable RuleSet, does not.
+- When several Constraints are violated, the outer Conclusion of the failure lists all the
+  violated rules in `Facet.Definitions`. `Conclusion.combine` links the others as previous
+  Conclusions, and the standard HTTP response omits previous Conclusions, so it would
+  otherwise show one rule only.
+- Logs and responses keep the number even when the details of the reason are withheld.
+
+**Proposed: range and deviation.** The reason uses the structure that goldenport-core
+defines for a range (lower and upper bound, and whether each is included) and for the kind
+of deviation. No rule-specific structure is added.
+
+| Rule | Range | Deviation | Actual |
+| --- | --- | --- | --- |
+| `participants <= event.capacity`, capacity 10 | Upper bound 10, included | Above the upper bound | 11 |
+
+- The Rule Engine makes them when the condition that decided the result compares an
+  attribute with a bound. For other conditions, the reason has the position of the condition.
+- A bound that comes from a confidential Fact is held as a `Confidential` value.
+- An external implementation gives them in the Conclusion that it returns.
+- MESSAGE is text for people. A program does not read it to identify a rule or a cause.
+
 ### Confidential values in a reason
 
 **Decided:** a value that goes to a log or similar output uses a data type whose output is
@@ -343,9 +397,10 @@ that this user may not read. This question stays **open**. The proposal:
 - The Rule Engine does not check permission. The Operation, or `textus-fact-lens` for a
   FactScene, decides before it returns a result.
 - The reason, values and evidence are shown only to someone who can read every Fact used.
-  Others get the message only, with no sign that a hidden premise exists.
-- The conversion to a failure removes the evidence and the values, because a failure goes
-  to the response without this decision.
+  Others get the message and the rule number only, with no sign that a hidden premise exists.
+- The conversion to a failure removes the evidence, range and values, because a failure goes
+  to the response without this decision. An Operation that has confirmed the permission can
+  keep them.
 - Logs keep values that are not redacted by default. Access to logs is a deployment concern.
 
 ## Facts
@@ -405,6 +460,7 @@ referenced from others. Giving both or neither is an error.
 
 ## PublishedAfterSource
 
+- NUMBER :: 1001
 - KIND :: constraint
 - PREMISE :: book : Book
 - PREMISE :: source : Book

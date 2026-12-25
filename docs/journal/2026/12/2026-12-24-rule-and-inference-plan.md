@@ -66,6 +66,8 @@ Rule definition
   is a type declaration. The extensions are a phenomenon and a symptom for a normal
   evaluation, two facets for evidence and definitions, and a factory for a successful
   Conclusion.
+- The rule number identifies the rule that causes an error. The range of a value and the
+  kind of deviation are structure, and string-only messages are deprecated (2026-12-25).
 - The standard rule model is the CML description of rules as objects. The
   Component manages it.
 - Rules are not in operation yet, so incompatible changes are acceptable. Do not
@@ -143,6 +145,8 @@ P114-04 answers these.
 | Result type for each kind | Boolean for Constraint and Guideline, any type for Calculation and Derivation. A Derivation Function returns a value, and the Metadata declares the target and attribute of the Fact | A Derivation Function returns Facts |
 | Applicability condition is unknown | Do not call the Function; the result is unknown. A Constraint also stops processing, with a separate reason | Treat it as not matched |
 | Optional attribute used without an existence check | CCL is unchanged. Rule evaluation, outside the expression, returns unknown when the attribute is missing | An error when the expression is checked |
+| Identifier of a Rule | A required number, unique in the Component and never used again. The CML heading is only a name | Name as the identifier, with the number beside it |
+| Place of the rule number in an error | The rule entry of `Facet.Definitions`, with Component, number and version | `appCode`, which has no Component or version |
 | Definitions in the Conclusion | The engine records every Function that the rule depends on, known when the RuleSet is loaded | Only the Functions that were called |
 | Combination of results | Only `map` on Determination | `zip` and `flatMap` that join the Conclusions |
 | Conclusion of a rule result | A Conclusion with a Success interpretation. A false rule is a Deviation, and severity follows the rule kind. The engine makes the reason for expressions and tables | DomainFailure for a false rule |
