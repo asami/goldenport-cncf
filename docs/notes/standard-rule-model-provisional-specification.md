@@ -39,7 +39,7 @@ Function body, not a kind of rule. Only the body can be replaced from outside.
 
 ```text
 RuleSet             identifier, version, Rules
-└ Rule              number, name
+└ Rule              identifier (UniversalId), path
    ├ RuleFunction   parameters (Fact), value type, body
    │                body = expression | table | external implementation
    └ RuleMetadata   kind, target, applicability condition, validity period,
@@ -187,7 +187,7 @@ value is false. The value, not the Conclusion, tells whether a rule holds.
 | `Facet.Message` | The message in RuleMetadata, without Fact values |
 | `Facet.Evidence` (new) | Identifier, version and attribute of each Fact used |
 | `Facet.Actual`, and the range or `Facet.Expected` | The value found and what was required, masked when confidential |
-| `Facet.Definitions` (new) | Rule with its Component, number and version, and Function with its version. The version of an external definition is its digest |
+| `Facet.Definitions` (new) | Rule with its identifier, path and version, and Function with its version. The version of an external definition is its digest |
 | Disposition | None in a result |
 
 A Function does not know the kind of the rule that uses it. It returns a normal Conclusion
@@ -276,45 +276,66 @@ the overall list and in the result for each kind. One result for each Rule repla
 | Definitions in the Conclusion | Every Function that the rule depends on, known when the RuleSet is loaded | Only the Functions that were called, which each body would have to report |
 | Combining results | Only `map`, which changes the value and keeps the Conclusion. No `zip` or `flatMap` on Determination. An expression that calls another Function uses its value only | Join the Conclusions |
 
-### Rule number and structured errors
+### Rule identification and structured errors
 
 **Decided** by the owner on 2026-12-25:
 
-- When a rule causes an error, the rule number identifies the rule.
+- An error that a rule causes identifies the rule by a UniversalId. Apart from that, a
+  location (path name) also identifies it.
 - The range of a value and the kind of deviation are described as structure, not in a
   string message. String-only messages are deprecated and kept for compatibility only.
 
-**Proposed: the number is the identifier of a Rule.** There is no other rule identifier.
+**Proposed: the identifier**
 
-- `NUMBER` is a required positive integer in the CML RULE. It is unique in the Component,
-  across its RuleSets.
-- The name is the CML heading. It is for reading, and can change without changing the
-  number.
-- An error identifies a rule by the Component name, number and version.
-- The number of a removed rule is not used again. Loading cannot detect this, because it
-  sees only the present rules. An old error record can still be resolved, because it has
-  the version.
-- A missing or duplicate number is an error when Cozy generates code, and also when the
-  RuleSet is loaded.
+- `RuleId` extends UniversalId with the kind `rule`. It is generated once and written in the
+  CML RULE as `ID`. It stays the same when the rule is renamed, moved or changed.
+- A Cozy tool generates it and writes it into the CML. Nobody writes it by hand. A build does
+  not generate it silently, because each build would then make a new identifier.
+- The major and minor labels are fixed, `cncf` and `rule`, as WorkflowDefinitionId does. A
+  Component name is not used: a label allows no hyphen, while Component names are normalized to
+  kebab case, and the label would be wrong after a move.
+- The stable form of UniversalId is not used. It is made from the labels only, so it would
+  have to carry the name of the rule and would change with it.
+- A program compares the whole identifier and reads nothing from its parts. This keeps the
+  rule in the [identifier specification](https://github.com/asami/goldenport-core/blob/main/docs/spec/canonical-id.md)
+  of goldenport-core. What a person wants to read is in the path.
+- A missing, malformed or duplicate identifier is an error when Cozy generates code and
+  when the RuleSet is loaded. A copied RULE section is the likely cause of a duplicate.
+  Two Components with the same identifier are found when both are loaded in one Subsystem.
 
-**Proposed: where the number is held.** The entry of the rule in `Facet.Definitions` has
-the Component name, number, name and version as separate fields. The entry of a Function has a
-name instead of a number.
+**Proposed: the path**
 
-| Alternative | Why it is not proposed |
-| --- | --- |
-| `Conclusion.Status.appCode` | It is one number for the whole application, so it carries neither the Component nor the version, and rules of two Components can have the same number. The present policy gives it to the application, which may already use it |
-| Name as the identifier, with the number beside it | Two identifiers for one rule, and references could use either |
+- The path is `/component/rule-set/rule`, for example
+  `/event-component/registration/within-capacity`. Each segment is the logical name in
+  the normalized form of NamingConventions.
+- It is unique because a RuleSet name is unique in the Component and a rule name is unique
+  in the RuleSet, after normalization.
+- It changes when the rule is renamed or moved. A path in an error is the path in the
+  version that the error names.
+- It ends at the rule. The table row or the condition that decided the result is in
+  `Facet.Reason`. A file and line are not included; SourcePosition can hold them.
+- `CanonicalPath` and PathResolution are not reused. Their specification fixes the path to
+  component, service and operation, with rules for omission and suffixes. The definition
+  kind is a separate field, so a rule path is not mistaken for an Operation path.
+- The loaded rules can be looked up by identifier and by path. Both give the same Rule.
+  A path must match completely; nothing is omitted or guessed. The Rule Engine does not
+  need this lookup. It serves people and tools that start from an error.
+
+**Proposed: where they are held.** An entry of `Facet.Definitions` has separate fields for
+the definition kind, identifier, path and version. A Function has no UniversalId, and is identified
+by its path and version. A rule always has all of them. The path makes the rule easy to find,
+and the identifier tells whether two errors come from the same rule. `Conclusion.Status.appCode`
+is a number for the application and is not used.
 
 **Proposed: errors of rule evaluation**
 
-- An evaluation that fails, such as a failed calculation, also carries the number. A failure
+- An evaluation that fails, such as a failed calculation, also identifies the rule. A failure
   before a rule is known, such as an unreadable RuleSet, does not.
 - When several Constraints are violated, the outer Conclusion of the failure lists all the
   violated rules in `Facet.Definitions`. `Conclusion.combine` links the others as previous
   Conclusions, and the standard HTTP response omits previous Conclusions, so it would
   otherwise show one rule only.
-- Logs and responses keep the number even when the details of the reason are withheld.
+- Logs and responses keep the identifier, path and version even when the details of the reason are withheld.
 
 **Proposed: range and deviation.** The reason uses the structure that goldenport-core
 defines for a range (lower and upper bound, and whether each is included) and for the kind
@@ -397,7 +418,7 @@ that this user may not read. This question stays **open**. The proposal:
 - The Rule Engine does not check permission. The Operation, or `textus-fact-lens` for a
   FactScene, decides before it returns a result.
 - The reason, values and evidence are shown only to someone who can read every Fact used.
-  Others get the message and the rule number only, with no sign that a hidden premise exists.
+  Others get the message and the identification of the rule only, with no sign that a hidden premise exists.
 - The conversion to a failure removes the evidence, range and values, because a failure goes
   to the response without this decision. An Operation that has confirmed the permission can
   keep them.
@@ -460,7 +481,7 @@ referenced from others. Giving both or neither is an error.
 
 ## PublishedAfterSource
 
-- NUMBER :: 1001
+- ID :: cncf-rule-rule-1798186712345-3kTMd9XzQ1vRb7LwYp2HsA
 - KIND :: constraint
 - PREMISE :: book : Book
 - PREMISE :: source : Book
@@ -539,6 +560,8 @@ removing the setting restores the default.
 
 ## Open
 
+- How a RuleSet is named and versioned in CML. The path of a rule needs the name.
+- How Cozy (Scala 2.12) generates a UniversalId, which goldenport-core (Scala 3) defines.
 - An expression that uses an optional attribute without checking that it exists. CCL asks
   the author to state how absence is read, while the decision for rules is unknown. As a
   proposal, CCL stays as it is and rule evaluation, outside the expression, returns

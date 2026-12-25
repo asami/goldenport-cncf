@@ -62,10 +62,11 @@ run; findings about the present code come from reading it.
    owner then decided to introduce a data type for confidential values in structured errors
    and to close the gaps, as work apart from the rule implementation. A Fact
    that is not confidential but that a user may not read is kept as a separate question.
-9. **Rule number.** The owner asked that a rule error identify its rule by number, and that
-   ranges and deviations be structured instead of string messages. The number was proposed
-   as the only rule identifier, to avoid two identifiers. `appCode` was considered for it, but
-   has no Component or version.
+9. **Rule identification.** The owner asked that a rule error identify its rule by number,
+   and that ranges and deviations be structured instead of string messages. A number
+   unique in the Component was proposed. The owner chose UniversalId instead, and asked
+   for a location (path name) as a separate way to find the rule. The two have different
+   uses: the identifier survives a rename or move, and the path is readable.
 
 ## Facts
 

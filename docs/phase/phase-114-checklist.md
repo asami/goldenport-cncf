@@ -44,7 +44,7 @@ Stage Status:
 - [ ] P114-04.k: Rule specified as Function and Metadata, including the result type allowed for each kind, and the result when the applicability condition is false or unknown.
 - [ ] P114-04.l: Reading of a missing optional attribute agreed between CCL and rule evaluation: a check error or an unknown result.
 - [ ] P114-04.m: `Determination` and the function type specified in goldenport-core, with the Conclusion of each outcome, the extensions of Phenomenon, Taxonomy and Descriptor, the conversion to a failure, the recording of the Functions a rule depends on, and the changed statements for Conclusion and Observation. The Conclusion specified apart from the value, including where unknown and not matched are held and how an external implementation gives its reason. Reason specified for every rule kind and body, for not matched and for unknown, with the rule for disclosing it and its Fact values.
-- [ ] P114-04.n: Rule number specified: its range of uniqueness, reuse, checks and place in an error, with the range and kind of deviation in the structure of goldenport-core.
+- [ ] P114-04.n: Rule identification specified: generation and checks of the UniversalId, form and lookup of the path, naming of a RuleSet in CML and the place of both in an error, with the range and kind of deviation in the structure of goldenport-core.
 
 ### P114-05 — Functions
 
@@ -54,8 +54,8 @@ Stage Status:
 - [ ] P114-05.d: When the applicability condition is false the Function is not called and the result is not matched. When it is unknown the result is unknown.
 - [ ] P114-05.e: The goldenport-core release that holds the accepted result types is used, and no second set is defined in CNCF. The value and the Conclusion of a Determination stay apart, and every Conclusion carries a reason that names what decided it and the Facts used. Generated Scala and the runtime evaluator give the same reason.
 - [ ] P114-05.f: No confidential Fact value appears in the response, trace, log or text form of a rule result, for an Object and a triple, and for an attribute that is not a parameter or response field of the Operation. The masked value type of goldenport-core is used.
-- [ ] P114-05.g: A user who cannot read every Fact used gets only the message and the rule number, with no sign of a hidden premise. A result that becomes a failure holds no evidence or Fact value.
-- [ ] P114-05.h: Every error that a rule causes identifies it by Component, number and version, including each rule when several Constraints are violated. A missing or duplicate number is an error at generation and at loading.
+- [ ] P114-05.g: A user who cannot read every Fact used gets only the message and the identification of the rule, with no sign of a hidden premise. A result that becomes a failure holds no evidence or Fact value.
+- [ ] P114-05.h: Every error that a rule causes identifies it by UniversalId, path and version, including each rule when several Constraints are violated. A missing, malformed or duplicate identifier is an error at generation and at loading. The identifier stays the same after a rename or move.
 
 ### P114-06 — Tables as Function bodies
 
