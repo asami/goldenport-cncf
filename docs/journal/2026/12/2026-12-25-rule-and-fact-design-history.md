@@ -51,7 +51,8 @@ run; findings about the present code come from reading it.
    defines much of this. The source has a Success interpretation with web code 200, so the
    new type was dropped and a few values and facets were proposed instead. The owner named
    the pair Determination, which avoids the forbidden example names in the Consequence
-   rules, and decided to extend Conclusion where information is missing.
+   rules, and decided to extend Conclusion where information is missing. The function type became a
+   type declaration, so the identifier and version moved to the side that registers it.
 
 ## Facts
 

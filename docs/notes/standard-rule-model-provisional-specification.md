@@ -118,7 +118,9 @@ is unknown and no other row is selected. A row can state that it accepts unknown
 - What Conclusion already defines is used for the metadata. Information that it lacks is
   added to Conclusion, not to Determination or to another type.
 
-**Proposed:** the function type, `RuleOutcome`, and the mapping and additions below. The
+- The function type `DeterminationFunction` is a type declaration, not an abstract class.
+
+**Proposed:** `RuleOutcome`, and the mapping and additions below. The
 additions are values and facets inside a Conclusion. Its five fields do not change.
 
 ```scala
@@ -127,10 +129,7 @@ final case class Determination[+T](value: T, conclusion: Conclusion) {
   def map[U](f: T => U): Determination[U] = copy(value = f(value))
 }
 
-abstract class DeterminationFunction[-A, +T] {
-  def evaluate(input: A): Consequence[Determination[T]]
-  final def apply(input: A): Consequence[T] = evaluate(input).map(_.value)
-}
+type DeterminationFunction[-A, +T] = A => Consequence[Determination[T]]
 
 // CNCF
 enum RuleOutcome[+T] {
@@ -142,7 +141,29 @@ type RuleResult[+T] = Determination[RuleOutcome[T]]
 ```
 
 `RuleMetadata` stays in CNCF as part of a rule definition. A caller that needs only the
-value uses `apply`.
+value takes it from the Determination, with `f(input).map(_.value)`.
+
+A trial with goldenport-core 0.4.3 and Scala 3.3.8 confirmed that a lambda and a generated
+object can both be a DeterminationFunction, and that a function that calls another one can
+receive it as an argument.
+
+### Who records the definitions
+
+A function value has no identifier or version. The side that registers or loads the
+Function holds them, together with the source and the digest of an external definition.
+
+- When a RuleSet is loaded, each Function that a body calls is resolved to the selected
+  implementation and passed in. The body does not look it up during evaluation.
+- The Rule Engine therefore knows every Function that a rule depends on, directly or
+  through another Function. It writes the Rule, the RuleSet version and these Functions
+  with their versions into `Facet.Definitions`.
+- The list tells what the rule depends on, not what was called. With `and` and `or` a
+  Function in the list may not have been called. The reason shows what decided the result.
+- An external implementation can call other code that the engine cannot see. Only the
+  implementation and its version are recorded, and its version must change when that code
+  changes.
+- An Operation that calls a Function without the Rule Engine obtains it from the registry,
+  which adds the definitions to the Conclusion in the same way.
 
 ### How a Conclusion describes a rule result
 
@@ -246,10 +267,10 @@ the overall list and in the result for each kind. One result for each Rule repla
 | Question | Proposal | Alternative |
 | --- | --- | --- |
 | Where unknown and not matched are held | As cases of RuleOutcome in the value of a RuleResult. They cannot be overlooked, no value is left empty, and Conclusion stays free of rule terms. A Function still declares and returns only its own value type | From the taxonomy of the Conclusion, with an optional value |
-| How an external implementation gives its reason | It returns `Determination[T]` from `evaluate`. The value and the reason come from one computation. An implementation that returns only a value is wrapped, and its definition becomes the reason | A separate `reason` operation, which repeats the decision and can disagree with the value |
-| Name of the function type | `DeterminationFunction`, after the type that it returns | `ExplainedFunction`, which is shorter but unrelated to the other names |
+| How an external implementation gives its reason | It returns a `Determination[T]`. The value and the reason come from one computation. An implementation that returns only a value is wrapped, and its definition becomes the reason | A separate `reason` operation, which repeats the decision and can disagree with the value |
 | Interpretation of a false rule | Success. The value is false, and only stopping turns it into a failure | DomainFailure, which puts a failed Conclusion with web code 400 inside a successful Consequence |
-| Combining results | Only `map`, which changes the value and keeps the Conclusion. No `zip` or `flatMap` on Determination. An expression that calls another Function uses `apply` | Join the Conclusions |
+| Definitions in the Conclusion | Every Function that the rule depends on, known when the RuleSet is loaded | Only the Functions that were called, which each body would have to report |
+| Combining results | Only `map`, which changes the value and keeps the Conclusion. No `zip` or `flatMap` on Determination. An expression that calls another Function uses its value only | Join the Conclusions |
 
 ### Disclosure of a reason
 
