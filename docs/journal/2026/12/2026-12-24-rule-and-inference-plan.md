@@ -1,4 +1,4 @@
-# Rules, functions, tables and the fact model in the Phase 114 series
+# Rules, functions, tables and Facts in the Phase 114 series
 
 Date: 2026-12-24\
 Status: Planning record for [Phase 114](../../../phase/phase-114.md), [114.1](../../../phase/phase-114.1.md) and [114.2](../../../phase/phase-114.2.md). Proposals are not accepted contracts.
@@ -49,12 +49,12 @@ Rule definition
 - The standard rule model is the CML description of rules as objects. The
   Component manages it.
 
-Inference and the fact model
+Inference and Facts
 - Connect RDF inference, Fact inference by rules and generative AI. Process
   recorded Facts, inferred Facts and AI results separately.
 - A conclusion of generative AI is not a Fact. It is called unconfirmed AI
   explicit knowledge (確認前のAI形式知).
-- The Fact model inferred by RDF and rules is input to generative AI.
+- Facts inferred by RDF and rules are input to generative AI.
 - Idea is the abstraction over Information, BoK terms and Entities. It was first
   named Knowledge and renamed on the same day. The CNCF Knowledge types keep
   their name and represent Ideas.
@@ -76,6 +76,8 @@ Inference and the fact model
 - CNCF makes the Ideas for Entities (2026-12-25).
 - SIE has the function that connects RDF information to derive new Facts when a
   fact model is made (2026-12-25).
+- The fact model made for a context is named FactScene (2026-12-25). Earlier
+  entries in this list use the name fact model.
 - IdeaSpace is the whole of the joined terms, Entities and Information.
   FactSpace is the whole of the Facts made from it under criteria common to
   every user (2026-12-25).
@@ -83,8 +85,8 @@ Inference and the fact model
   Rule Engine (2026-12-25). This replaces the statement above that SIE operates
   the Rule Engine. The Rule Engine serves business decisions in CNCF Operations
   and the derivation of Facts in `textus-fact-lens`.
-- `textus-fact-lens` builds the FactSpace internally. It makes a fact model from
-  the user context and parameters such as interests, and the fact model is
+- `textus-fact-lens` builds the FactSpace internally. It makes a FactScene from
+  the user context and parameters such as interests, and the FactScene is
   retrieved through MCP. This narrows the earlier statement that SIE operates
   and provides the fact model.
 - Cooperation with the Textus Workbench and the layers above it is likely needed.
@@ -132,7 +134,7 @@ Continuing after a later database failure does not contradict the owner's
 decision, provided the loaded external rows stay in use: the CML default never
 replaces them. The owner still has to confirm this reading.
 
-## Open questions — inference and the fact model
+## Open questions — inference and Facts
 
 | Question | Proposal or current state | Answered by |
 | --- | --- | --- |

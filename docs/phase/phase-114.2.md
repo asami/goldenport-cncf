@@ -1,4 +1,4 @@
-# Phase 114.2 — Idea-based Fact Model and Rule Engine Demonstrator
+# Phase 114.2 — Idea-based FactScene and Rule Engine Demonstrator
 
 Status: PLANNED\
 Planned: 2026-12-23\
@@ -18,8 +18,8 @@ within its authorized context, and return a traceable candidate for review.
 The result should establish which mappings can be shared and which require
 domain-specific interpretation.
 
-This phase remains a demonstrator on synthetic data. It generates one fact model
-from one snapshot and tries the disclosure decision and conditional evaluation.
+This phase remains a demonstrator on synthetic data. It generates a fixture
+FactSpace from one snapshot and a FactScene from it, and tries the disclosure decision and conditional evaluation.
 The example obtains the snapshot through the [Phase 114](phase-114.md) Stage 3 SPI and
 its test implementation, and makes the Facts itself. In the product, the planned `textus-fact-lens` builds and holds the FactSpace, and owns
 MCP access and enforcement of permissions.
@@ -87,7 +87,7 @@ invalidation across runs. Automatic cross-engine chaining is out of scope.
 ## Work items
 
 - [ ] P114.2-01 — Pin the draft inputs, synthetic book fixture and expected evidence.
-- [ ] P114.2-02 — Project typed Idea values and links directly to Facts and generate one fact model.
+- [ ] P114.2-02 — Project typed Idea values and links directly to Facts and generate a fixture FactSpace and one FactScene.
 - [ ] P114.2-03 — Compare the RDF route, Jena inference via SIE and shared Statement options.
 - [ ] P114.2-04 — Prototype scoped rule records, resolve an approved RuleSet and assess a common Rule Model.
 - [ ] P114.2-05 — Evaluate evidence, try a declared condition and disclosure, and return a proposed Information change with its explanation.

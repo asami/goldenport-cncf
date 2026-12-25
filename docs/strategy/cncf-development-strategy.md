@@ -5464,11 +5464,11 @@ PLANNED, and each settles its specification before implementation starts.
   IdeaSpace SPI (Stage 3). Only Stage 1 is needed by sm-workflow Phase 25.5, Textus
   AI Phase 10 and Phase 114.1.
 - [Phase 114.1](../phase/phase-114.1.md) demonstrates hybrid evidence.
-- [Phase 114.2](../phase/phase-114.2.md) demonstrates a fact model generated from
+- [Phase 114.2](../phase/phase-114.2.md) demonstrates a FactScene generated from
   an Idea snapshot.
 
 SIE manages the IdeaSpace and connects through the CNCF SPI. The planned
-`textus-fact-lens` holds the FactSpace and provides fact models for a user context. Cozy owns
+`textus-fact-lens` holds the FactSpace and provides FactScenes for a user context. Cozy owns
 the CML grammar and Scala generation. Phase 32 stays closed.
 
 ## Status Navigation Erratum — 2026-09-28

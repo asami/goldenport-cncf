@@ -84,7 +84,7 @@ Stage Status:
 
 ### P114-11 — Settle the SPI
 
-- [ ] P114-11: The owner accepts the SPI operations, inputs, results and failures, reviewed with the SIE owner. Every open fact-model question in the planning journal is answered or assigned to SIE or `textus-fact-lens`.
+- [ ] P114-11: The owner accepts the SPI operations, inputs, results and failures, reviewed with the SIE owner. Every open question on inference and Facts in the planning journal is answered or assigned to SIE or `textus-fact-lens`.
 - [ ] P114-11.b: Fact class, grounds, versions, where user permission is applied, and unknown, refused and failed results specified.
 - [ ] P114-11.c: Derivation of Facts by `textus-fact-lens` through CNCF rule evaluation specified, and the form of the SIE operation that derives Facts from RDF specified, with call cycles between the two SPIs excluded.
 - [ ] P114-11.d: Source-read decision and the extended Knowledge representation specified, including which Component asks, which answers for each source and what happens without an answer.
