@@ -46,6 +46,12 @@ Rule definition
   abstraction with two forms, an object and a triple. An object is a Fact as it
   is, and this is the primary form. A triple is term/predicate/term. The owner
   decided this on 2026-12-25.
+- When an attribute that a rule needs is missing or conflicting, the result is
+  unknown, kept apart from not matched (2026-12-25). A table result becomes
+  unknown when a row has a condition on the unknown column; a row can state
+  that it accepts unknown. This changes the present behavior, in which a
+  derivation does not match, other expressions fail, and a table can select a
+  row that accepts any value.
 - The standard rule model is the CML description of rules as objects. The
   Component manages it.
 
@@ -73,7 +79,8 @@ Inference and Facts
 - A separate layer makes a fact model from the application context, including
   security, authentication and authorization, and provides it for processing. It
   has no update operations. Its name is `textus-fact-lens` (decided 2026-12-25).
-- CNCF makes the Ideas for Entities (2026-12-25).
+- CNCF makes the Ideas for Entities, only for the Entities and attributes that a
+  Component declares (2026-12-25).
 - SIE has the function that connects RDF information to derive new Facts when a
   fact model is made (2026-12-25).
 - The fact model made for a context is named FactScene (2026-12-25). Earlier
@@ -125,7 +132,6 @@ P114-04 answers these.
 | Rules across objects and triples | Premises bind variables; a term and an object are joined by identifier. Syntax not decided | Object navigation only |
 | Form of a derived result | A triple by default, or an object when the rule declares a Value Object as its result type. The source object is never changed. A Value Object enters the FactSpace whole, as the value of one attribute of the target that the rule declares | Always one form |
 | Associations with several values | The expression states the quantifier; comparing one directly with a single value is a check error | Implicit matching |
-| Missing or conflicting attribute | The result is unknown, kept apart from not matched. Today a derivation does not match, other expressions fail, and a table can select a row that accepts any value. A table result becomes unknown when a row has a condition on the unknown column | Keep the current behavior |
 | Class and grounds of an object | Held per attribute, because one object can mix data and derived values. The version is the Entity revision, or the FactSpace version for an object assembled from the FactSpace | Held per object |
 | Literal values in a triple | A typed value counts as a term | Terms are identifiers only |
 | CML Rule conversion | To be drafted | — |
@@ -148,7 +154,6 @@ replaces them. The owner still has to confirm this reading.
 | Uses permitted for a RuleSet | Business decision and deriving Facts, each with its own RuleSets. A RuleSet declares its uses, and evaluation for another use is refused | P114-04 |
 | Relation of the IdeaSpace to the existing CNCF KnowledgeSpace | Not decided | P114-11 |
 | How a source change reaches the FactSpace | The source raises an Event. The owner passes the changed Ideas with their versions to SIE. For Information, a CNCF Job does this | P114-11 |
-| Which Entities and attributes become Ideas | Only those that a Component declares | P114-11 |
 | How textus-bok passes Ideas to SIE | Not decided | SIE and textus-bok |
 | How `textus-fact-lens` uses CNCF rule evaluation | Through the existing InferenceEngine SPI, adding approved RuleSets by identifier and version, and declared conditions | P114-11 |
 | Multivalued associations as rule input | See the rule-definition table | P114-04, tried in Phase 114.2 |

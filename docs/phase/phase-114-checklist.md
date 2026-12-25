@@ -88,7 +88,7 @@ Stage Status:
 - [ ] P114-11.b: Fact class, grounds, versions, where user permission is applied, and unknown, refused and failed results specified.
 - [ ] P114-11.c: Derivation of Facts by `textus-fact-lens` through CNCF rule evaluation specified, and the form of the SIE operation that derives Facts from RDF specified, with call cycles between the two SPIs excluded.
 - [ ] P114-11.d: Source-read decision and the extended Knowledge representation specified, including which Component asks, which answers for each source and what happens without an answer.
-- [ ] P114-11.e: Handover of Ideas from their owners to SIE specified, including the Event and Job that start it, versions, deletion and permission. The conversion of Entities specified, including which Entities and attributes become Ideas and how a Component declares them.
+- [ ] P114-11.e: Handover of Ideas from their owners to SIE specified, including the Event and Job that start it, versions, deletion and permission. The conversion of Entities specified, including how a Component declares the Entities and attributes that become Ideas.
 - [ ] P114-11.f: The request to rebuild the FactSpace specified, including the Event and Job that start it and the behavior while the IdeaSpace and FactSpace versions differ.
 
 ### P114-12 — SPI and test implementation
