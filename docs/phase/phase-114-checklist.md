@@ -43,7 +43,7 @@ Stage Status:
 - [ ] P114-04.j: The removals listed in the planning journal accepted or rejected one by one. No adapter, migration period or second set of types remains.
 - [ ] P114-04.k: Rule specified as Function and Metadata, including the result type allowed for each kind, and the result when the applicability condition is false or unknown.
 - [ ] P114-04.l: Reading of a missing optional attribute agreed between CCL and rule evaluation: a check error or an unknown result.
-- [ ] P114-04.m: `Result`, `ResultMetadata` and the function type accepted for goldenport-core, with their construction, combination, and relation to Consequence and its rules, Conclusion and the present `service.Result`. Result metadata specified apart from the value, including where unknown and not matched are held and how an external implementation gives its reason. Reason specified for every rule kind and body, for not matched and for unknown, with the rule for disclosing it and its Fact values.
+- [ ] P114-04.m: `Determination` and the function type specified in goldenport-core, with the Conclusion of each outcome, the extensions of Phenomenon, Taxonomy and Descriptor, the conversion to a failure, and the changed statements for Conclusion and Observation. Result metadata specified apart from the value, including where unknown and not matched are held and how an external implementation gives its reason. Reason specified for every rule kind and body, for not matched and for unknown, with the rule for disclosing it and its Fact values.
 
 ### P114-05 — Functions
 

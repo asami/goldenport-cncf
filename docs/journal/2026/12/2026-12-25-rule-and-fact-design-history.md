@@ -46,6 +46,12 @@ run; findings about the present code come from reading it.
    while Conclusion belongs to a failure. Because the common metadata has no rule terms,
    unknown and not matched moved from a status in the metadata to the value of the rule
    result. A separate `reason` operation was dropped, because one Result can carry both.
+7. **Conclusion.** A new metadata type was proposed first, because the documents describe
+   Conclusion as an explanation of a failure. The owner pointed out that Conclusion already
+   defines much of this. The source has a Success interpretation with web code 200, so the
+   new type was dropped and a few values and facets were proposed instead. The owner named
+   the pair Determination, which avoids the forbidden example names in the Consequence
+   rules, and decided to extend Conclusion where information is missing.
 
 ## Facts
 
