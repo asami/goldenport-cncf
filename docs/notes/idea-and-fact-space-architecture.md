@@ -45,7 +45,7 @@ of the IdeaSpace to the existing `KnowledgeSpace` is open.
 | CNCF | Stores Information. Makes the Ideas for Information and Entities. Provides the Rule Engine |
 | textus-bok | Makes the Ideas for terms |
 | `textus-semantic-integration-engine` (SIE) | Builds and searches the IdeaSpace. Connects RDF information to derive new Facts. Does not use the Rule Engine |
-| `textus-fact-lens` (not created yet) | Builds the FactSpace internally, makes a FactScene and provides it through MCP. Read-only |
+| [`textus-fact-lens`](https://github.com/asami/textus-fact-lens) (repository created, no implementation) | Builds the FactSpace internally, makes a FactScene and provides it through MCP. Read-only |
 | Lake and Workbench | Lake manages Material. The Workbench manages Candidates and Information operations. Neither passes Material or Candidates on as Ideas |
 
 The Rule Engine has two uses: business decisions in CNCF Operations, and deriving
@@ -99,10 +99,11 @@ exists.
 
 Plans in the related projects, all before implementation: SIE Phase 8 (IdeaSpace),
 textus-bok Phase 11 (Ideas for terms), `textus-fact-lens` Phase 1 and Textus AI Phase 11
-(FactScene as input). For the rule model, Cozy Phase 99 covers FUNCTION and RULE in CML. Storage and rebuild of the
-FactSpace, the common criteria, narrowing by user, the order of the engines and MCP
-Operations belong to `textus-fact-lens`. Joining, matching, RDF translation and RDF
-inference belong to SIE.
+(FactScene as input). For the rule model, Cozy Phase 99 covers FUNCTION and RULE in CML.
+
+Storage and rebuild of the FactSpace, the common criteria, narrowing by user, the order
+of the engines and MCP Operations belong to `textus-fact-lens`. Joining, matching, RDF
+translation and RDF inference belong to SIE.
 
 ## Open
 

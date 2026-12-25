@@ -134,6 +134,7 @@ P114-04 answers these.
 | Writing a Rule in CML | FUNCTION and RULE sections, with a RULE referring to a Function by name. A body used by one rule can be written inside the RULE | Separate sections only |
 | Result type for each kind | Boolean for Constraint and Guideline, any type for Calculation and Derivation. A Derivation Function returns a value, and the Metadata declares the target and attribute of the Fact | A Derivation Function returns Facts |
 | Applicability condition is unknown | Do not call the Function; the result is unknown. A Constraint also stops processing, with a separate reason | Treat it as not matched |
+| Optional attribute used without an existence check | CCL is unchanged. Rule evaluation, outside the expression, returns unknown when the attribute is missing | An error when the expression is checked |
 | Library that holds the model | CNCF; Cozy generates Scala that builds it | A library shared by Cozy and CNCF |
 | Authority for external expressions and tables | The configured file or database. CNCF records the version and digest it uses and holds no authoritative copy | — |
 | Approval of external definitions in a database | The database is authoritative, a CNCF Operation approves a version, and only approved versions are loaded | Treat the database content as approved and only record it |

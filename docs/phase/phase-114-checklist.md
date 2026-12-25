@@ -42,6 +42,7 @@ Stage Status:
 - [ ] P114-04.i: Fact specified as an abstraction over objects and term/predicate/term triples, with immutable object input, rules across both forms, the form and identifier of derived results, associations with several values, missing and conflicting attributes, class and grounds per attribute and literal terms. No name-and-value form remains.
 - [ ] P114-04.j: The removals listed in the planning journal accepted or rejected one by one. No adapter, migration period or second set of types remains.
 - [ ] P114-04.k: Rule specified as Function and Metadata, including the result type allowed for each kind, and the result when the applicability condition is false or unknown.
+- [ ] P114-04.l: Reading of a missing optional attribute agreed between CCL and rule evaluation: a check error or an unknown result.
 
 ### P114-05 — Functions
 

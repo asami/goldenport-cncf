@@ -244,6 +244,10 @@ Fact identifiers, object versions and attributes used.
 
 ## Open
 
+- An expression that uses an optional attribute without checking that it exists. CCL asks
+  the author to state how absence is read, while the decision for rules is unknown. As a
+  proposal, CCL stays as it is and rule evaluation, outside the expression, returns
+  unknown. The alternative is an error when the expression is checked.
 - Syntax for rules across objects and triples.
 - Aggregation over several values.
 - Conversion of a CML RULE into this model, and the Cozy Phase for it.
