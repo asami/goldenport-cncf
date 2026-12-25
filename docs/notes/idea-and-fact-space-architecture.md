@@ -97,7 +97,9 @@ exists.
 
 ## Outside CNCF
 
-SIE and `textus-fact-lens` each need a plan of their own. Storage and rebuild of the
+Plans in the related projects, all before implementation: SIE Phase 8 (IdeaSpace),
+textus-bok Phase 11 (Ideas for terms), `textus-fact-lens` Phase 1 and Textus AI Phase 11
+(FactScene as input). For the rule model, Cozy Phase 99 covers FUNCTION and RULE in CML. Storage and rebuild of the
 FactSpace, the common criteria, narrowing by user, the order of the engines and MCP
 Operations belong to `textus-fact-lens`. Joining, matching, RDF translation and RDF
 inference belong to SIE.
@@ -105,6 +107,9 @@ inference belong to SIE.
 ## Open
 
 - Operations, names and form of the handover in the IdeaSpace SPI.
+- Whether the IdeaSpace SPI replaces the existing `KnowledgeEngineProvider` SPI, in which
+  a provider receives Information and converts it itself, and how it relates to the
+  [Phase 73](../phase/phase-73.md) Component Knowledge contribution.
 - Who grants permission to disclose a conclusion without its premises.
 - Whether an AI judgment can support a final decision as declared Evidence.
 - How textus-bok passes its Ideas to SIE.

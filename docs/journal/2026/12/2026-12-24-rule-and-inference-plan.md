@@ -188,6 +188,8 @@ definitions, because they change without a Component release.
 | Who decides whether a user may read a source | The Component that owns the source, asked through a CNCF contract | P114-11 |
 | Form of the SIE operation that derives Facts from RDF | A search that follows the meaning of types and relations, or a separate operation; not decided | P114-11 |
 | Relation of the IdeaSpace to the existing CNCF KnowledgeSpace | Not decided | P114-11 |
+| Relation of the IdeaSpace SPI to the existing `KnowledgeEngineProvider` SPI | Not decided. A provider receives Information through `publishInformation` and converts it itself. That overlaps the decision that CNCF makes the Ideas, so replacing it is a candidate | P114-11 |
+| Relation of the handover to the Phase 73 Component Knowledge contribution | Not decided | P114-11 |
 | How a source change reaches the FactSpace | The source raises an Event. The owner passes the changed Ideas with their versions to SIE. For Information, a CNCF Job does this | P114-11 |
 | How textus-bok passes Ideas to SIE | Not decided | SIE and textus-bok |
 | How `textus-fact-lens` uses CNCF rule evaluation | Through the RuleEngine SPI, with approved RuleSets by identifier and version, and declared conditions | P114-11 |

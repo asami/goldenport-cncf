@@ -95,6 +95,7 @@ Stage Status:
 - [ ] P114-11.d: Source-read decision and the extended Knowledge representation specified, including which Component asks, which answers for each source and what happens without an answer.
 - [ ] P114-11.e: Handover of Ideas from their owners to SIE specified, including the Event and Job that start it, versions, deletion and permission. The conversion of Entities specified, including how a Component declares the Entities and attributes that become Ideas.
 - [ ] P114-11.f: The request to rebuild the FactSpace specified, including the Event and Job that start it and the behavior while the IdeaSpace and FactSpace versions differ.
+- [ ] P114-11.g: Relation to the existing paths decided: the `KnowledgeEngineProvider` SPI, whose `publishInformation` already passes Information to a provider, and the [Phase 73](phase-73.md) Component Knowledge contribution. One path carries each kind of Idea, and a path that is replaced is named.
 
 ### P114-12 — SPI and test implementation
 
