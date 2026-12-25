@@ -46,10 +46,9 @@ RuleSet             identifier, version, Rules
                     explanation, grounds, message
 
 RuleEngine.evaluate(RuleSet, Facts) -> one RuleResult for each Rule
-RuleResult
-├ value               what the Function returned
-└ RuleResultMetadata  status, reason, references to the Facts used,
-                      definitions and versions used
+RuleResult[T] = Result[RuleOutcome[T]]
+├ value           evaluated with the value of the Function, not matched, or unknown
+└ ResultMetadata  reason, references to the Facts used, definitions and versions used
 ```
 
 What changes the computed result belongs to the Function. What only changes how
@@ -114,32 +113,85 @@ is unknown and no other row is selected. A row can state that it accepts unknown
   kinds give a reason too.
 - The value of a Function and its metadata are kept apart.
 
-**Proposed:** a Function declares and returns the type of its value only. The reason and
-the rest of the metadata belong to the evaluation result. `RuleMetadata` is part of a
-rule definition. `RuleResultMetadata` is made by each evaluation, and is a different type.
+- A function that carries metadata is standardized in goldenport, not in the rule types
+  of CNCF. The direction for the evaluation result is `Consequence[Result[T]]`.
 
-| RuleResultMetadata | Content |
+**Proposed:** goldenport-core holds the generic types, and CNCF holds what is specific to
+rules. The type argument is the value only, so the metadata is one common type.
+
+```scala
+// goldenport-core, package org.goldenport
+final case class Result[+T](value: T, metadata: ResultMetadata)
+
+final case class ResultMetadata(
+  reason: ResultReason,
+  evidence: Vector[ResultReference] = Vector.empty,
+  definitions: Vector[ResultReference] = Vector.empty
+)
+final case class ResultReason(code: String, description: Option[String] = None)
+final case class ResultReference(
+  id: String,
+  version: Option[String] = None,
+  part: Option[String] = None
+)
+
+abstract class ResultFunction[-A, +T] {
+  def definition: ResultReference
+  def evaluate(input: A): Consequence[Result[T]]
+  final def apply(input: A): Consequence[T] = evaluate(input).map(_.value)
+}
+
+// CNCF
+enum RuleOutcome[+T] {
+  case Evaluated(value: T)
+  case NotMatched
+  case Unknown
+}
+type RuleResult[+T] = Result[RuleOutcome[T]]
+```
+
+A sketch of these types, with a minimal stand-in for Consequence, compiles with Scala
+3.3.8. It is not an implementation, and goldenport-core is unchanged.
+
+| ResultMetadata | Content for a rule |
 | --- | --- |
-| Status | Evaluated, not matched or unknown |
 | Reason code | What decided the result: the position of the condition, the selected row, or a code of the external implementation |
 | Reason description | A short text for developers and audit, without Fact values |
-| Facts used | Identifier, version and attribute of each Fact, without its value |
-| Definitions used | Rule identifier and RuleSet version. For the Function, its implementation, source, version and language, with the digest of an external definition |
+| Evidence | Identifier, version and attribute (`part`) of each Fact used, without its value. goldenport-core does not know Fact |
+| Definitions | Rule with its RuleSet version, and Function with its version. The version of an external definition is its digest |
 
-| Body or status | Where the reason comes from |
+`RuleMetadata` stays in CNCF. It is part of a rule definition, while `ResultMetadata` is
+made by each evaluation. A caller that needs only the value uses `apply`.
+
+### Relation to the existing types
+
+| Type | Role | Relation |
+| --- | --- | --- |
+| Consequence | Whether the evaluation succeeded | Unchanged. Success holds a Result |
+| Conclusion | Explains a failure | Unchanged. A false rule is a successful evaluation and has no Conclusion |
+| Observation | Records what happened in a failure, with its time and cause | Not reused. The same input must give the same reason, without a time |
+| `org.goldenport.cncf.service.Result` | Empty parent of OperationResult | Same simple name. Remove it and keep OperationResult on its own. No other subclass was found in CNCF |
+
+goldenport-core 0.4.3 has no type for metadata on a successful result. Its only `Result`
+is nested in CommandResolver and does not conflict. In CNCF, other types named `Result`
+are nested in their own objects.
+
+### Where the reason comes from
+
+| Body or outcome | Where the reason comes from |
 | --- | --- |
 | Expression | The conditions that decided the result. A condition that was not evaluated is not included |
 | Table | The selected row and the columns compared, or the fact that no row matched |
-| External implementation | The implementation gives it separately from the value |
+| External implementation | The implementation returns it in the metadata, beside the value |
 | Not matched | The applicability condition that was false |
 | Unknown | The missing or conflicting attributes |
 
 - Generated Scala and the runtime evaluator give the same reason as well as the same
   value.
 - An expression that calls another Function uses only its value. Reasons are not nested.
-- A failure is a Consequence, not a result with a reason.
+- An evaluation that cannot be done is a `Consequence.Failure`, not a result with a reason.
 - The text for users is the message in RuleMetadata.
-- The grounds of a derived Fact come from RuleResultMetadata. No second provenance
+- The grounds of a derived Fact come from ResultMetadata. No second provenance
   structure is kept.
 
 Today RuleExplanation lists every Fact identifier in the expression with a fixed summary,
@@ -150,12 +202,9 @@ the overall list and in the result for each kind. One result for each Rule repla
 
 | Question | Proposal | Alternative |
 | --- | --- | --- |
-| Where unknown and not matched are held | In the status, with no value. The value keeps its declared type, and a Derivation without a value stays distinct from unknown. Creating a result checks that only an evaluated result has a value | As cases of the value. They are harder to overlook, but evaluation concerns enter the value type |
-| How an external implementation gives its reason | A `reason` operation beside `apply`. It takes the same arguments and the value. Without it, the implementation name is the only reason | A recorder passed as an argument. The work is done once, but the Function is no longer free of side effects |
-
-A separate `reason` repeats part of the decision, and an implementation can give a reason
-that disagrees with its value. Tests check this. Generated Scala has both operations, made
-from the same expression.
+| Where unknown and not matched are held | As cases of RuleOutcome in the value of a RuleResult. They cannot be overlooked, no value is left empty, and the common metadata stays free of rule terms. A Function still declares and returns only its own value type | As a status in the metadata, which would need a rule field in goldenport-core and an optional value |
+| How an external implementation gives its reason | It returns `Result[T]` from `evaluate`. The value and the reason come from one computation. An implementation that returns only a value is wrapped, and its definition becomes the reason | A separate `reason` operation, which repeats the decision and can disagree with the value |
+| Name of the function type | `ResultFunction` | `MetadataFunction`, which can be read as a function on metadata |
 
 ### Disclosure of a reason
 
@@ -168,7 +217,7 @@ does not expose Fact values. The engine does not check permission.
 - The code, Facts and description are shown, with values, only to someone who can read
   every Fact used. Otherwise the details are withheld without revealing that a hidden
   premise exists.
-- Traces and logs keep the Rule identifier and the status only.
+- Traces and logs keep the Rule identifier and the outcome only.
 - A value can be looked up later only while the referenced version is kept. An Operation
   that must keep the values for audit stores them in a protected record.
 

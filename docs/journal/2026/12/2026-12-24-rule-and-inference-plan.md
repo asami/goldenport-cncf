@@ -60,7 +60,8 @@ Rule definition
   explanation, grounds and message. DecisionTable is no longer a rule kind.
 - A false Constraint or Guideline gives its reason, and the Functions of the other
   kinds give a reason too (2026-12-25). The value of a Function and its metadata
-  are kept apart.
+  are kept apart. A function that carries metadata is standardized in goldenport,
+  and the direction for the result is `Consequence[Result[T]]`.
 - The standard rule model is the CML description of rules as objects. The
   Component manages it.
 - Rules are not in operation yet, so incompatible changes are acceptable. Do not
@@ -138,9 +139,11 @@ P114-04 answers these.
 | Result type for each kind | Boolean for Constraint and Guideline, any type for Calculation and Derivation. A Derivation Function returns a value, and the Metadata declares the target and attribute of the Fact | A Derivation Function returns Facts |
 | Applicability condition is unknown | Do not call the Function; the result is unknown. A Constraint also stops processing, with a separate reason | Treat it as not matched |
 | Optional attribute used without an existence check | CCL is unchanged. Rule evaluation, outside the expression, returns unknown when the attribute is missing | An error when the expression is checked |
-| Form of the result metadata | Status, reason (code and description), references to the Facts used, and the definitions and versions used. The engine makes the reason for expressions and tables | A separate form for each kind |
-| Where unknown and not matched are held | In the status of the result metadata, with no value | As cases of the value |
-| How an external implementation gives its reason | A `reason` operation beside the one that returns the value | A recorder passed as an argument |
+| Generic types | `Result[T]`, `ResultMetadata` and `ResultFunction` in goldenport-core; rule-specific content in CNCF | Rule types in CNCF only |
+| Form of the result metadata | One common type: reason (code and description), references to the evidence, and the definitions and versions used. The engine makes the reason for expressions and tables | Metadata as a second type argument |
+| Where unknown and not matched are held | As cases of the rule result value, `Result[RuleOutcome[T]]` | As a status in the metadata, with no value |
+| How an external implementation gives its reason | It returns `Result[T]`, value and metadata from one computation | A separate `reason` operation |
+| Present `service.Result` in CNCF | Remove this empty parent of OperationResult, because the simple name conflicts | Another name for the new type |
 | Fact values in the result metadata | References only. The caller looks up values, and shows details only to someone who can read every Fact used | Copy the values, which can reach users without permission or stay in logs |
 | Library that holds the model | CNCF; Cozy generates Scala that builds it | A library shared by Cozy and CNCF |
 | Authority for external expressions and tables | The configured file or database. CNCF records the version and digest it uses and holds no authoritative copy | — |

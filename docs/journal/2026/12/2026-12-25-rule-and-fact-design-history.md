@@ -38,8 +38,14 @@ run; findings about the present code come from reading it.
    reason for each result was proposed instead. Copying Fact values into it was
    considered; references were proposed, because a value could reach a user without
    permission. A Function was first to return a value and a reason together. The owner
-   asked to keep the value and the metadata apart, so a Function returns its value only
-   and the reason moved to the metadata of the evaluation result.
+   asked to keep the value and the metadata apart, and the reason
+   moved to the metadata of the evaluation result.
+6. **A goldenport type.** The owner then asked to standardize a function with metadata in
+   goldenport, and gave `Consequence[Result[T]]` as the shape. Metadata as a second type
+   argument was dropped. The success side of Consequence had no place for an explanation,
+   while Conclusion belongs to a failure. Because the common metadata has no rule terms,
+   unknown and not matched moved from a status in the metadata to the value of the rule
+   result. A separate `reason` operation was dropped, because one Result can carry both.
 
 ## Facts
 
