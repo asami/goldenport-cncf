@@ -142,11 +142,11 @@ P114-04 answers these.
 | Optional attribute used without an existence check | CCL is unchanged. Rule evaluation, outside the expression, returns unknown when the attribute is missing | An error when the expression is checked |
 | Function type in goldenport-core | `DeterminationFunction`, with `evaluate` for the Determination and `apply` for the value only | `ExplainedFunction` |
 | Combination of results | Only `map` on Determination | `zip` and `flatMap` that join the Conclusions |
-| Form of the result metadata | A Conclusion with a Success interpretation. A false rule is a Deviation, and severity follows the rule kind. The engine makes the reason for expressions and tables | DomainFailure for a false rule |
+| Conclusion of a rule result | A Conclusion with a Success interpretation. A false rule is a Deviation, and severity follows the rule kind. The engine makes the reason for expressions and tables | DomainFailure for a false rule |
 | Extensions of Conclusion | A phenomenon and a symptom for a normal evaluation, two facets for evidence and definitions, and a factory for a successful Conclusion | A new field in Conclusion for evidence and definitions |
 | Where unknown and not matched are held | As cases of the rule result value, `Determination[RuleOutcome[T]]` | As a status in the metadata, with no value |
 | How an external implementation gives its reason | It returns `Determination[T]`, value and metadata from one computation | A separate `reason` operation |
-| Fact values in the result metadata | References only. The caller looks up values, and shows details only to someone who can read every Fact used | Copy the values, which can reach users without permission or stay in logs |
+| Fact values in the Conclusion | References only. The caller looks up values, and shows details only to someone who can read every Fact used | Copy the values, which can reach users without permission or stay in logs |
 | Library that holds the model | CNCF; Cozy generates Scala that builds it | A library shared by Cozy and CNCF |
 | Authority for external expressions and tables | The configured file or database. CNCF records the version and digest it uses and holds no authoritative copy | — |
 | Approval of external definitions in a database | The database is authoritative, a CNCF Operation approves a version, and only approved versions are loaded | Treat the database content as approved and only record it |

@@ -210,7 +210,9 @@ the optional Assessment, which may record it.
 The [Consequence rules](https://github.com/asami/goldenport-core/blob/main/docs/rules/consequence.md)
 forbid a result type parallel to Consequence. Determination and RuleOutcome are values
 inside it: an operation always returns `Consequence[Determination[T]]`, never a bare
-Determination, and neither type represents a failure. The rule does not need to change.
+Determination, and neither type represents a failure. Whether the rule gets a sentence that says so is an
+open question in the [goldenport-core plan](https://github.com/asami/goldenport-core/pull/1), which proposes the generic part as
+its Phase 5. The mapping for each rule outcome and the conversion to a failure stay here.
 
 ### Where the reason comes from
 
@@ -247,7 +249,7 @@ the overall list and in the result for each kind. One result for each Rule repla
 ### Disclosure of a reason
 
 **Proposed:** a copied value could reach a user without permission, or stay in a log. The
-result metadata therefore holds references only, in line with the present RuleProjection, which
+Conclusion of a result therefore holds references only, in line with the present RuleProjection, which
 does not expose Fact values. The engine does not check permission.
 
 - The engine does not use the Value, Actual, Expected, Limit and RecordData facets, which
