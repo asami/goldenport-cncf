@@ -52,7 +52,8 @@ run; findings about the present code come from reading it.
    new type was dropped and a few values and facets were proposed instead. The owner named
    the pair Determination, which avoids the forbidden example names in the Consequence
    rules, and decided to extend Conclusion where information is missing. The function type became a
-   type declaration, so the identifier and version moved to the side that registers it.
+   type declaration, so the identifier and version moved to the side that registers it. The
+   owner accepted the three extensions of Conclusion.
 
 ## Facts
 

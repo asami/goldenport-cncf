@@ -117,11 +117,12 @@ is unknown and no other row is selected. A row can state that it accepts unknown
   Determination holds a value and a Conclusion.
 - What Conclusion already defines is used for the metadata. Information that it lacks is
   added to Conclusion, not to Determination or to another type.
-
 - The function type `DeterminationFunction` is a type declaration, not an abstract class.
+- Conclusion gets the three [extensions](#extensions-of-conclusion) below: values for a
+  normal evaluation, facets for evidence and definitions, and a factory for success.
 
-**Proposed:** `RuleOutcome`, and the mapping and additions below. The
-additions are values and facets inside a Conclusion. Its five fields do not change.
+**Proposed:** `RuleOutcome`, and the mapping of each outcome to a Conclusion. Whether the
+evidence can hold Fact values is open. The five fields of Conclusion do not change.
 
 ```scala
 // goldenport-core, package org.goldenport
@@ -198,6 +199,8 @@ interpretation to DomainFailure and the disposition to FixInput, and removes the
 `Conclusion.combine` joins several violations.
 
 ### Extensions of Conclusion
+
+**Decided** by the owner on 2026-12-25.
 
 | Addition | Why the present definitions are not enough |
 | --- | --- |
