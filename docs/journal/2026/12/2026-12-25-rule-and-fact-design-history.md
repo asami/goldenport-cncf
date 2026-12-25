@@ -58,7 +58,9 @@ run; findings about the present code come from reading it.
    handling of confidential data, and that logs already use a data type that gives masked
    information. The proposal changed to holding the values and masking them. A trial
    showed that the value facets print a masked type raw, and that the disclosure policy
-   does not know the attributes of a Fact. The note lists the changes this needs. A Fact
+   does not know the attributes of a Fact. The note lists the changes this needs. The
+   owner then decided to introduce a data type for confidential values in structured errors
+   and to close the gaps, as work apart from the rule implementation. A Fact
    that is not confidential but that a user may not read is kept as a separate question.
 
 ## Facts

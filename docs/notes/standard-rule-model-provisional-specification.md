@@ -279,7 +279,10 @@ the overall list and in the result for each kind. One result for each Rule repla
 ### Confidential values in a reason
 
 **Decided:** a value that goes to a log or similar output uses a data type whose output is
-masked when the value is confidential. This is an existing rule of the project.
+masked when the value is confidential. This is an existing rule of the project. Structured
+errors get a data type for confidential values, and the gaps found below are to be closed.
+That work covers goldenport-core and ConclusionDisclosure, and is separate from the rule
+implementation. The Rule Engine is a user of the type.
 
 **Proposed:** the Conclusion holds the values that decided the result, in `Facet.Actual`
 and `Facet.Expected`, beside the references in `Facet.Evidence`. The earlier proposal to
@@ -310,7 +313,10 @@ The map given to ConclusionDisclosure comes from the parameters and the response
 the Operation (`OperationConfidentiality`). An attribute of a Fact that is in neither is
 not covered, for example an attribute of an Entity that the Operation reads internally.
 
-| Needed change, proposed | Where |
+The first three changes belong to that separate work, which also fixes the name and the
+exact form of the type. The last two belong to the Rule Engine and are proposed.
+
+| Needed change | Where |
 | --- | --- |
 | A value type that holds a value with its DataConfidentiality and is masked in every output except `print`. No such general type was found in goldenport-core | goldenport-core |
 | `display`, `show` and `log` of the facets that hold a value use the same operation of the value. `Presentable.display` does so for the elements of a collection | goldenport-core |

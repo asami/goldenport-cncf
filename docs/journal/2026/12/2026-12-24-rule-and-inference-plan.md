@@ -148,7 +148,7 @@ P114-04 answers these.
 | Conclusion of a rule result | A Conclusion with a Success interpretation. A false rule is a Deviation, and severity follows the rule kind. The engine makes the reason for expressions and tables | DomainFailure for a false rule |
 | Where unknown and not matched are held | As cases of the rule result value, `Determination[RuleOutcome[T]]` | As a status in the metadata, with no value |
 | How an external implementation gives its reason | It returns `Determination[T]`, value and metadata from one computation | A separate `reason` operation |
-| Fact values in the Conclusion | Held with the references. A confidential value is in a masked type, and the existing disclosure policy applies. Facts that a user may not read are a separate question | References only, withdrawn after the owner pointed to the existing rule for confidential data |
+| Fact values in the Conclusion | Held with the references. A confidential value is in the masked type that goldenport-core is to introduce (decided), and the existing disclosure policy applies. Facts that a user may not read are a separate question | References only, withdrawn after the owner pointed to the existing rule for confidential data |
 | Library that holds the model | CNCF; Cozy generates Scala that builds it | A library shared by Cozy and CNCF |
 | Authority for external expressions and tables | The configured file or database. CNCF records the version and digest it uses and holds no authoritative copy | — |
 | Approval of external definitions in a database | The database is authoritative, a CNCF Operation approves a version, and only approved versions are loaded | Treat the database content as approved and only record it |
