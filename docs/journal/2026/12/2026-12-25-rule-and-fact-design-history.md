@@ -66,7 +66,8 @@ run; findings about the present code come from reading it.
    and that ranges and deviations be structured instead of string messages. A number
    unique in the Component was proposed. The owner chose UniversalId instead, and asked
    for a location (path name) as a separate way to find the rule. The two have different
-   uses: the identifier survives a rename or move, and the path is readable.
+   uses: the identifier survives a rename or move, and the path is readable. The owner
+   then defined the path as a logical name in the component space.
 
 ## Facts
 

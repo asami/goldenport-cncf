@@ -281,7 +281,7 @@ the overall list and in the result for each kind. One result for each Rule repla
 **Decided** by the owner on 2026-12-25:
 
 - An error that a rule causes identifies the rule by a UniversalId. Apart from that, a
-  location (path name) also identifies it.
+  location (path name) also identifies it. The path is a logical name in the component space.
 - The range of a value and the kind of deviation are described as structure, not in a
   string message. String-only messages are deprecated and kept for compatibility only.
 
@@ -305,18 +305,27 @@ the overall list and in the result for each kind. One result for each Rule repla
 
 **Proposed: the path**
 
-- The path is `/component/rule-set/rule`, for example
-  `/event-component/registration/within-capacity`. Each segment is the logical name in
-  the normalized form of NamingConventions.
+- The path starts at a Component in the ComponentSpace and follows the logical names:
+  `/component/rule-set/rule`, for example `/event-component/registration/within-capacity`.
+- It is written as the path of an Operation is: the same normalized segments, the same
+  comparison of names (NamingConventions), and the same two forms, with slashes as a path and
+  with dots as a selector. Rules get no notation of their own.
+- The Component is named by its logical name, not by an instance. All instances of a
+  Component have the same rules, and the version tells which definition was used.
 - It is unique because a RuleSet name is unique in the Component and a rule name is unique
   in the RuleSet, after normalization.
 - It changes when the rule is renamed or moved. A path in an error is the path in the
   version that the error names.
-- It ends at the rule. The table row or the condition that decided the result is in
-  `Facet.Reason`. A file and line are not included; SourcePosition can hold them.
-- `CanonicalPath` and PathResolution are not reused. Their specification fixes the path to
-  component, service and operation, with rules for omission and suffixes. The definition
-  kind is a separate field, so a rule path is not mistaken for an Operation path.
+- The path in `Facet.Definitions` ends at the rule. `Facet.Reason` uses the same path and goes
+  on to the part that decided the result, for example
+  `/event-component/discount/member-discount/rows/gold`, with the row identifier and not
+  its position. A file and line are not included; SourcePosition can hold them.
+- `CanonicalPath` in the [path resolution specification](../spec/path-resolution.md) has
+  exactly component, service and operation. Rules use the same way of naming, but resolve
+  against the loaded rules, because omission of an operation and output suffixes have no
+  meaning for a rule. Extending that specification to rules is left to P114-04.
+- A RuleSet and a service of one Component can have the same name. The definition kind is a
+  separate field, and lookup is made for one kind, so a rule path is not taken for an Operation.
 - The loaded rules can be looked up by identifier and by path. Both give the same Rule.
   A path must match completely; nothing is omitted or guessed. The Rule Engine does not
   need this lookup. It serves people and tools that start from an error.

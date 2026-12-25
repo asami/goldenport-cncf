@@ -67,7 +67,7 @@ Rule definition
   evaluation, two facets for evidence and definitions, and a factory for a successful
   Conclusion.
 - A UniversalId identifies the rule that causes an error, and a location (path name)
-  identifies it separately. The range of a value and the
+  identifies it separately. The path is a logical name in the component space. The range of a value and the
   kind of deviation are structure, and string-only messages are deprecated (2026-12-25).
 - The standard rule model is the CML description of rules as objects. The
   Component manages it.
@@ -147,7 +147,7 @@ P114-04 answers these.
 | Applicability condition is unknown | Do not call the Function; the result is unknown. A Constraint also stops processing, with a separate reason | Treat it as not matched |
 | Optional attribute used without an existence check | CCL is unchanged. Rule evaluation, outside the expression, returns unknown when the attribute is missing | An error when the expression is checked |
 | Rule identifier | Kind `rule`, fixed labels, generated once by a Cozy tool and written in the CML | The stable form made from names, which changes with a rename |
-| Rule path | `/component/rule-set/rule`, separate from CanonicalPath, with lookup by complete match | Extend CanonicalPath, which is fixed to component, service and operation |
+| Rule path | `/component/rule-set/rule`, named and written like an Operation path, with lookup by complete match among the loaded rules | Extend CanonicalPath, which is fixed to component, service and operation |
 | Rule identification in an error | Definition kind, identifier, path and version in `Facet.Definitions` | `appCode`, a number for the application |
 | Definitions in the Conclusion | The engine records every Function that the rule depends on, known when the RuleSet is loaded | Only the Functions that were called |
 | Combination of results | Only `map` on Determination | `zip` and `flatMap` that join the Conclusions |
