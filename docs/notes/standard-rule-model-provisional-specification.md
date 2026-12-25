@@ -176,6 +176,14 @@ goldenport-core 0.4.3 has no type for metadata on a successful result. Its only 
 is nested in CommandResolver and does not conflict. In CNCF, other types named `Result`
 are nested in their own objects.
 
+The [Consequence rules](https://github.com/asami/goldenport-core/blob/main/docs/rules/consequence.md)
+of goldenport-core forbid a result type parallel to Consequence, and name "Custom Result
+/ Outcome types" as an example. `Result` and `RuleOutcome` do not stand beside
+Consequence. They are values inside it: an operation always returns
+`Consequence[Result[T]]`, never a bare `Result`, and neither type represents a failure.
+The names still match the example, so the rule needs a sentence that allows this use.
+The owner has not approved that change.
+
 ### Where the reason comes from
 
 | Body or outcome | Where the reason comes from |
@@ -205,6 +213,8 @@ the overall list and in the result for each kind. One result for each Rule repla
 | Where unknown and not matched are held | As cases of RuleOutcome in the value of a RuleResult. They cannot be overlooked, no value is left empty, and the common metadata stays free of rule terms. A Function still declares and returns only its own value type | As a status in the metadata, which would need a rule field in goldenport-core and an optional value |
 | How an external implementation gives its reason | It returns `Result[T]` from `evaluate`. The value and the reason come from one computation. An implementation that returns only a value is wrapped, and its definition becomes the reason | A separate `reason` operation, which repeats the decision and can disagree with the value |
 | Name of the function type | `ResultFunction` | `MetadataFunction`, which can be read as a function on metadata |
+| Construction of the metadata types | Companion factories for ResultMetadata, ResultReason and ResultReference, because adding a field to a public case class breaks binary compatibility. `Result` keeps its two fields. ResultMetadata has no `empty`, because a reason is always required | Public case class constructors, as in the sketch |
+| Combining results | Only `map`, which changes the value and keeps the metadata. No `zip` or `flatMap` on Result, so metadata is never merged or dropped silently. An expression that calls another Function uses `apply` | Define how reasons are merged |
 
 ### Disclosure of a reason
 

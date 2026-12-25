@@ -140,6 +140,8 @@ P114-04 answers these.
 | Applicability condition is unknown | Do not call the Function; the result is unknown. A Constraint also stops processing, with a separate reason | Treat it as not matched |
 | Optional attribute used without an existence check | CCL is unchanged. Rule evaluation, outside the expression, returns unknown when the attribute is missing | An error when the expression is checked |
 | Generic types | `Result[T]`, `ResultMetadata` and `ResultFunction` in goldenport-core; rule-specific content in CNCF | Rule types in CNCF only |
+| Consequence rule of goldenport-core | Keep the name `Result` and add a sentence to the rule that allows it as a value inside Consequence | A name that is not in the forbidden examples |
+| Construction and combination of results | Companion factories for the metadata types, and only `map` on Result | Public constructors; `zip` and `flatMap` that merge metadata |
 | Form of the result metadata | One common type: reason (code and description), references to the evidence, and the definitions and versions used. The engine makes the reason for expressions and tables | Metadata as a second type argument |
 | Where unknown and not matched are held | As cases of the rule result value, `Result[RuleOutcome[T]]` | As a status in the metadata, with no value |
 | How an external implementation gives its reason | It returns `Result[T]`, value and metadata from one computation | A separate `reason` operation |
