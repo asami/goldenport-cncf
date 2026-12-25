@@ -40,15 +40,16 @@ Function body, not a kind of rule. Only the body can be replaced from outside.
 ```text
 RuleSet             identifier, version, Rules
 └ Rule              identifier
-   ├ RuleFunction   parameters (Fact), result type, body
+   ├ RuleFunction   parameters (Fact), value type, body
    │                body = expression | table | external implementation
    └ RuleMetadata   kind, target, applicability condition, validity period,
                     explanation, grounds, message
 
 RuleEngine.evaluate(RuleSet, Facts) -> one RuleResult for each Rule
-RuleResult          Rule identifier, outcome, reason
-  outcome = value | not matched | unknown
-  reason  = code, references to the Facts used, description
+RuleResult
+├ value               what the Function returned
+└ RuleResultMetadata  status, reason, references to the Facts used,
+                      definitions and versions used
 ```
 
 What changes the computed result belongs to the Function. What only changes how
@@ -105,24 +106,31 @@ is unknown and no other row is selected. A row can state that it accepts unknown
   violation. A Guideline reports it and continues. A Calculation or Derivation
   produces neither a value nor a Fact.
 
-## Reasons
+## Value and result metadata
 
-**Decided:** a Constraint or Guideline that is false gives its reason. The Functions of
-the other kinds give a reason too.
+**Decided**
 
-**Proposed:** every Function returns a value and a reason in one common form.
+- A Constraint or Guideline that is false gives its reason. The Functions of the other
+  kinds give a reason too.
+- The value of a Function and its metadata are kept apart.
 
-| Part | Content |
+**Proposed:** a Function declares and returns the type of its value only. The reason and
+the rest of the metadata belong to the evaluation result. `RuleMetadata` is part of a
+rule definition. `RuleResultMetadata` is made by each evaluation, and is a different type.
+
+| RuleResultMetadata | Content |
 | --- | --- |
-| Code | What decided the result: the position of the condition, the selected row, or a code of the external implementation |
+| Status | Evaluated, not matched or unknown |
+| Reason code | What decided the result: the position of the condition, the selected row, or a code of the external implementation |
+| Reason description | A short text for developers and audit, without Fact values |
 | Facts used | Identifier, version and attribute of each Fact, without its value |
-| Description | A short text for developers and audit, without Fact values |
+| Definitions used | Rule identifier and RuleSet version. For the Function, its implementation, source, version and language, with the digest of an external definition |
 
-| Body or outcome | Where the reason comes from |
+| Body or status | Where the reason comes from |
 | --- | --- |
-| Expression | The engine builds it from the conditions that decided the result. A condition that was not evaluated is not included |
-| Table | The engine builds it from the selected row and the columns compared, or from the fact that no row matched |
-| External implementation | The implementation returns it |
+| Expression | The conditions that decided the result. A condition that was not evaluated is not included |
+| Table | The selected row and the columns compared, or the fact that no row matched |
+| External implementation | The implementation gives it separately from the value |
 | Not matched | The applicability condition that was false |
 | Unknown | The missing or conflicting attributes |
 
@@ -130,18 +138,29 @@ the other kinds give a reason too.
   value.
 - An expression that calls another Function uses only its value. Reasons are not nested.
 - A failure is a Consequence, not a result with a reason.
-- The text for users is the message in the Metadata.
-- The grounds of a derived Fact are the Rule, its version and the Facts used in the
-  reason. No second provenance structure is kept.
+- The text for users is the message in RuleMetadata.
+- The grounds of a derived Fact come from RuleResultMetadata. No second provenance
+  structure is kept.
 
 Today RuleExplanation lists every Fact identifier in the expression with a fixed summary,
 so it does not tell which condition was false. The same explanation is also held twice, in
-the overall list and in the result for each kind. One result with one reason replaces both.
+the overall list and in the result for each kind. One result for each Rule replaces both.
+
+**Open, with a proposal**
+
+| Question | Proposal | Alternative |
+| --- | --- | --- |
+| Where unknown and not matched are held | In the status, with no value. The value keeps its declared type, and a Derivation without a value stays distinct from unknown. Creating a result checks that only an evaluated result has a value | As cases of the value. They are harder to overlook, but evaluation concerns enter the value type |
+| How an external implementation gives its reason | A `reason` operation beside `apply`. It takes the same arguments and the value. Without it, the implementation name is the only reason | A recorder passed as an argument. The work is done once, but the Function is no longer free of side effects |
+
+A separate `reason` repeats part of the decision, and an implementation can give a reason
+that disagrees with its value. Tests check this. Generated Scala has both operations, made
+from the same expression.
 
 ### Disclosure of a reason
 
-**Proposed:** a copied value could reach a user without permission, or stay in a log. A
-reason therefore holds references only, in line with the present RuleProjection, which
+**Proposed:** a copied value could reach a user without permission, or stay in a log. The
+result metadata therefore holds references only, in line with the present RuleProjection, which
 does not expose Fact values. The engine does not check permission.
 
 - The caller looks up a value in the immutable Facts that it passed to the engine.
@@ -149,7 +168,7 @@ does not expose Fact values. The engine does not check permission.
 - The code, Facts and description are shown, with values, only to someone who can read
   every Fact used. Otherwise the details are withheld without revealing that a hidden
   premise exists.
-- Traces and logs keep the Rule identifier and the outcome only.
+- Traces and logs keep the Rule identifier and the status only.
 - A value can be looked up later only while the referenced version is kept. An Operation
   that must keep the values for audit stores them in a protected record.
 
@@ -285,13 +304,6 @@ removing the setting restores the default.
 | Rules and default bodies | CML of the Component | Component version | Component review and release |
 | File | The file | Version in the file, with a digest | Change control of the file |
 | Database | The database | Stored version, with a digest | An Operation of CNCF; only approved versions are loaded |
-
-## Evaluation evidence
-
-**Proposed:** the result names the RuleSet and its version. For each Function it
-names the implementation, source, version and language, with the digest of an
-external definition.
-The [reason](#reasons) holds the selected row and the Facts used.
 
 ## Open
 

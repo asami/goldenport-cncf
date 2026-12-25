@@ -58,7 +58,7 @@ A decision table is not a rule kind. It is one form of a Function body, and the 
 - **External definitions.** Loading takes place outside the engine and adds a checked implementation. Evaluation receives resolved definitions and reads no file, database or configuration. A configured external table that does not work is an error; removing the setting restores the default. P114-04 decides whether functions follow the same rule.
 - **Evaluation by identifier.** A component such as `textus-fact-lens` requests evaluation of an approved RuleSet by identifier and version, with declared conditions kept apart from data Facts. The built-in engine is available at runtime without test wiring.
 - **Versions.** Loading selects an approved definition version, and a change of the active definition raises an Event. The result evidence names the implementation or table source and its version.
-- **Reasons.** Every Function returns a reason with its value, including a Constraint or Guideline that is false. As a proposal, one common form replaces RuleExplanation and holds references to the Facts used instead of their values.
+- **Value and result metadata.** Every evaluation gives a reason, including for a Constraint or Guideline that is false. A Function returns its value only; the reason belongs to the metadata of the evaluation result, which is separate from the Metadata of the rule definition. As a proposal, this result metadata replaces RuleExplanation, holds the status, and refers to the Facts used instead of copying their values.
 - **Guideline.** A Guideline reports a warning and never a violation.
 - **CML Rules.** A Rule written in CML becomes a RuleSet for the built-in engine. Mappings to Drools and Jena are studied in Phase 114.2 and are not produced here.
 

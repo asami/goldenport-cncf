@@ -43,7 +43,7 @@ Stage Status:
 - [ ] P114-04.j: The removals listed in the planning journal accepted or rejected one by one. No adapter, migration period or second set of types remains.
 - [ ] P114-04.k: Rule specified as Function and Metadata, including the result type allowed for each kind, and the result when the applicability condition is false or unknown.
 - [ ] P114-04.l: Reading of a missing optional attribute agreed between CCL and rule evaluation: a check error or an unknown result.
-- [ ] P114-04.m: Reason specified for every rule kind and body, for not matched and for unknown, with the rule for disclosing it and its Fact values.
+- [ ] P114-04.m: Result metadata specified apart from the value, including where unknown and not matched are held and how an external implementation gives its reason. Reason specified for every rule kind and body, for not matched and for unknown, with the rule for disclosing it and its Fact values.
 
 ### P114-05 — Functions
 
@@ -51,8 +51,8 @@ Stage Status:
 - [ ] P114-05.b: Generated Scala and the runtime evaluator return the same value or failure for one shared set of cases, including decimal rounding, absent values, and short-circuit `and` / `or`.
 - [ ] P114-05.c: One Function serves a Constraint in one rule and a Guideline in another. A result type that the kind does not allow is an error.
 - [ ] P114-05.d: When the applicability condition is false the Function is not called and the result is not matched. When it is unknown the result is unknown.
-- [ ] P114-05.e: Every result carries a reason that names what decided it and the Facts used. Generated Scala and the runtime evaluator give the same reason.
-- [ ] P114-05.f: The reason, traces and logs hold no Fact value. A user who cannot read every Fact used gets only the message, with no sign of a hidden premise.
+- [ ] P114-05.e: A Function returns its value only, and the metadata of every result carries a reason that names what decided it and the Facts used. Generated Scala and the runtime evaluator give the same reason.
+- [ ] P114-05.f: The result metadata, traces and logs hold no Fact value. A user who cannot read every Fact used gets only the message, with no sign of a hidden premise.
 
 ### P114-06 — Tables as Function bodies
 

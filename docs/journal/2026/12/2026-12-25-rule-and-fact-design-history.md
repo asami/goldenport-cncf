@@ -37,7 +37,9 @@ run; findings about the present code come from reading it.
    expression but not the condition that decided the result, and is held twice. One
    reason for each result was proposed instead. Copying Fact values into it was
    considered; references were proposed, because a value could reach a user without
-   permission.
+   permission. A Function was first to return a value and a reason together. The owner
+   asked to keep the value and the metadata apart, so a Function returns its value only
+   and the reason moved to the metadata of the evaluation result.
 
 ## Facts
 
