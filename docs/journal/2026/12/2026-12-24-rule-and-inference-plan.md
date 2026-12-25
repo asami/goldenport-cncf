@@ -58,6 +58,8 @@ Rule definition
   The Metadata holds the kind (Constraint, Guideline, Calculation or
   Derivation), target, applicability condition, validity period, priority,
   explanation, grounds and message. DecisionTable is no longer a rule kind.
+- A false Constraint or Guideline gives its reason, and the Functions of the other
+  kinds give a reason too (2026-12-25).
 - The standard rule model is the CML description of rules as objects. The
   Component manages it.
 - Rules are not in operation yet, so incompatible changes are acceptable. Do not
@@ -135,6 +137,8 @@ P114-04 answers these.
 | Result type for each kind | Boolean for Constraint and Guideline, any type for Calculation and Derivation. A Derivation Function returns a value, and the Metadata declares the target and attribute of the Fact | A Derivation Function returns Facts |
 | Applicability condition is unknown | Do not call the Function; the result is unknown. A Constraint also stops processing, with a separate reason | Treat it as not matched |
 | Optional attribute used without an existence check | CCL is unchanged. Rule evaluation, outside the expression, returns unknown when the attribute is missing | An error when the expression is checked |
+| Form of a reason | One form for every Function: a code, references to the Facts used and a description. The engine builds it for expressions and tables; an external implementation returns it | A separate form for each kind |
+| Fact values in a reason | References only. The caller looks up values, and shows details only to someone who can read every Fact used | Copy the values, which can reach users without permission or stay in logs |
 | Library that holds the model | CNCF; Cozy generates Scala that builds it | A library shared by Cozy and CNCF |
 | Authority for external expressions and tables | The configured file or database. CNCF records the version and digest it uses and holds no authoritative copy | — |
 | Approval of external definitions in a database | The database is authoritative, a CNCF Operation approves a version, and only approved versions are loaded | Treat the database content as approved and only record it |
@@ -164,6 +168,7 @@ is in the accepted Metadata and the other changes how a violation is handled.
 | RuleDefinition | Its untyped conditions and outputs are not evaluated |
 | RuleFamily | RuleKind replaces it, and DecisionTable is no longer a kind |
 | RuleSet descriptor of the Subsystem | The Component manages the model |
+| RuleExplanation and the result types for each kind | One result with one reason for each Rule. A violation is a Constraint result that is false |
 | Agenda and RuleActivation | The built-in evaluator never fills them |
 | InferenceEngine SPI | RuleEngine evaluation already includes derivation |
 | Report-only mode of Constraint | The kind decides: a Constraint stops and a Guideline warns. All violations are collected before stopping |

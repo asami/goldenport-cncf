@@ -32,6 +32,12 @@ run; findings about the present code come from reading it.
    Function already holds its checked body, so RuleProgram had no role left. Reading
    the source also showed that the built-in evaluator never fills Agenda and that
    RuleEngine evaluation already includes derivation.
+5. **Reasons.** The owner asked for the reason when a Constraint or Guideline is false,
+   and for the other kinds as well. The present explanation lists every Fact in the
+   expression but not the condition that decided the result, and is held twice. One
+   reason for each result was proposed instead. Copying Fact values into it was
+   considered; references were proposed, because a value could reach a user without
+   permission.
 
 ## Facts
 

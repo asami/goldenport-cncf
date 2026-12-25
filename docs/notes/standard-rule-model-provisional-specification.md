@@ -45,8 +45,10 @@ RuleSet             identifier, version, Rules
    └ RuleMetadata   kind, target, applicability condition, validity period,
                     explanation, grounds, message
 
-RuleEngine.evaluate(RuleSet, Facts) -> one result for each Rule
-  result = value | not matched | unknown (with the missing attributes)
+RuleEngine.evaluate(RuleSet, Facts) -> one RuleResult for each Rule
+RuleResult          Rule identifier, outcome, reason
+  outcome = value | not matched | unknown
+  reason  = code, references to the Facts used, description
 ```
 
 What changes the computed result belongs to the Function. What only changes how
@@ -57,8 +59,9 @@ The accepted Metadata also contains a rule priority. Removing it is proposed: it
 only orders processing, and has no effect on the result once all violations are
 collected and a derivation cannot overwrite. **The owner has not confirmed this.**
 
-RuleProgram, RuleDefinition, RuleFamily, Agenda, the Subsystem RuleSet descriptor
-and the separate InferenceEngine SPI are removed in this proposal. The planning
+RuleProgram, RuleDefinition, RuleFamily, RuleExplanation, the result types for each
+kind, Agenda, the Subsystem RuleSet descriptor and the separate InferenceEngine SPI are
+removed in this proposal. The planning
 journal gives the reason for each.
 
 ## Kinds and results
@@ -93,7 +96,7 @@ is unknown and no other row is selected. A row can state that it accepts unknown
 | --- | --- | --- |
 | True | Called | The Function result |
 | False | Not called | Not matched |
-| Unknown | Not called | Unknown, with the missing attributes |
+| Unknown | Not called | Unknown |
 
 - A conjunction is false as soon as one part is false, even if another is unknown.
 - The validity period is compared with a reference date given as a condition, not
@@ -101,6 +104,54 @@ is unknown and no other row is selected. A row can state that it accepts unknown
 - On unknown, a Constraint also stops processing, with a reason separate from a
   violation. A Guideline reports it and continues. A Calculation or Derivation
   produces neither a value nor a Fact.
+
+## Reasons
+
+**Decided:** a Constraint or Guideline that is false gives its reason. The Functions of
+the other kinds give a reason too.
+
+**Proposed:** every Function returns a value and a reason in one common form.
+
+| Part | Content |
+| --- | --- |
+| Code | What decided the result: the position of the condition, the selected row, or a code of the external implementation |
+| Facts used | Identifier, version and attribute of each Fact, without its value |
+| Description | A short text for developers and audit, without Fact values |
+
+| Body or outcome | Where the reason comes from |
+| --- | --- |
+| Expression | The engine builds it from the conditions that decided the result. A condition that was not evaluated is not included |
+| Table | The engine builds it from the selected row and the columns compared, or from the fact that no row matched |
+| External implementation | The implementation returns it |
+| Not matched | The applicability condition that was false |
+| Unknown | The missing or conflicting attributes |
+
+- Generated Scala and the runtime evaluator give the same reason as well as the same
+  value.
+- An expression that calls another Function uses only its value. Reasons are not nested.
+- A failure is a Consequence, not a result with a reason.
+- The text for users is the message in the Metadata.
+- The grounds of a derived Fact are the Rule, its version and the Facts used in the
+  reason. No second provenance structure is kept.
+
+Today RuleExplanation lists every Fact identifier in the expression with a fixed summary,
+so it does not tell which condition was false. The same explanation is also held twice, in
+the overall list and in the result for each kind. One result with one reason replaces both.
+
+### Disclosure of a reason
+
+**Proposed:** a copied value could reach a user without permission, or stay in a log. A
+reason therefore holds references only, in line with the present RuleProjection, which
+does not expose Fact values. The engine does not check permission.
+
+- The caller looks up a value in the immutable Facts that it passed to the engine.
+- A user sees only the message by default. A message embeds no Fact value.
+- The code, Facts and description are shown, with values, only to someone who can read
+  every Fact used. Otherwise the details are withheld without revealing that a hidden
+  premise exists.
+- Traces and logs keep the Rule identifier and the outcome only.
+- A value can be looked up later only while the referenced version is kept. An Operation
+  that must keep the values for audit stores them in a protected record.
 
 ## Facts
 
@@ -239,8 +290,8 @@ removing the setting restores the default.
 
 **Proposed:** the result names the RuleSet and its version. For each Function it
 names the implementation, source, version and language, with the digest of an
-external definition. For a table it also names the selected row. It also keeps the
-Fact identifiers, object versions and attributes used.
+external definition.
+The [reason](#reasons) holds the selected row and the Facts used.
 
 ## Open
 

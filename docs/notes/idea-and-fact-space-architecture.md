@@ -90,7 +90,8 @@ period can also start or end without any change, which needs a rebuild too.
   premises and definition versions. No second graph or Information model is added.
 - **Rule evaluation:** `textus-fact-lens` calls the RuleEngine SPI with a RuleSet
   identifier and version and declared conditions. A RuleEngine implementation does not
-  call back into the IdeaSpace SPI.
+  call back into the IdeaSpace SPI. The [reason](standard-rule-model-provisional-specification.md#reasons)
+  holds references to the Facts used, and `textus-fact-lens` decides who may see them.
 
 Unknown, refusal and failure are kept apart, without revealing that a hidden premise
 exists.
