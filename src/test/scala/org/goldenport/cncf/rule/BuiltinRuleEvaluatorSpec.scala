@@ -201,37 +201,6 @@ final class BuiltinRuleEvaluatorSpec extends AnyWordSpec with Matchers with Give
       _is_failure(invalidprogram) shouldBe true
       _is_failure(result) shouldBe true
     }
-
-    "plan matching production actions without firing them during evaluation" in {
-      Given("a production Rule whose predicate depends on a supplied Fact")
-      val ruleset = _ruleset(Vector(_rule("notify", RuleFamily.Production)))
-      val plan = RuleActionPlan.Recommendation(
-        RuleActionPlanId("recommend-review"),
-        RuleId("notify"),
-        "Review the exceptional order"
-      )
-      val program = _success(RuleProgram.createC(
-        ruleset,
-        productions = Vector(RuleProduction(
-          RuleId("notify"),
-          RuleExpression.Equal(_fact_value("exceptional"), _boolean(true)),
-          Vector(plan),
-          RuleExplanationTemplate("Planned exceptional-order review")
-        ))
-      ))
-
-      When("the built-in evaluator evaluates matching Facts")
-      val result = _success(BuiltinRuleEvaluator.evaluateC(
-        ruleset,
-        program,
-        _memory(_fact("exceptional", "exceptional", true))
-      ))
-
-      Then("evaluation returns the immutable plan and explanation without executing a runtime action")
-      result.actionPlans shouldBe Vector(plan)
-      result.explanations.map(_.kind) should contain(RuleExplanationKind.Planned)
-      result.workingMemory.facts.map(_.id.value) shouldBe Vector("exceptional")
-    }
   }
 
   private def _ruleset(rules: Vector[Rule]): RuleSet =

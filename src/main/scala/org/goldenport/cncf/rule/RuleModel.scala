@@ -44,14 +44,12 @@ enum RuleFamily {
   case Calculation
   case Derivation
   case DecisionTable
-  case Production
 
   def token: String = this match {
     case Constraint => "constraint"
     case Calculation => "calculation"
     case Derivation => "derivation"
     case DecisionTable => "decision-table"
-    case Production => "production"
   }
 }
 
@@ -62,8 +60,7 @@ object RuleFamily {
       case "calculation" => Consequence.success(RuleFamily.Calculation)
       case "derivation" => Consequence.success(RuleFamily.Derivation)
       case "decision-table" | "decision_table" | "decisiontable" => Consequence.success(RuleFamily.DecisionTable)
-      case "production" => Consequence.success(RuleFamily.Production)
-      case other => Consequence.argumentExpectedActualMismatch("Rule.family", "constraint|calculation|derivation|decision-table|production", other)
+      case other => Consequence.argumentExpectedActualMismatch("Rule.family", "constraint|calculation|derivation|decision-table", other)
     }
 }
 
@@ -232,7 +229,6 @@ enum RuleExplanationKind {
   case Calculated
   case Derived
   case ConstraintViolation
-  case Planned
 
   def token: String = this match {
     case Matched => "matched"
@@ -241,7 +237,6 @@ enum RuleExplanationKind {
     case Calculated => "calculated"
     case Derived => "derived"
     case ConstraintViolation => "constraint-violation"
-    case Planned => "planned"
   }
 }
 
@@ -328,8 +323,7 @@ final case class RuleEvaluationResult(
   calculations: Vector[RuleCalculationResult] = Vector.empty,
   decisionTables: Vector[RuleDecisionTableResult] = Vector.empty,
   constraintViolations: Vector[RuleConstraintViolation] = Vector.empty,
-  derivedFacts: Vector[Fact] = Vector.empty,
-  actionPlans: Vector[RuleActionPlan] = Vector.empty
+  derivedFacts: Vector[Fact] = Vector.empty
 ) {
   def normalized: RuleEvaluationResult = {
     val normalizedexplanations = explanations.map(_.normalized).sortBy { value =>
@@ -346,8 +340,7 @@ final case class RuleEvaluationResult(
       calculations = calculations.map(_.normalized).sortBy(value => (value.ruleId.value, value.name)),
       decisionTables = decisionTables.map(_.normalized).sortBy(value => (value.ruleId.value, value.tableId.value)),
       constraintViolations = constraintViolations.sortBy(value => (value.ruleId.value, value.code)),
-      derivedFacts = derivedFacts.map(_.normalized).sortBy(_.id.value),
-      actionPlans = actionPlans.sortBy(plan => (plan.ruleId.value, plan.id.value))
+      derivedFacts = derivedFacts.map(_.normalized).sortBy(_.id.value)
     )
   }
 }
