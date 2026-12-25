@@ -7431,15 +7431,19 @@ final class Http4sHttpServer(
       val physical = decoded.toOption.getOrElse(HttpRequest.fromPath(HttpRequest.GET, req.uri.path.renderString,
         query = _query_record(req), header = _disclosure_header_record(req),
         context = HttpContext(None, None, Some(req.uri.renderString))))
-      val confidentiality = (for {
+      val selected = (for {
         name <- error.component
         component <- _component(name)
         service <- error.service
         operation <- error.operation
         definition <- _protocol_operation_definition_for_route(component, service, operation)
-      } yield OperationConfidentiality.combined(component, definition.name, Some(definition))).getOrElse(Map.empty)
+      } yield component -> OperationConfidentiality.combined(component, definition.name, Some(definition)))
+      val confidentiality = selected.map(_._2).getOrElse(Map.empty)
+      val disclosure = selected.map { case (component, fields) =>
+        OperationConfidentiality.withEntities(component, fields)
+      }.getOrElse(confidentiality)
       val credentials = ConclusionDisclosure.credentials(Some(physical), confidentiality = confidentiality)
-      val record = error._envelope_record(ConclusionDisclosure.detail(physical), confidentiality, credentials)
+      val record = error._envelope_record(ConclusionDisclosure.detail(physical), disclosure, credentials)
       val yaml = _prefers_yaml(Some(req))
       val plain = _prefers_plain_text(Some(req)) && !yaml
       val body = if (yaml) RecordEncoder.yaml(record)
