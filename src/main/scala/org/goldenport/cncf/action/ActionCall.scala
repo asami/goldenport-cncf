@@ -94,6 +94,12 @@ abstract class ActionCall()
   def allFieldConfidentiality: Map[String, DataConfidentiality] =
     fieldConfidentiality ++ resultFieldConfidentiality
 
+  /** Includes the Entity attributes that the Operation can read, for a failure only. */
+  def disclosureConfidentiality: Map[String, DataConfidentiality] =
+    component
+      .map(OperationConfidentiality.withEntities(_, allFieldConfidentiality))
+      .getOrElse(allFieldConfidentiality)
+
   private def _declared_access =
     _declared_operation.flatMap(_.access)
 

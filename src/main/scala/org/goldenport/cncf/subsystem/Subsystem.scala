@@ -2193,8 +2193,11 @@ final class Subsystem(
           val confidentiality = selected.map { case (component, _, operation) =>
             OperationConfidentiality.combined(component, operation.name, Some(operation))
           }.getOrElse(Map.empty)
+          val disclosure = selected.map { case (component, _, _) =>
+            OperationConfidentiality.withEntities(component, confidentiality)
+          }.getOrElse(confidentiality)
           val credentials = ConclusionDisclosure.credentials(httprequest, Some(request), confidentiality)
-          val conclusion = ConclusionDisclosure.log(c, confidentiality, credentials)
+          val conclusion = ConclusionDisclosure.log(c, disclosure, credentials)
           val attributes = Record.data("status" -> c.status.webCode.code, "conclusion" -> conclusion) ++
             Record.dataOption(
               "component" -> selected.map(value => ConclusionDisclosure.sanitizeText(value._1.componentId.name, credentials)),
@@ -3048,6 +3051,9 @@ final class Subsystem(
     val confidentiality = route.map { case (component, _, operation) =>
       OperationConfidentiality.combined(component, operation.name, Some(operation))
     }.getOrElse(Map.empty)
+    val disclosure = route.map { case (component, _, _) =>
+      OperationConfidentiality.withEntities(component, confidentiality)
+    }.getOrElse(confidentiality)
     val credentials = ConclusionDisclosure.credentials(httprequest, request, confidentiality)
     val accept = httprequest.toVector.flatMap(_.header.fields).collect {
       case field if field.key.equalsIgnoreCase("Accept") => field.value.single
@@ -3055,7 +3061,7 @@ final class Subsystem(
     val yaml = accept.contains("application/yaml") || accept.contains("text/yaml") || accept.contains("application/x-yaml")
     val plain = accept.contains("text/plain") && !accept.contains("application/json") && !yaml
     if (plain) HttpFailureTransportMetadata.attach(
-      HttpResponse.text(_http_status(c), ConclusionDisclosure.message(c, credentials, confidentiality)), c)
+      HttpResponse.text(_http_status(c), ConclusionDisclosure.message(c, credentials, disclosure)), c)
     else {
       val mode = runtimeOperationSecurityPolicyC.toOption.map(_.operationMode)
         .getOrElse(org.goldenport.cncf.config.OperationMode.Production)
@@ -3063,7 +3069,7 @@ final class Subsystem(
         httprequest.map(_.method.name).getOrElse(""), mode,
         component = route.map(_._1.componentId.name), service = route.map(_._2.name), operation = route.map(_._3.name))
       val record = error._envelope_record(httprequest.map(ConclusionDisclosure.detail).getOrElse(ConclusionDisclosure.Detail.Standard),
-        confidentiality, credentials)
+        disclosure, credentials)
       val body = if (yaml) RecordEncoder.yaml(record) else RecordEncoder.json(record)
       HttpFailureTransportMetadata.markStructured(HttpResponse.Text(_http_status(c),
         ContentType(MimeType(if (yaml) "application/yaml" else "application/json"), Some(java.nio.charset.StandardCharsets.UTF_8)),

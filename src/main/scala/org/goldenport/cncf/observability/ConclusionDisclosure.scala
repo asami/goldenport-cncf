@@ -14,7 +14,8 @@ import org.goldenport.schema.DataConfidentiality
 
 /*
  * @since   Oct. 20, 2026
- * @version Oct. 20, 2026
+ *  version Oct. 20, 2026
+ * @version Dec. 25, 2026
  */
 /** Pure internal disclosure projection; neither amount nor transport metadata grants authority. */
 private[cncf] object ConclusionDisclosure {
@@ -67,19 +68,16 @@ private[cncf] object ConclusionDisclosure {
     }).getOrElse {
       if (conclusion.getException.nonEmpty) _redacted
       else {
-        var sensitive = false
-        val facets = conclusion.cause.descriptor.facets.map { facet =>
-          facet match {
-            case Descriptor.Facet.Parameter(_, name) => sensitive = DiagnosticPayloadSummary.isSensitiveKey(name, confidentiality)
-            case _ => ()
-          }
+        val facets = _associate(conclusion.cause, confidentiality).map { case (facet, sensitive) =>
           val projected = _record(facet.toRecord, false, confidentiality, secrets, 0, sensitive)
           facet match {
             case Descriptor.Facet.Value(_) => Descriptor.Facet.Value(projected.getAny("value").getOrElse(_redacted))
             case Descriptor.Facet.Expected(_) => Descriptor.Facet.Expected(projected.getAny("expected").getOrElse(_redacted))
             case Descriptor.Facet.Actual(_) => Descriptor.Facet.Actual(projected.getAny("actual").getOrElse(_redacted))
             case Descriptor.Facet.Limit(_) => Descriptor.Facet.Limit(projected.getAny("limit").getOrElse(_redacted))
-            case Descriptor.Facet.RecordData(record) => Descriptor.Facet.RecordData(_record(record, false, confidentiality, secrets, 0, false))
+            case Descriptor.Facet.RecordData(record) =>
+              if (sensitive) Descriptor.Facet.RecordData(Record.data("redaction" -> _redacted))
+              else Descriptor.Facet.RecordData(_record(record, false, confidentiality, secrets, 0, false))
             case Descriptor.Facet.Properties(properties) => Descriptor.Facet.Properties(properties.map { case (key, value) =>
               key -> (if (sensitive || DiagnosticPayloadSummary.isSensitiveKey(key, confidentiality)) _redacted else sanitizeText(value, secrets))
             })
@@ -133,7 +131,7 @@ private[cncf] object ConclusionDisclosure {
   private val _redacted = "[redacted]"
   private val _depth_marker = "[redacted:depth-limit]"
   private val _selection_names = Set("textus.output.conclusion", "cncf.output.conclusion")
-  private val _associated = Set("value", "expected", "actual", "input", "properties")
+  private val _associated = Set("value", "expected", "actual", "limit", "input", "properties", "record")
   private val _http_hidden = Set("exception", "exceptionlegacy", "classname", "stack", "stacktrace", "source",
     "origin", "environment", "endpoint", "database", "file", "calltree", "httpurl", "resource")
   private val _authorization = "(?i)\\b(Bearer|Basic)\\s+[^\\s\\\"',;<>]+".r
@@ -176,13 +174,7 @@ private[cncf] object ConclusionDisclosure {
     else {
       val cause = conclusion.cause
       val secrets = credentials ++ _facet_credentials(cause, confidentiality)
-      var sensitive = false
-      val facets = cause.descriptor.facets.map { facet =>
-        facet match {
-          case Descriptor.Facet.Parameter(_, name) =>
-            sensitive = DiagnosticPayloadSummary.isSensitiveKey(name, confidentiality)
-          case _ => ()
-        }
+      val facets = _associate(cause, confidentiality).map { case (facet, sensitive) =>
         val record = facet match {
           case Descriptor.Facet.Exception(exception) =>
             Record.data("exception" -> _exception(exception, logging, secrets)) ++
@@ -192,7 +184,11 @@ private[cncf] object ConclusionDisclosure {
               "message" -> _redacted, "stack-trace" -> _redacted) else _redacted))
           case other => other.toRecord
         }
-        _record(record, logging, confidentiality, secrets, 0, sensitive)
+        facet match {
+          // The members of a Parameter are its vocabulary, not a payload with declared attributes.
+          case _: Descriptor.Facet.Parameter => _record(record, logging, Map.empty, secrets, 0, false)
+          case _ => _record(record, logging, confidentiality, secrets, 0, sensitive)
+        }
       }
       val canonicalfields = (Record.dataOption("kind" -> cause.kind.map(_.name)).fields ++
         facets.flatMap(_.fields)).distinctBy(_.key)
@@ -309,16 +305,43 @@ private[cncf] object ConclusionDisclosure {
       case _ => Vector.empty
     }
 
-  private def _facet_credentials(cause: Cause, confidentiality: Map[String, DataConfidentiality]): Vector[String] = {
-    var sensitive = false
-    cause.descriptor.facets.flatMap { facet =>
+  // A facet that names a target governs the value facets after it. A new Parameter
+  // starts a new target; a FieldPath or a Key refines the current one.
+  private def _associate(cause: Cause,
+    confidentiality: Map[String, DataConfidentiality]): Vector[(Descriptor.Facet, Boolean)] = {
+    val facets = cause.descriptor.facets
+    val states = facets.scanLeft((false, false)) { case ((parameter, field), facet) =>
       facet match {
         case Descriptor.Facet.Parameter(_, name) =>
-          sensitive = DiagnosticPayloadSummary.isSensitiveKey(name, confidentiality)
-          Vector.empty
+          (DiagnosticPayloadSummary.isSensitiveKey(name, confidentiality), false)
+        case Descriptor.Facet.FieldPath(path) => (parameter, _is_sensitive_path(path, confidentiality))
+        case Descriptor.Facet.Key(key) => (parameter, _is_declared_path(key, confidentiality))
+        case _ => (parameter, field)
+      }
+    }
+    facets.zip(states.tail.map { case (parameter, field) => parameter || field })
+  }
+
+  // A declared attribute makes everything below it sensitive. The credential
+  // vocabulary applies to the member itself, since it also occurs in ordinary groups.
+  private def _is_sensitive_path(path: String, confidentiality: Map[String, DataConfidentiality]): Boolean =
+    _is_declared_path(path, confidentiality) ||
+      _path_segments(path).lastOption.exists(DiagnosticPayloadSummary.isSensitiveKey(_))
+
+  private def _is_declared_path(path: String, confidentiality: Map[String, DataConfidentiality]): Boolean =
+    _path_segments(path).exists(DiagnosticPayloadSummary.isDeclaredSensitive(_, confidentiality))
+
+  private def _path_segments(path: String): Vector[String] =
+    Option(path).getOrElse("").split("[./\\[\\]]").toVector.filter(segment =>
+      segment.nonEmpty && !segment.forall(_.isDigit))
+
+  private def _facet_credentials(cause: Cause, confidentiality: Map[String, DataConfidentiality]): Vector[String] = {
+    _associate(cause, confidentiality).flatMap { case (facet, sensitive) =>
+      facet match {
         case Descriptor.Facet.Value(value) if sensitive => _credential_strings(value, 0)
         case Descriptor.Facet.Expected(value) if sensitive => _credential_strings(value, 0)
         case Descriptor.Facet.Actual(value) if sensitive => _credential_strings(value, 0)
+        case Descriptor.Facet.Limit(value) if sensitive => _credential_strings(value, 0)
         case Descriptor.Facet.Input(_, value) if sensitive => value.toVector
         case Descriptor.Facet.Properties(value) if sensitive => value.values.toVector
         case _ => Vector.empty

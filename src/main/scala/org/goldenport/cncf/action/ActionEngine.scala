@@ -391,7 +391,7 @@ class ActionEngine(
           _log_backend("error", Some(call.action.name), "", None, Some(call)) // TODO
           val confidentiality = call.allFieldConfidentiality
           val credentials = ConclusionDisclosure.credentials(None, Some(call.request), confidentiality)
-          val message = "Action failed: " + RecordEncoder.json(ConclusionDisclosure.log(conclusion, confidentiality, credentials))
+          val message = "Action failed: " + RecordEncoder.json(ConclusionDisclosure.log(conclusion, call.disclosureConfidentiality, credentials))
           observe_error(message, None, call)
         } catch {
           case NonFatal(_) => ()

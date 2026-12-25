@@ -53,11 +53,20 @@ status metadata remains supported.
 
 One internal pure disclosure policy serves HTTP and logs. Amount, production,
 debug and client mode flags do not grant authority. Recursive projection reuses
-DiagnosticPayloadSummary's sensitive-key vocabulary and selected Operation
-confidentiality. It covers Records, Maps, sequences, arrays, previous history
-and sensitive Parameter facets' associated value/expected/actual/input/properties.
+DiagnosticPayloadSummary's sensitive-key vocabulary and the selected
+confidentiality. It covers Records, Maps, sequences, arrays and previous history.
 Ordinary numbers, paths, reasons, status, empty values and duplicate facets are
 preserved. Original Conclusions and Records are never mutated.
+
+The selected confidentiality joins the arguments and response of the Operation
+with the attributes of every Entity that its Component declares. When an
+attribute has several declarations, the strictest one applies. The literal
+credential values of a request use the Operation confidentiality only.
+
+A sensitive Parameter, FieldPath or Key facet covers the value, expected, actual,
+limit, input, properties and record facets that follow it, up to the next
+Parameter. A FieldPath is sensitive when any of its segments names a sensitive
+attribute. The name of a Parameter itself is preserved.
 
 Free text redacts labeled JSON, YAML and form credentials and Bearer/Basic
 spellings. Available physical authorization, cookies and sensitive parameters
