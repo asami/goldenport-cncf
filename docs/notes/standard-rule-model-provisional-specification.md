@@ -208,11 +208,16 @@ RuleOutcome decides the handling. Severity is not a core field of Observation: i
 the optional Assessment, which may record it.
 
 The [Consequence rules](https://github.com/asami/goldenport-core/blob/main/docs/rules/consequence.md)
-forbid a result type parallel to Consequence. Determination and RuleOutcome are values
-inside it: an operation always returns `Consequence[Determination[T]]`, never a bare
-Determination, and neither type represents a failure. Whether the rule gets a sentence that says so is an
-open question in the [goldenport-core plan](https://github.com/asami/goldenport-core/pull/1), which proposes the generic part as
-its Phase 5. The mapping for each rule outcome and the conversion to a failure stay here.
+forbid a result type parallel to Consequence. Determination and RuleOutcome are values that
+do not represent a failure, so they are not parallel to it.
+
+**Decided:** an operation normally returns `Consequence[Determination[T]]`. This is a
+recommendation, not a restriction, and a Determination can be used on its own. Rule
+evaluation always returns it inside Consequence, because an evaluation can fail.
+
+The [goldenport-core plan](https://github.com/asami/goldenport-core/pull/1) proposes the
+generic part as its Phase 5. The mapping for each rule outcome and the conversion to a
+failure stay here.
 
 ### Where the reason comes from
 
