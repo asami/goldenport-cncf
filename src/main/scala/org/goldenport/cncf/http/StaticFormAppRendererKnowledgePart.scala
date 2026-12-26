@@ -77,10 +77,10 @@ trait StaticFormAppRendererKnowledgePart {
           val counts = projection.counts
           val source = projection.sourceDiagnostics
           s"""<tr>
-             |  <td><a href="/web/system/admin/knowledge/${path}">${escape(displayname)}</a></td>
-             |  <td><span class="badge text-bg-secondary">${escape(status.state.label)}</span></td>
-             |  <td>${escape(source.sourceKind)}</td>
-             |  <td>${escape(source.providerStatus)}</td>
+             |  <td><a href="/web/system/admin/knowledge/${path}">${escape_html(displayname)}</a></td>
+             |  <td><span class="badge text-bg-secondary">${escape_html(status.state.label)}</span></td>
+             |  <td>${escape_html(source.sourceKind)}</td>
+             |  <td>${escape_html(source.providerStatus)}</td>
              |  <td>${counts.nodeCount}</td>
              |  <td>${counts.relationshipCount}</td>
              |  <td>${counts.frameCount}</td>
@@ -89,7 +89,7 @@ trait StaticFormAppRendererKnowledgePart {
              |  <td>${counts.provenanceCount}</td>
              |  <td>${counts.entityBindingCount}</td>
              |  <td>${counts.tagBindingCount}</td>
-             |  <td>${escape(status.error.getOrElse(""))}</td>
+             |  <td>${escape_html(status.error.getOrElse(""))}</td>
              |</tr>""".stripMargin
         }.mkString("\n")
     simple_page(
@@ -159,9 +159,9 @@ trait StaticFormAppRendererKnowledgePart {
       else
         nodepreview.map { node =>
           s"""<tr>
-             |  <td><a href="/web/system/admin/knowledge/${path}/nodes/${escape_path_segment(node.id.print)}"><code>${escape(node.id.print)}</code></a></td>
-             |  <td>${escape(node.category.print)}</td>
-             |  <td>${escape(node.presentation.defaultLabel.getOrElse(""))}</td>
+             |  <td><a href="/web/system/admin/knowledge/${path}/nodes/${escape_path_segment(node.id.print)}"><code>${escape_html(node.id.print)}</code></a></td>
+             |  <td>${escape_html(node.category.print)}</td>
+             |  <td>${escape_html(node.presentation.defaultLabel.getOrElse(""))}</td>
              |  <td>${node.identity.externalIdentifiers.size}</td>
              |</tr>""".stripMargin
         }.mkString("\n")
@@ -315,13 +315,13 @@ trait StaticFormAppRendererKnowledgePart {
     val target = knowledge_node_link(componentpath, relationship.targetNodeId)
     val semantictypes = relationship.semanticTypes.map(x => s"${x.system}:${x.name}").mkString(", ")
     s"""<tr>
-       |  <td><code>${escape(relationship.id.print)}</code></td>
-       |  <td>${escape(relationship.kind.print)}</td>
-       |  <td>${escape(relationship.rdfPredicate.map(_.print).getOrElse(""))}</td>
+       |  <td><code>${escape_html(relationship.id.print)}</code></td>
+       |  <td>${escape_html(relationship.kind.print)}</td>
+       |  <td>${escape_html(relationship.rdfPredicate.map(_.print).getOrElse(""))}</td>
        |  <td>${source}</td>
        |  <td>${target}</td>
-       |  <td>${escape(semantictypes)}</td>
-       |  <td>${escape(relationship.evidenceIds.map(_.print).mkString(", "))}</td>
+       |  <td>${escape_html(semantictypes)}</td>
+       |  <td>${escape_html(relationship.evidenceIds.map(_.print).mkString(", "))}</td>
        |</tr>""".stripMargin
   }
 
@@ -330,8 +330,8 @@ trait StaticFormAppRendererKnowledgePart {
     id: org.goldenport.cncf.knowledge.KnowledgeNodeId
   ): String =
     componentpath
-      .map(path => s"""<a href="/web/system/admin/knowledge/${path}/nodes/${escape_path_segment(id.print)}"><code>${escape(id.print)}</code></a>""")
-      .getOrElse(s"<code>${escape(id.print)}</code>")
+      .map(path => s"""<a href="/web/system/admin/knowledge/${path}/nodes/${escape_path_segment(id.print)}"><code>${escape_html(id.print)}</code></a>""")
+      .getOrElse(s"<code>${escape_html(id.print)}</code>")
 
   protected def knowledge_frame_table(
     frames: Vector[org.goldenport.cncf.knowledge.KnowledgeFrame]
@@ -356,14 +356,14 @@ trait StaticFormAppRendererKnowledgePart {
     else
       frames.sortBy(_.id.print).map { item =>
         s"""<tr>
-           |  <td><code>${escape(item.id.print)}</code></td>
-           |  <td>${escape(item.kind.print)}</td>
-           |  <td>${escape(item.origin.route.print)}</td>
-           |  <td>${escape(item.origin.provider.getOrElse(""))}</td>
-           |  <td>${escape(item.purpose.map(_.print).getOrElse(""))}</td>
-           |  <td>${escape(item.query.map(_.print).getOrElse(""))}</td>
-           |  <td>${escape(item.focusNodeIds.map(_.print).mkString(", "))}</td>
-           |  <td>${escape(item.factIds.map(_.print).mkString(", "))}</td>
+           |  <td><code>${escape_html(item.id.print)}</code></td>
+           |  <td>${escape_html(item.kind.print)}</td>
+           |  <td>${escape_html(item.origin.route.print)}</td>
+           |  <td>${escape_html(item.origin.provider.getOrElse(""))}</td>
+           |  <td>${escape_html(item.purpose.map(_.print).getOrElse(""))}</td>
+           |  <td>${escape_html(item.query.map(_.print).getOrElse(""))}</td>
+           |  <td>${escape_html(item.focusNodeIds.map(_.print).mkString(", "))}</td>
+           |  <td>${escape_html(item.factIds.map(_.print).mkString(", "))}</td>
            |</tr>""".stripMargin
       }.mkString("\n")
 
@@ -390,12 +390,12 @@ trait StaticFormAppRendererKnowledgePart {
     else
       facts.sortBy(_.id.print).map { item =>
         s"""<tr>
-           |  <td><code>${escape(item.id.print)}</code></td>
-           |  <td>${escape(item.kind.print)}</td>
-           |  <td>${escape(item.subjectNodeId.map(_.print).getOrElse(""))}</td>
-           |  <td>${escape(item.relationshipId.map(_.print).getOrElse(""))}</td>
-           |  <td>${escape(item.predicate.getOrElse(""))}</td>
-           |  <td>${escape(item.value.getOrElse(""))}</td>
+           |  <td><code>${escape_html(item.id.print)}</code></td>
+           |  <td>${escape_html(item.kind.print)}</td>
+           |  <td>${escape_html(item.subjectNodeId.map(_.print).getOrElse(""))}</td>
+           |  <td>${escape_html(item.relationshipId.map(_.print).getOrElse(""))}</td>
+           |  <td>${escape_html(item.predicate.getOrElse(""))}</td>
+           |  <td>${escape_html(item.value.getOrElse(""))}</td>
            |</tr>""".stripMargin
       }.mkString("\n")
 
@@ -493,7 +493,7 @@ trait StaticFormAppRendererKnowledgePart {
       admin_empty_state("No external identifiers.")
     else {
       val rows = ids.sortBy(_.key).map { id =>
-        s"""<tr><td>${escape(id.system)}</td><td>${escape(id.kind.getOrElse(""))}</td><td><code>${escape(id.value)}</code></td><td><code>${escape(id.key)}</code></td></tr>"""
+        s"""<tr><td>${escape_html(id.system)}</td><td>${escape_html(id.kind.getOrElse(""))}</td><td><code>${escape_html(id.value)}</code></td><td><code>${escape_html(id.key)}</code></td></tr>"""
       }.mkString("\n")
       s"""<div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0">
          |  <thead><tr><th>System</th><th>Kind</th><th>Value</th><th>Key</th></tr></thead>
@@ -509,11 +509,11 @@ trait StaticFormAppRendererKnowledgePart {
     else {
       val rows = evidence.sortBy(_.id.print).map { item =>
         s"""<tr>
-           |  <td><code>${escape(item.id.print)}</code></td>
-           |  <td>${escape(item.kind)}</td>
-           |  <td>${escape(item.source.kind)}</td>
-           |  <td><code>${escape(item.source.value)}</code></td>
-           |  <td>${escape(item.summary.getOrElse(""))}</td>
+           |  <td><code>${escape_html(item.id.print)}</code></td>
+           |  <td>${escape_html(item.kind)}</td>
+           |  <td>${escape_html(item.source.kind)}</td>
+           |  <td><code>${escape_html(item.source.value)}</code></td>
+           |  <td>${escape_html(item.summary.getOrElse(""))}</td>
            |</tr>""".stripMargin
       }.mkString("\n")
       s"""<div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0">
@@ -530,11 +530,11 @@ trait StaticFormAppRendererKnowledgePart {
     else {
       val rows = provenance.sortBy(_.id.print).map { item =>
         s"""<tr>
-           |  <td><code>${escape(item.id.print)}</code></td>
-           |  <td>${escape(item.origin)}</td>
-           |  <td>${escape(item.owner.getOrElse(""))}</td>
-           |  <td>${escape(item.generatedBy.getOrElse(""))}</td>
-           |  <td>${escape(item.confidence.map(_.toString).getOrElse(""))}</td>
+           |  <td><code>${escape_html(item.id.print)}</code></td>
+           |  <td>${escape_html(item.origin)}</td>
+           |  <td>${escape_html(item.owner.getOrElse(""))}</td>
+           |  <td>${escape_html(item.generatedBy.getOrElse(""))}</td>
+           |  <td>${escape_html(item.confidence.map(_.toString).getOrElse(""))}</td>
            |</tr>""".stripMargin
       }.mkString("\n")
       s"""<div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0">

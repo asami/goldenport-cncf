@@ -339,30 +339,30 @@ class ActionEngineObservabilitySeparationSpec
         def apply[A](fa: UnitOfWorkOp[A]): Consequence[A] =
           throw new UnsupportedOperationException("unitOfWorkInterpreter is not used in observability spec")
       },
-      commitaction = commit_action,
-      abortaction = abort_action,
-      disposeaction = dispose_action,
-      token = token
+      commitaction = commit_Action,
+      abortaction = abort_Action,
+      disposeaction = dispose_Action,
+      token = runtime_Token
     )
 
     def bind(uow: UnitOfWork): Unit =
       _unit_of_work = Some(uow)
 
-    protected def commit_action(unitofwork: UnitOfWork): Unit
-    protected def abort_action(unitofwork: UnitOfWork): Unit = ()
-    protected def dispose_action(unitofwork: UnitOfWork): Unit = ()
-    protected def token: String
+    protected def commit_Action(unitofwork: UnitOfWork): Unit
+    protected def abort_Action(unitofwork: UnitOfWork): Unit = ()
+    protected def dispose_Action(unitofwork: UnitOfWork): Unit = ()
+    protected def runtime_Token: String
   }
 
   private final class TestRuntimeContext extends RuntimeTestSupport {
-    override protected def commit_action(unitofwork: UnitOfWork): Unit = ()
-    override protected def token: String = "test-runtime-context"
+    override protected def commit_Action(unitofwork: UnitOfWork): Unit = ()
+    override protected def runtime_Token: String = "test-runtime-context"
   }
 
   private final class SuccessRuntimeContext(
     actionname: String
   ) extends RuntimeTestSupport {
-    override protected def commit_action(unitofwork: UnitOfWork): Unit = {
+    override protected def commit_Action(unitofwork: UnitOfWork): Unit = {
       val event = ActionEvent(
         ExecutionContextId.generate(),
         actionname,
@@ -373,26 +373,26 @@ class ActionEngineObservabilitySeparationSpec
       unitofwork.commit(Seq(event))
     }
 
-    override protected def token: String = s"test-runtime-context-${actionname}"
+    override protected def runtime_Token: String = s"test-runtime-context-${actionname}"
   }
 
   private final class FailingRuntimeContext extends RuntimeTestSupport {
-    override protected def commit_action(unitofwork: UnitOfWork): Unit =
+    override protected def commit_Action(unitofwork: UnitOfWork): Unit =
       throw new IllegalStateException("planned legacy commit failure")
 
-    override protected def abort_action(unitofwork: UnitOfWork): Unit =
+    override protected def abort_Action(unitofwork: UnitOfWork): Unit =
       throw new IllegalArgumentException("planned legacy abort failure")
 
-    override protected def token: String = "failing-runtime-context"
+    override protected def runtime_Token: String = "failing-runtime-context"
   }
 
   private final class DisposalFailingRuntimeContext extends RuntimeTestSupport {
-    override protected def commit_action(unitofwork: UnitOfWork): Unit = ()
+    override protected def commit_Action(unitofwork: UnitOfWork): Unit = ()
 
-    override protected def dispose_action(unitofwork: UnitOfWork): Unit =
+    override protected def dispose_Action(unitofwork: UnitOfWork): Unit =
       throw new IllegalStateException("planned runtime disposal failure")
 
-    override protected def token: String = "disposal-failing-runtime-context"
+    override protected def runtime_Token: String = "disposal-failing-runtime-context"
   }
 
   private def _test_observability_context(): ObservabilityContext =

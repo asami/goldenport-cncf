@@ -142,7 +142,7 @@ class ProcedureActionCallSpec
     protected final def http_post_direct(req: HttpRequest): HttpResponse =
       httpDriver.post(req.path.asString, None, Map.empty)
 
-    protected final def http_post_directC(req: HttpRequest): Consequence[HttpResponse] =
+    protected final def http_post_direct_c(req: HttpRequest): Consequence[HttpResponse] =
       Consequence.success(http_post_direct(req))
   }
 

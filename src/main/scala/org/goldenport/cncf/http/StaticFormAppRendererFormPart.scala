@@ -95,11 +95,11 @@ trait StaticFormAppRendererFormPart {
           val controls = operation_form_controls(context, values)
           val hiddencontext = hidden_form_context_inputs(values)
           val enctype = operation_form_enctype(context.webschema, context.imagebinding)
-          s"""<form method="post" action="${escape(action)}" class="${escape(css)}"${enctype} data-textus-widget="textus:operation-form" data-textus-form="${escape(selector)}">
+          s"""<form method="post" action="${escape_html(action)}" class="${escape_html(css)}"${enctype} data-textus-widget="textus:operation-form" data-textus-form="${escape_html(selector)}">
              |  <div data-textus-section="form-controls">${controls}</div>
              |  ${hiddencontext}
              |  <div class="d-flex flex-wrap gap-2 mt-3" data-textus-section="form-actions">
-             |    <button type="submit" class="${escape(attrs.getOrElse("button-class", "btn btn-primary"))}" data-textus-action="submit">${escape(submitlabel)}</button>
+             |    <button type="submit" class="${escape_html(attrs.getOrElse("button-class", "btn btn-primary"))}" data-textus-action="submit">${escape_html(submitlabel)}</button>
              |  </div>
              |</form>""".stripMargin
         }.getOrElse("")
@@ -145,7 +145,7 @@ trait StaticFormAppRendererFormPart {
           webdescriptor.isFormEnabled(operation_selector(component.name, service.name, operation.name))
         }.map { operation =>
           val path = s"/form/${componentpath}/${NamingConventions.toNormalizedSegment(service.name)}/${NamingConventions.toNormalizedSegment(operation.name)}"
-          s"""<a class="list-group-item list-group-item-action d-flex justify-content-between align-items-center" href="${escape(path)}"><span>${escape(operation.name)}</span><span class="badge text-bg-secondary">operation</span></a>"""
+          s"""<a class="list-group-item list-group-item-action d-flex justify-content-between align-items-center" href="${escape_html(path)}"><span>${escape_html(operation.name)}</span><span class="badge text-bg-secondary">operation</span></a>"""
         }.mkString("\n")
         val body =
           if (operations.isEmpty)
@@ -155,7 +155,7 @@ trait StaticFormAppRendererFormPart {
         s"""<div class="col-12 col-lg-6">
            |  <article class="card admin-card h-100">
            |    <div class="card-body">
-           |      <h2 class="card-title h5">${escape(service.name)}</h2>
+           |      <h2 class="card-title h5">${escape_html(service.name)}</h2>
            |      ${body}
            |    </div>
            |  </article>
@@ -166,7 +166,7 @@ trait StaticFormAppRendererFormPart {
         "Admin configuration" -> s"/web/${componentpath}/admin"
       ))
       Page(simple_page(
-        title = s"${escape(component.name)} Forms",
+        title = s"${escape_html(component.name)} Forms",
         subtitle = "HTML form operations",
         body =
           s"""${navigation}
@@ -208,13 +208,13 @@ trait StaticFormAppRendererFormPart {
         context.operationname
       )
       Page(simple_page(
-        title = s"${escape(context.component.name)}.${escape(context.servicename)}.${escape(context.operationname)}",
+        title = s"${escape_html(context.component.name)}.${escape_html(context.servicename)}.${escape_html(context.operationname)}",
         subtitle = "HTML form operation",
         body =
           s"""<article class="card admin-card" data-textus-page="static-form-operation" data-textus-section="operation-form"${ux_profile_attr(profile)}>
              |  <div class="card-body">
              |    <div data-textus-section="form-errors">${errorpanel}</div>
-             |    <form method="post" action="${escape(action)}"${enctype} data-textus-form="${escape(formselector)}">
+             |    <form method="post" action="${escape_html(action)}"${enctype} data-textus-form="${escape_html(formselector)}">
              |      <div class="row g-3">
              |        <div class="col-12" data-textus-section="form-controls">${controls}</div>
              |      </div>
@@ -582,12 +582,12 @@ trait StaticFormAppRendererFormPart {
     validation match {
       case Some(result) if !result.valid =>
         val errors =
-          result.errors.map(x => s"""<li${validation_summary_message_attrs(x, "error")}>${escape(x.message)}</li>""").mkString("\n")
+          result.errors.map(x => s"""<li${validation_summary_message_attrs(x, "error")}>${escape_html(x.message)}</li>""").mkString("\n")
         val warnings =
           if (result.warnings.isEmpty)
             ""
           else
-            s"""<p class="mb-1">Warnings</p><ul>${result.warnings.map(x => s"<li${validation_summary_message_attrs(x, "warning")}>${escape(x.message)}</li>").mkString("\n")}</ul>"""
+            s"""<p class="mb-1">Warnings</p><ul>${result.warnings.map(x => s"<li${validation_summary_message_attrs(x, "warning")}>${escape_html(x.message)}</li>").mkString("\n")}</ul>"""
         s"""<div class="alert alert-danger admin-feedback" role="alert" data-textus-validation-summary="form" data-textus-issue-scope="form">
            |  <p class="alert-heading fw-semibold mb-2">Validation failed.</p>
            |  <ul class="mb-0">${errors}</ul>
@@ -601,8 +601,8 @@ trait StaticFormAppRendererFormPart {
     message: FormValidationMessage,
     severity: String
   ): String = {
-    val field = message.field.map(x => s""" data-textus-validation-field="${escape(x)}"""").getOrElse("")
-    s""" data-textus-validation-message="${escape(severity)}" data-textus-validation-code="${escape(message.code)}" data-textus-issue-scope="form"$field"""
+    val field = message.field.map(x => s""" data-textus-validation-field="${escape_html(x)}"""").getOrElse("")
+    s""" data-textus-validation-message="${escape_html(severity)}" data-textus-validation-code="${escape_html(message.code)}" data-textus-issue-scope="form"$field"""
   }
 
   protected def operation_form_debug_panel(
@@ -711,7 +711,7 @@ trait StaticFormAppRendererFormPart {
 
   protected def hidden_form_context_inputs(values: Map[String, String]): String =
     hidden_form_context_values(values).map { case (key, value) =>
-      s"""<input type="hidden" name="${escape(key)}" value="${escape(value)}" data-textus-field="${escape(key)}">"""
+      s"""<input type="hidden" name="${escape_html(key)}" value="${escape_html(value)}" data-textus-field="${escape_html(key)}">"""
     }.mkString("\n")
 
   protected def hidden_form_context_query_suffix(values: Map[String, String]): String =
@@ -745,8 +745,8 @@ trait StaticFormAppRendererFormPart {
       val extratext = extras.toVector.sortBy(_._1).map { case (key, value) => s"${key}=${value}" }.mkString("\n")
       val extra =
         s"""<div class="mb-3">
-           |  <label class="form-label" for="${escape(fieldsid)}">Additional fields</label>
-           |  <textarea class="form-control" id="${escape(fieldsid)}" name="fields" rows="3">${escape(values.getOrElse("fields", extratext))}</textarea>
+           |  <label class="form-label" for="${escape_html(fieldsid)}">Additional fields</label>
+           |  <textarea class="form-control" id="${escape_html(fieldsid)}" name="fields" rows="3">${escape_html(values.getOrElse("fields", extratext))}</textarea>
            |  <div class="form-text">Use one name=value pair per line for extension fields.</div>
            |</div>""".stripMargin
       s"${controls}\n${extra}"
@@ -893,9 +893,9 @@ trait StaticFormAppRendererFormPart {
     help: String
   ): String =
     s"""<div class="mb-3">
-       |  <label class="form-label" for="${escape(fieldsid)}">Fields</label>
-       |  <textarea class="form-control" id="${escape(fieldsid)}" name="fields" rows="8" placeholder="${placeholder}">${escape(admin_new_fields_value(values))}</textarea>
-       |  <div class="form-text">${escape(help)}</div>
+       |  <label class="form-label" for="${escape_html(fieldsid)}">Fields</label>
+       |  <textarea class="form-control" id="${escape_html(fieldsid)}" name="fields" rows="8" placeholder="${placeholder}">${escape_html(admin_new_fields_value(values))}</textarea>
+       |  <div class="form-text">${escape_html(help)}</div>
        |</div>""".stripMargin
 
   protected def operation_form_controls(
@@ -960,12 +960,12 @@ trait StaticFormAppRendererFormPart {
         case "null" => "Set null"
         case other => humanize_field_name(other)
       }
-      s"""<button type="submit" class="btn btn-sm btn-outline-secondary" name="${escape(name)}__update_command" value="${escape(command)}" data-textus-action="update-${escape(command)}">${escape(label)}</button>"""
+      s"""<button type="submit" class="btn btn-sm btn-outline-secondary" name="${escape_html(name)}__update_command" value="${escape_html(command)}" data-textus-action="update-${escape_html(command)}">${escape_html(label)}</button>"""
     }.mkString("\n")
     if (buttons.isEmpty)
       ""
     else
-      s"""<div class="d-flex flex-wrap gap-2 mt-2" data-textus-widget="update-command" data-textus-field="${escape(name)}">
+      s"""<div class="d-flex flex-wrap gap-2 mt-2" data-textus-widget="update-command" data-textus-field="${escape_html(name)}">
          |  ${buttons}
          |</div>""".stripMargin
   }
@@ -984,7 +984,7 @@ trait StaticFormAppRendererFormPart {
   ): String = {
     val schemafields = context.webschema.fields.map(_.name).toSet
     val roles = if (binding.roles.nonEmpty) binding.roles else Vector("primary", "cover", "thumbnail", "gallery", "inline")
-    val options = roles.map(role => s"""<option value="${escape(role)}">""").mkString
+    val options = roles.map(role => s"""<option value="${escape_html(role)}">""").mkString
     val rows = (0 until 3).map { index =>
       val base = s"imageAttachments.${index}"
       val role =
@@ -1055,8 +1055,8 @@ trait StaticFormAppRendererFormPart {
         else if (sourcefields.contains(name)) s"${humanize_field_name(name)} Source id"
         else humanize_field_name(name)
       s"""<div class="col-md-4">
-         |  <label class="form-label" for="operationAssociation${escape(NamingConventions.toNormalizedSegment(name))}">${escape(label)}</label>
-         |  <input class="form-control" id="operationAssociation${escape(NamingConventions.toNormalizedSegment(name))}" name="${escape(name)}">
+         |  <label class="form-label" for="operationAssociation${escape_html(NamingConventions.toNormalizedSegment(name))}">${escape_html(label)}</label>
+         |  <input class="form-control" id="operationAssociation${escape_html(NamingConventions.toNormalizedSegment(name))}" name="${escape_html(name)}">
          |</div>""".stripMargin
     }.mkString("\n")
     if (rows.isEmpty)
@@ -1815,7 +1815,7 @@ trait StaticFormAppRendererFormPart {
     textusfieldselector: Boolean = false
   ): String = {
     val displaylabel = label.orElse(descriptor.flatMap(_.label)).getOrElse(name)
-    val fieldselector = if (textusfieldselector) s""" data-textus-field="${escape(name)}"""" else ""
+    val fieldselector = if (textusfieldselector) s""" data-textus-field="${escape_html(name)}"""" else ""
     val invalidclass = if (validationmessages.nonEmpty) " is-invalid" else ""
     val validationattr = validation_attribute_text(descriptor.map(_.validation).getOrElse(org.goldenport.schema.WebValidationHints.empty))
     val feedback =
@@ -1823,10 +1823,10 @@ trait StaticFormAppRendererFormPart {
         ""
       else {
         val codes = validationmessages.map(_.code).distinct.mkString(",")
-        s"""<div class="invalid-feedback" data-textus-validation-message="field" data-textus-validation-field="${escape(name)}" data-textus-validation-code="${escape(codes)}" data-textus-issue-scope="field">${escape(validationmessages.map(_.message).mkString(" "))}</div>"""
+        s"""<div class="invalid-feedback" data-textus-validation-message="field" data-textus-validation-field="${escape_html(name)}" data-textus-validation-code="${escape_html(codes)}" data-textus-issue-scope="field">${escape_html(validationmessages.map(_.message).mkString(" "))}</div>"""
       }
     if (descriptor.exists(_.hidden) || inputtype == "hidden") {
-      s"""<input type="hidden" id="${escape(id)}" name="${escape(name)}" value="${escape(value)}"${fieldselector}>"""
+      s"""<input type="hidden" id="${escape_html(id)}" name="${escape_html(name)}" value="${escape_html(value)}"${fieldselector}>"""
     } else if (inputtype == "select" || descriptor.exists(_.values.nonEmpty)) {
       val multiple = if (descriptor.exists(_.multiple)) " multiple" else ""
       val disabled = if (readonly) " disabled" else ""
@@ -1836,7 +1836,7 @@ trait StaticFormAppRendererFormPart {
         else Set(value)
       val emptyvalue =
         if (descriptor.exists(_.multiple) && !readonly)
-          s"""<input type="hidden" name="${escape(name)}" value="">"""
+          s"""<input type="hidden" name="${escape_html(name)}" value="">"""
         else
           ""
       val placeholderoption =
@@ -1846,58 +1846,58 @@ trait StaticFormAppRendererFormPart {
           .filter(_ => required.trim.isEmpty && !values.contains(""))
           .map { label =>
             val selected = if (value.isEmpty) " selected" else ""
-            s"""<option value=""${selected}>${escape(label)}</option>"""
+            s"""<option value=""${selected}>${escape_html(label)}</option>"""
           }
           .toVector
       val options = (placeholderoption ++ values.map { candidate =>
         val selected = if (selectedvalues.contains(candidate)) " selected" else ""
-        s"""<option value="${escape(candidate)}"${selected}>${escape(candidate)}</option>"""
+        s"""<option value="${escape_html(candidate)}"${selected}>${escape_html(candidate)}</option>"""
       }).mkString("\n")
       s"""<div class="mb-3"${fieldselector}>
-         |  <label class="form-label" for="${escape(id)}">${escape(displaylabel)}</label>
+         |  <label class="form-label" for="${escape_html(id)}">${escape_html(displaylabel)}</label>
          |  ${emptyvalue}
-         |  <select class="form-select${invalidclass}" id="${escape(id)}" name="${escape(name)}"${required}${multiple}${disabled}${validationattr}>
+         |  <select class="form-select${invalidclass}" id="${escape_html(id)}" name="${escape_html(name)}"${required}${multiple}${disabled}${validationattr}>
          |    ${options}
          |  </select>
          |  ${feedback}
-         |  <div class="form-text">${escape(help)}</div>
+         |  <div class="form-text">${escape_html(help)}</div>
          |</div>""".stripMargin
     } else if (inputtype == "checkbox") {
       val checked =
         if (Set("true", "on", "1", "yes").contains(value.toLowerCase)) " checked" else ""
       val disabled = if (readonly) " disabled" else ""
       s"""<div class="mb-3 form-check"${fieldselector}>
-         |  <input type="hidden" name="${escape(name)}" value="false">
-         |  <input class="form-check-input${invalidclass}" id="${escape(id)}" name="${escape(name)}" type="checkbox" value="true"${checked}${required}${disabled}${validationattr}>
-         |  <label class="form-check-label" for="${escape(id)}">${escape(displaylabel)}</label>
+         |  <input type="hidden" name="${escape_html(name)}" value="false">
+         |  <input class="form-check-input${invalidclass}" id="${escape_html(id)}" name="${escape_html(name)}" type="checkbox" value="true"${checked}${required}${disabled}${validationattr}>
+         |  <label class="form-check-label" for="${escape_html(id)}">${escape_html(displaylabel)}</label>
          |  ${feedback}
-         |  <div class="form-text">${escape(help)}</div>
+         |  <div class="form-text">${escape_html(help)}</div>
          |</div>""".stripMargin
     } else if (inputtype == "textarea" || is_record_control_type(inputtype)) {
       val readonlyattr = if (readonly) " readonly" else ""
-      val placeholderattr = placeholder.map(x => s""" placeholder="${escape(x)}"""").getOrElse("")
+      val placeholderattr = placeholder.map(x => s""" placeholder="${escape_html(x)}"""").getOrElse("")
       s"""<div class="mb-3"${fieldselector}>
-         |  <label class="form-label" for="${escape(id)}">${escape(displaylabel)}</label>
-         |  <textarea class="form-control${invalidclass}" id="${escape(id)}" name="${escape(name)}" rows="5"${required}${readonlyattr}${placeholderattr}${validationattr}>${escape(value)}</textarea>
+         |  <label class="form-label" for="${escape_html(id)}">${escape_html(displaylabel)}</label>
+         |  <textarea class="form-control${invalidclass}" id="${escape_html(id)}" name="${escape_html(name)}" rows="5"${required}${readonlyattr}${placeholderattr}${validationattr}>${escape_html(value)}</textarea>
          |  ${feedback}
-         |  <div class="form-text">${escape(help)}</div>
+         |  <div class="form-text">${escape_html(help)}</div>
          |</div>""".stripMargin
     } else if (inputtype == "file") {
       val disabled = if (readonly) " disabled" else ""
       s"""<div class="mb-3"${fieldselector}>
-         |  <label class="form-label" for="${escape(id)}">${escape(displaylabel)}</label>
-         |  <input class="form-control${invalidclass}" id="${escape(id)}" name="${escape(name)}" type="file"${required}${disabled}${validationattr}>
+         |  <label class="form-label" for="${escape_html(id)}">${escape_html(displaylabel)}</label>
+         |  <input class="form-control${invalidclass}" id="${escape_html(id)}" name="${escape_html(name)}" type="file"${required}${disabled}${validationattr}>
          |  ${feedback}
-         |  <div class="form-text">${escape(help)}</div>
+         |  <div class="form-text">${escape_html(help)}</div>
          |</div>""".stripMargin
     } else {
       val readonlyattr = if (readonly) " readonly" else ""
-      val placeholderattr = placeholder.map(x => s""" placeholder="${escape(x)}"""").getOrElse("")
+      val placeholderattr = placeholder.map(x => s""" placeholder="${escape_html(x)}"""").getOrElse("")
       s"""<div class="mb-3"${fieldselector}>
-         |  <label class="form-label" for="${escape(id)}">${escape(displaylabel)}</label>
-         |  <input class="form-control${invalidclass}" id="${escape(id)}" name="${escape(name)}" type="${escape(inputtype)}" value="${escape(value)}"${required}${readonlyattr}${placeholderattr}${validationattr}>
+         |  <label class="form-label" for="${escape_html(id)}">${escape_html(displaylabel)}</label>
+         |  <input class="form-control${invalidclass}" id="${escape_html(id)}" name="${escape_html(name)}" type="${escape_html(inputtype)}" value="${escape_html(value)}"${required}${readonlyattr}${placeholderattr}${validationattr}>
          |  ${feedback}
-         |  <div class="form-text">${escape(help)}</div>
+         |  <div class="form-text">${escape_html(help)}</div>
          |</div>""".stripMargin
     }
   }
@@ -1916,7 +1916,7 @@ trait StaticFormAppRendererFormPart {
     if (attrs.isEmpty)
       ""
     else
-      attrs.map { case (key, value) => s""" ${key}="${escape(value)}"""" }.mkString
+      attrs.map { case (key, value) => s""" ${key}="${escape_html(value)}"""" }.mkString
   }
 
   protected def operation_parameter_help(
@@ -1938,7 +1938,7 @@ trait StaticFormAppRendererFormPart {
   ): String = {
     val initialfields = form_initial_fields(values)
     s"""<div class="mb-3" data-textus-field="fields">
-       |  <label class="form-label" for="formFields">${escape(label)}</label>
+       |  <label class="form-label" for="formFields">${escape_html(label)}</label>
        |  <textarea class="form-control" id="formFields" name="fields" rows="${rows}" placeholder="name=value&#10;keyword=sample">${initialfields}</textarea>
        |  <div class="form-text">Use one name=value pair per line. Query-style values are also accepted.</div>
        |</div>""".stripMargin

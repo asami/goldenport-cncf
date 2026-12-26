@@ -28,6 +28,10 @@ import org.goldenport.schema.DataType
  * @author  ASAMI, Tomoharu
  */
 trait OperationDsl {
+  protected def dsl_default_service_name: String = dslDefaultServiceName
+  protected def dsl_Domain: String = dslDomain
+
+  // Preserve the existing defaults and subclass entry points.
   protected def dslDefaultServiceName: String = "default"
   protected def dslDomain: String = "default"
 
@@ -39,7 +43,7 @@ trait OperationDsl {
     handler: Request => Consequence[OperationResponse]
   ): spec.OperationDefinition = {
     val op = new OperationDsl.RequestOperationDefinition(domain, service, name, handler)
-    register_operation(domain, service, op)
+    register_Operation(domain, service, op)
     op
   }
 
@@ -49,7 +53,7 @@ trait OperationDsl {
   )(
     handler: Request => Consequence[OperationResponse]
   ): spec.OperationDefinition = {
-    define_operation(dslDomain, service, name)(handler)
+    define_operation(dsl_Domain, service, name)(handler)
   }
 
   // Retain both entry points for existing DSL components.
@@ -68,6 +72,13 @@ trait OperationDsl {
     handler: Request => Consequence[OperationResponse]
   ): spec.OperationDefinition = define_operation(service, name)(handler)
 
+  protected def register_Operation(
+    domain: String,
+    service: String,
+    op: spec.OperationDefinition
+  ): Unit = register_operation(domain, service, op)
+
+  // Retain the hook overridden by existing DSL components.
   protected def register_operation(
     domain: String,
     service: String,

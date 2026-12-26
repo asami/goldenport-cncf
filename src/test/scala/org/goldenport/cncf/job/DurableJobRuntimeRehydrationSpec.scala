@@ -56,7 +56,7 @@ final class DurableJobRuntimeRehydrationSpec
         val port = _port(Map(
           jobid -> Consequence.success(_runtime(jobid, new CountingTask(runs), fixture.context))
         ))
-        val enginefixture = createManualJobEngine(initialTime = _instant)
+        val enginefixture = create_manual_job_engine(initialTime = _instant)
         val evidence = JobDurableLifetimeRecoveryFixtures.bind(enginefixture.engine, fixture.store,
           snapshot.record, fixture.context)
 
@@ -114,7 +114,7 @@ final class DurableJobRuntimeRehydrationSpec
         val port = _port(Map(
           jobid -> Consequence.success(_runtime(jobid, new CountingTask(runs), fixture.context))
         ))
-        val enginefixture = createManualJobEngine(initialTime = _instant)
+        val enginefixture = create_manual_job_engine(initialTime = _instant)
         val evidence = JobDurableLifetimeRecoveryFixtures.bind(enginefixture.engine, fixture.store,
           snapshot.record, fixture.context)
 
@@ -209,7 +209,7 @@ final class DurableJobRuntimeRehydrationSpec
           )),
           malformed -> Consequence.success(null.asInstanceOf[DurableJobRuntimeRehydration])
         ))
-        val enginefixture = createManualJobEngine(initialTime = _instant)
+        val enginefixture = create_manual_job_engine(initialTime = _instant)
 
         When("runtime recovery consumes the explicit source")
         val report = _success(

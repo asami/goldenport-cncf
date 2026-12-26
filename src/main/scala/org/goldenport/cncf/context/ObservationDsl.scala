@@ -10,6 +10,9 @@ import org.goldenport.record.Record
  */
 trait ObservationDsl {
   protected def observability_Context: ObservabilityContext
+  protected def scope_Context: Option[ScopeContext] = scope_context
+
+  // Preserve the existing override for scoped observations.
   protected def scope_context: Option[ScopeContext] = None
 
   def observe_infoC(
@@ -43,7 +46,7 @@ trait ObservationDsl {
     message: String,
     attributes: Record
   ): Consequence[Unit] = {
-    scope_context match {
+    scope_Context match {
       case Some(sc) =>
         level match {
           case "error" =>

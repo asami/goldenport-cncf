@@ -24,15 +24,15 @@ final class JobQueryReadModelSpec
   "Job query read model" should {
     "return sync-equivalent result payload by JobId" in {
       Given("a command task submitted as a persistent job")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val action = _success_action("createPerson", "ok-1")
       val task = ActionTask(ActionId.generate(), action, ActionEngine.create(), None)
       val ctx = ExecutionContext.test()
 
       When("job completes")
       val jobid = _jobid(engine.submit(List(task), ctx))
-      val result = awaitResult(engine, jobid)
-      val read = awaitQuery(engine, jobid)
+      val result = await_result(engine, jobid)
+      val read = await_query(engine, jobid)
 
       Then("read model and getResponse expose the same OperationResponse shape")
       result shouldBe a[Some[_]]
@@ -44,11 +44,11 @@ final class JobQueryReadModelSpec
 
     "project deterministic task/timeline order with pagination" in {
       Given("a job with two sequential tasks")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val task1 = ActionTask(ActionId.generate(), _success_action("first", "1"), ActionEngine.create(), None)
       val task2 = ActionTask(ActionId.generate(), _success_action("second", "2"), ActionEngine.create(), None)
       val jobid = _jobid(engine.submit(List(task1, task2), ExecutionContext.test()))
-      val _ = awaitResult(engine, jobid)
+      val _ = await_result(engine, jobid)
 
       When("querying tasks/timeline with same pagination twice")
       val p1a = engine.queryTasks(jobid, offset = 0, limit = 1).get
@@ -65,7 +65,7 @@ final class JobQueryReadModelSpec
 
     "expose persistent vs ephemeral origin explicitly" in {
       Given("one persistent job and one ephemeral job")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val persistentId = _jobid(engine.submit(
         List(ActionTask(ActionId.generate(), _success_action("persist", "ok"), ActionEngine.create(), None)),
         ExecutionContext.test()
@@ -76,8 +76,8 @@ final class JobQueryReadModelSpec
         JobSubmitOption(persistence = JobPersistencePolicy.Ephemeral)
       ))
 
-      val _ = awaitResult(engine, persistentId)
-      val _ = awaitResult(engine, ephemeralId)
+      val _ = await_result(engine, persistentId)
+      val _ = await_result(engine, ephemeralId)
 
       When("querying read models")
       val persistentRead = engine.query(persistentId).get
@@ -92,7 +92,7 @@ final class JobQueryReadModelSpec
 
     "include task structure and debug/trace baseline fields" in {
       Given("a job with explicit submit debug metadata")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val action = _success_action("debugAction", "done")
       val task = ActionTask(ActionId.generate(), action, ActionEngine.create(), None)
       val option = JobSubmitOption(
@@ -102,7 +102,7 @@ final class JobQueryReadModelSpec
         executionNotes = Vector("note-1")
       )
       val jobid = _jobid(engine.submit(List(task), ExecutionContext.test(), option))
-      val _ = awaitResult(engine, jobid)
+      val _ = await_result(engine, jobid)
 
       When("querying read model")
       val read = engine.query(jobid).get
@@ -121,11 +121,11 @@ final class JobQueryReadModelSpec
 
     "record Task transaction metadata for managed Action execution" in {
       Given("a managed Action task")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val action = _success_action("taskBoundary", "done")
       val task = ActionTask(ActionId.generate(), action, ActionEngine.create(), None)
       val jobid = _jobid(engine.submit(List(task), ExecutionContext.test()))
-      val _ = awaitResult(engine, jobid)
+      val _ = await_result(engine, jobid)
 
       When("querying the task read model")
       val read = engine.query(jobid).get
@@ -140,14 +140,14 @@ final class JobQueryReadModelSpec
 
     "run explicit compensation tasks for previously committed Tasks on failure" in {
       Given("a two-task job where the first task declares explicit compensation")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val compensator = _success_task("compensate-first")
       val first = _success_task("first", compensation = Some(compensator), compensationRef = Some("fixture.compensate-first"))
       val second = _failed_task("second")
 
       When("the second task fails")
       val jobid = _jobid(engine.submit(List(first, second), ExecutionContext.test(), JobSubmitOption(runMode = JobRunMode.Sync)))
-      val _ = awaitResult(engine, jobid)
+      val _ = await_result(engine, jobid)
       val read = engine.query(jobid).get
 
       Then("a compensation task is recorded in the Task Execution Tree")
@@ -162,13 +162,13 @@ final class JobQueryReadModelSpec
 
     "mark recovery-required when a committed Task has no compensation" in {
       Given("a two-task job where the first task has no compensation")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val first = _success_task("first-no-comp")
       val second = _failed_task("second-no-comp")
 
       When("the second task fails")
       val jobid = _jobid(engine.submit(List(first, second), ExecutionContext.test(), JobSubmitOption(runMode = JobRunMode.Sync)))
-      val _ = awaitResult(engine, jobid)
+      val _ = await_result(engine, jobid)
       val read = engine.query(jobid).get
 
       Then("the committed task and Job carry recovery-required diagnostics")
@@ -182,11 +182,11 @@ final class JobQueryReadModelSpec
 
     "run compensation when a same-job continuation Task fails" in {
       Given("a base job with a committed compensatable Task")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val compensator = _success_task("compensate-root")
       val root = _success_task("root", compensation = Some(compensator), compensationRef = Some("fixture.compensate-root"))
       val jobid = _jobid(engine.submit(List(root), ExecutionContext.test(), JobSubmitOption(runMode = JobRunMode.Sync)))
-      val _ = awaitResult(engine, jobid)
+      val _ = await_result(engine, jobid)
 
       When("a same-job continuation fails")
       val failed = _failed_task("event-continuation")
@@ -202,7 +202,7 @@ final class JobQueryReadModelSpec
 
     "expose scheduled start time for delayed job submission" in {
       Given("a delayed async job submission")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val scheduledAt = Instant.now().plusMillis(120L)
       val task = ActionTask(ActionId.generate(), _success_action("delayedRead", "done"), ActionEngine.create(), None)
       val jobid = _jobid(engine.submit(
@@ -216,12 +216,12 @@ final class JobQueryReadModelSpec
 
       Then("the scheduled start time is projected explicitly")
       read.scheduledStartAt shouldBe Some(scheduledAt)
-      awaitResult(engine, jobid)
+      await_result(engine, jobid)
     }
 
     "expose event-triggered lineage explicitly in the read model" in {
       Given("an async job submitted from event reception metadata")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val parentJobId = JobId.generate().print
       val task = ActionTask(ActionId.generate(), _success_action("dispatch", "done"), ActionEngine.create(), None)
       val option = JobSubmitOption(
@@ -250,7 +250,7 @@ final class JobQueryReadModelSpec
 
       When("querying the completed job")
       val jobid = _jobid(engine.submit(List(task), ExecutionContext.test(), option))
-      val _ = awaitResult(engine, jobid)
+      val _ = await_result(engine, jobid)
       val read = engine.query(jobid).get
 
       Then("lineage fields are materialized as structured metadata")
@@ -271,7 +271,7 @@ final class JobQueryReadModelSpec
 
     "project retryable async failure disposition for failed child jobs" in {
       Given("an event-triggered async child job with retry policy")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val task = _failed_task("dispatchRetry")
       val option = JobSubmitOption(
         persistence = JobPersistencePolicy.Ephemeral,
@@ -285,7 +285,7 @@ final class JobQueryReadModelSpec
 
       When("the job fails")
       val jobid = _jobid(engine.submit(List(task), ExecutionContext.test(), option))
-      val _ = awaitResult(engine, jobid)
+      val _ = await_result(engine, jobid)
       val read = engine.query(jobid).get
 
       Then("the read model classifies it as retryable")
@@ -295,7 +295,7 @@ final class JobQueryReadModelSpec
 
     "project terminal async failure disposition for failed child jobs" in {
       Given("an event-triggered async child job with fail policy")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val task = _failed_task("dispatchFail")
       val option = JobSubmitOption(
         persistence = JobPersistencePolicy.Ephemeral,
@@ -309,7 +309,7 @@ final class JobQueryReadModelSpec
 
       When("the job fails")
       val jobid = _jobid(engine.submit(List(task), ExecutionContext.test(), option))
-      val _ = awaitResult(engine, jobid)
+      val _ = await_result(engine, jobid)
       val read = engine.query(jobid).get
 
       Then("the read model classifies it as terminal")
@@ -319,10 +319,10 @@ final class JobQueryReadModelSpec
 
     "enforce policy visibility on query surfaces" in {
       Given("a completed job")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val task = ActionTask(ActionId.generate(), _success_action("visible", "ok"), ActionEngine.create(), None)
       val jobid = _jobid(engine.submit(List(task), ExecutionContext.test()))
-      val _ = awaitResult(engine, jobid)
+      val _ = await_result(engine, jobid)
 
       When("queryVisible is called as the submitting user")
       val ownerAllowed = {

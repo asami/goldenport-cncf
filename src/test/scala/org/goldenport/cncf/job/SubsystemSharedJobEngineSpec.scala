@@ -193,13 +193,13 @@ final class SubsystemSharedJobEngineSpec
           JobSubmitOption(runMode = JobRunMode.Async, requestSummary = Some("shared-job-engine"))
         ).toOption.get
 
-        entered.await(DefaultAwaitTimeoutMillis, TimeUnit.MILLISECONDS) shouldBe true
+        entered.await(default_await_timeout_millis, TimeUnit.MILLISECONDS) shouldBe true
         try {
           jobcontrol.logic.controlJob(jobid, JobControlRequest(JobControlCommand.Cancel))(using controlctx).TAKE
           release.countDown()
 
           Then("the shared JobEngine records the cancellation after the admitted task settles")
-          awaitStatus(jobcontrol.jobEngine, jobid, Set(JobStatus.Cancelled)) shouldBe Some(JobStatus.Cancelled)
+          await_status(jobcontrol.jobEngine, jobid, Set(JobStatus.Cancelled)) shouldBe Some(JobStatus.Cancelled)
         } finally {
           release.countDown()
         }
@@ -222,7 +222,7 @@ final class SubsystemSharedJobEngineSpec
           JobSubmitOption(runMode = JobRunMode.Async, requestSummary = Some("subsystem-execute-job-control"))
         ).toOption.get
 
-        entered.await(DefaultAwaitTimeoutMillis, TimeUnit.MILLISECONDS) shouldBe true
+        entered.await(default_await_timeout_millis, TimeUnit.MILLISECONDS) shouldBe true
 
         When("the job-control suspend operation is executed")
         val request = Request.of(
@@ -240,7 +240,7 @@ final class SubsystemSharedJobEngineSpec
 
           Then("the shared JobEngine records the suspended state before the task may settle")
           result shouldBe a[Consequence.Success[_]]
-          awaitStatus(jobcontrol.jobEngine, jobid, Set(JobStatus.Suspended)) shouldBe Some(JobStatus.Suspended)
+          await_status(jobcontrol.jobEngine, jobid, Set(JobStatus.Suspended)) shouldBe Some(JobStatus.Suspended)
         } finally {
           release.countDown()
         }

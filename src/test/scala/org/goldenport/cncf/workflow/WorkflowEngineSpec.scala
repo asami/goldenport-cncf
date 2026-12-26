@@ -247,7 +247,7 @@ final class WorkflowEngineSpec
         trace.toVector shouldBe Vector("workflow.advanceOrderLow")
 
         And("equal-priority ambiguity is rejected during bootstrap")
-        withWorkflowSubsystem("workflow-ambiguous") { subsystem =>
+        with_workflow_subsystem("workflow-ambiguous") { subsystem =>
           val component = _component(
             subsystem = subsystem,
             definitions = Vector(
@@ -546,7 +546,7 @@ final class WorkflowEngineSpec
     trace: ArrayBuffer[String],
     entities: Vector[SalesOrder]
   )(body: Fixture => A): A =
-    withWorkflowSubsystem(s"workflow-spec-${_seed.incrementAndGet()}") { subsystem =>
+    with_workflow_subsystem(s"workflow-spec-${_seed.incrementAndGet()}") { subsystem =>
       val component = _component(subsystem, workflowdefinitions, trace, entities)
       val factory = new ComponentFactory()
       val bootstrapped = factory.bootstrap(component)
@@ -634,7 +634,7 @@ final class WorkflowEngineSpec
     fixture: Fixture,
     jobid: org.goldenport.cncf.job.JobId
   ): Unit = {
-    awaitCondition {
+    await_condition {
       fixture.subsystem.jobEngine.query(jobid).exists { m =>
         m.status != JobStatus.Submitted && m.status != JobStatus.Running
       }

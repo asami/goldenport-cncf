@@ -27,7 +27,7 @@ final class JobManagementQuerySpec
   "E1 Job management query" must _e1 {
     "traverse an authorized snapshot deterministically by page" in {
       Given("three completed persistent jobs")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val ctx = ExecutionContext.test()
       val ids = Vector("one", "two", "three").map(_submit(engine, _, ctx))
 
@@ -47,7 +47,7 @@ final class JobManagementQuerySpec
 
     "refuse a continuation used with different filters" in {
       Given("two completed successful jobs with a continuation")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val ctx = ExecutionContext.test()
       val _ = _submit(engine, "filter-one", ctx)
       val _ = _submit(engine, "filter-two", ctx)
@@ -64,7 +64,7 @@ final class JobManagementQuerySpec
 
     "expire a continuation when the authorized source changes" in {
       Given("a first page over two completed persistent jobs")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val ctx = ExecutionContext.test()
       val _ = _submit(engine, "before-one", ctx)
       val _ = _submit(engine, "before-two", ctx)
@@ -86,7 +86,7 @@ final class JobManagementQuerySpec
 
     "isolate subjects without count or cursor leakage" in {
       Given("one completed job for each distinct subject")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val user = ExecutionContext.test(SecurityContext.Privilege.User)
       val anonymous = ExecutionContext.test(SecurityContext.Privilege.Anonymous)
       val userid = _submit(engine, "user", user)
@@ -104,7 +104,7 @@ final class JobManagementQuerySpec
 
     "refuse limits outside the bounded request range" in {
       Given("an otherwise empty management-query engine")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
 
       When("zero and over-maximum limits are requested")
       given ExecutionContext = ExecutionContext.test()
@@ -118,7 +118,7 @@ final class JobManagementQuerySpec
 
     "project summary-only page entries" in {
       Given("a completed job containing debug and response data")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val ctx = ExecutionContext.test()
       val _ = _submit(engine, "summary", ctx, JobSubmitOption(
         requestSummary = Some("raw input must not appear"),
@@ -137,7 +137,7 @@ final class JobManagementQuerySpec
 
     "retain the legacy listJobs compatibility facade" in {
       Given("one persistent and one ephemeral completed job")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val ctx = ExecutionContext.test()
       val persistent = _submit(engine, "persistent", ctx)
       val ephemeral = _submit(engine, "ephemeral", ctx, JobSubmitOption(

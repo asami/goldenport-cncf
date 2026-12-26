@@ -1429,7 +1429,7 @@ final class EventReceptionSpec
       val profile = ExecutionProfileResolver.resolveForSpec(_controlled_configuration).toOption.get
       val runtime = profile.newRuntime(IdGenerationContext.DEFAULT_NAMESPACE)
       val control = runtime.testControl.get
-      val jobengine = registerJobEngine(InMemoryJobEngine.create(runtime))
+      val jobengine = register_job_engine(InMemoryJobEngine.create(runtime))
       val fixture = _event_fixture()
       val calls = ArrayBuffer.empty[String]
       val reception = EventReception.default(
@@ -1503,7 +1503,7 @@ final class EventReceptionSpec
       val profile = ExecutionProfileResolver.resolveForSpec(_controlled_configuration).toOption.get
       val runtime = profile.newRuntime(IdGenerationContext.DEFAULT_NAMESPACE)
       val control = runtime.testControl.get
-      val jobengine = registerJobEngine(InMemoryJobEngine.create(runtime))
+      val jobengine = register_job_engine(InMemoryJobEngine.create(runtime))
       val fixture = _event_fixture()
       val calls = ArrayBuffer.empty[String]
       val reception = EventReception.default(
@@ -2277,10 +2277,10 @@ final class EventReceptionSpec
   }
 
   private def _manual_job_engine(): InMemoryJobEngine =
-    createManualJobEngine().engine
+    create_manual_job_engine().engine
 
   private def _recording_job_engine(): RecordingJobEngine =
-    registerJobEngine(new RecordingJobEngine)
+    register_job_engine(new RecordingJobEngine)
 
   private final class InMemoryCommitRecorder extends CommitRecorder {
     private val _entries = ArrayBuffer.empty[String]

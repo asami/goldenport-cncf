@@ -19,6 +19,8 @@ abstract class ShellCommandComponent(
     CommandParameterMappingRule.Default
 ) extends Component {
 
+  protected final def command_mapping: CommandParameterMappingRule = mapping
+
   protected def shell_Executor: ShellCommandExecutor
 
   protected def base_Command(operation: OperationDefinition): Vector[String]

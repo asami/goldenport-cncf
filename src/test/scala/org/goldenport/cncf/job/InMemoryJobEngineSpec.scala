@@ -67,12 +67,12 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
       }
 
       val actionengine = ActionEngine.create()
-      val jobengine = createJobEngine()
+      val jobengine = create_job_engine()
       val ctx = ExecutionContext.test()
       val task = ActionTask(ActionId.generate(), action, actionengine, None)
 
       val jobid = _jobid(jobengine.submit(List(task), ctx))
-      val result = awaitResult(jobengine, jobid)
+      val result = await_result(jobengine, jobid)
 
       result.isDefined shouldBe true
       result.get match {
@@ -87,8 +87,8 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
     "synchronize persistent jobs to the Job SimpleEntity management record" in {
       import JobEntity.given
 
-      val jobengine = createJobEngine()
-      given ExecutionContext = createJobEntityContext()
+      val jobengine = create_job_engine()
+      given ExecutionContext = create_job_entity_context()
       val jobid = _jobid(jobengine.submit(List(_ValueTask("managed")), summon[ExecutionContext], JobSubmitOption(runMode = JobRunMode.Sync)))
 
       val entity = EntityStore.standard().load[JobEntity](JobEntity.entityId(jobid)).toOption.flatten
@@ -102,7 +102,7 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
     "skip Job SimpleEntity management records for ephemeral runtime jobs" in {
       import JobEntity.given
 
-      val jobengine = createJobEngine()
+      val jobengine = create_job_engine()
       given ExecutionContext = ExecutionContext.test()
       val jobid = _jobid(jobengine.submit(
         List(_ValueTask("ephemeral")),
@@ -115,7 +115,7 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
     }
 
     "record diagnostics when Job SimpleEntity synchronization fails" in {
-      val jobengine = createJobEngine()
+      val jobengine = create_job_engine()
       val ctx = _context_without_job_entity_datastore()
       val jobid = _jobid(jobengine.submit(List(_ValueTask("diagnostic")), ctx, JobSubmitOption(runMode = JobRunMode.Sync)))
       val model = jobengine.query(jobid).getOrElse(fail("job read model is missing"))
@@ -137,7 +137,7 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
         ttl = Duration.ofDays(7),
         createdAt = created
       )
-      val jobengine = createJobEngine()
+      val jobengine = create_job_engine()
       val ctx = ExecutionContext.test()
       val jobid = _jobid(jobengine.submit(
         List(_ValueTask("import")),
@@ -163,7 +163,7 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
 
     "queue async jobs before execution and expose queue timeline" in {
       Given("a single-worker scheduler with a blocking first job")
-      val jobengine = createJobEngine(
+      val jobengine = create_job_engine(
         InMemoryJobEngine.SchedulerConfig(workerCount = 1)
       )
       val entered = new CountDownLatch(1)
@@ -177,7 +177,7 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
       val second = _jobid(jobengine.submit(List(queued), ExecutionContext.test()))
 
       Then("the second job remains submitted with an async queued timeline event")
-      awaitCondition {
+      await_condition {
         jobengine.query(second).exists { model =>
           model.status == JobStatus.Submitted &&
           model.timeline.events.exists(_.kind == "job.async.queued")
@@ -185,14 +185,14 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
       } shouldBe true
 
       release.countDown()
-      awaitResult(jobengine, first)
-      awaitResult(jobengine, second)
+      await_result(jobengine, first)
+      await_result(jobengine, second)
       jobengine.shutdown()
     }
 
     "serialize async execution when workerCount is one" in {
       Given("two blocking jobs and a single-worker scheduler")
-      val jobengine = createJobEngine(
+      val jobengine = create_job_engine(
         InMemoryJobEngine.SchedulerConfig(workerCount = 1)
       )
       val running = new AtomicInteger(0)
@@ -214,14 +214,14 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
       queued.timeline.events.exists(_.kind == "job.async.queued") shouldBe true
 
       release.countDown()
-      awaitResult(jobengine, firstid)
-      awaitResult(jobengine, secondid)
+      await_result(jobengine, firstid)
+      await_result(jobengine, secondid)
       jobengine.shutdown()
     }
 
     "allow parallel async execution up to workerCount" in {
       Given("two blocking jobs and a two-worker scheduler")
-      val jobengine = createJobEngine(
+      val jobengine = create_job_engine(
         InMemoryJobEngine.SchedulerConfig(workerCount = 2)
       )
       val running = new AtomicInteger(0)
@@ -240,14 +240,14 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
       maxrunning.get() shouldBe 2
 
       release.countDown()
-      awaitResult(jobengine, firstid)
-      awaitResult(jobengine, secondid)
+      await_result(jobengine, firstid)
+      await_result(jobengine, secondid)
       jobengine.shutdown()
     }
 
     "run lower numeric priority jobs before higher numeric priority jobs" in {
       Given("a busy single-worker scheduler and two queued jobs with different priorities")
-      val jobengine = createJobEngine(
+      val jobengine = create_job_engine(
         InMemoryJobEngine.SchedulerConfig(workerCount = 1)
       )
       val entered = new CountDownLatch(1)
@@ -261,9 +261,9 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
 
       When("worker capacity becomes available")
       release.countDown()
-      awaitResult(jobengine, blockerid)
-      awaitResult(jobengine, lowid)
-      awaitResult(jobengine, highid)
+      await_result(jobengine, blockerid)
+      await_result(jobengine, lowid)
+      await_result(jobengine, highid)
 
       Then("the lower numeric priority runs first")
       order.toVector shouldBe Vector("high", "low")
@@ -272,7 +272,7 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
 
     "preserve FIFO order for same-priority queued jobs" in {
       Given("a busy single-worker scheduler and two queued jobs with the same priority")
-      val jobengine = createJobEngine(
+      val jobengine = create_job_engine(
         InMemoryJobEngine.SchedulerConfig(workerCount = 1)
       )
       val entered = new CountDownLatch(1)
@@ -286,9 +286,9 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
 
       When("worker capacity becomes available")
       release.countDown()
-      awaitResult(jobengine, blockerid)
-      awaitResult(jobengine, firstid)
-      awaitResult(jobengine, secondid)
+      await_result(jobengine, blockerid)
+      await_result(jobengine, firstid)
+      await_result(jobengine, secondid)
 
       Then("queue order remains FIFO within the same priority")
       order.toVector shouldBe Vector("first", "second")
@@ -297,11 +297,11 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
 
     "queue same-job async tasks before execution" in {
       Given("a completed parent job and a busy single-worker scheduler")
-      val jobengine = createJobEngine(
+      val jobengine = create_job_engine(
         InMemoryJobEngine.SchedulerConfig(workerCount = 1)
       )
       val parentid = _jobid(jobengine.submit(List(_ValueTask("parent")), ExecutionContext.test()))
-      awaitResult(jobengine, parentid)
+      await_result(jobengine, parentid)
 
       val entered = new CountDownLatch(1)
       val release = new CountDownLatch(1)
@@ -312,13 +312,13 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
       val taskid = jobengine.enqueueTaskInJob(parentid, _ValueTask("child"), ExecutionContext.test()).toOption.get
 
       Then("the task is queued and not started until worker capacity is available")
-      awaitCondition {
+      await_condition {
         jobengine.query(parentid).exists(_.timeline.events.exists(e => e.kind == "job.same-job-async.queued" && e.taskId.contains(taskid)))
       } shouldBe true
 
       release.countDown()
-      awaitResult(jobengine, blockerid)
-      awaitCondition {
+      await_result(jobengine, blockerid)
+      await_condition {
         jobengine.query(parentid).exists(_.tasks.tasks.exists(_.taskId == taskid))
       } shouldBe true
       jobengine.shutdown()
@@ -326,7 +326,7 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
 
     "inherit parent priority for same-job async tasks" in {
       Given("a completed high-priority parent job and a competing lower-priority job")
-      val jobengine = createJobEngine(
+      val jobengine = create_job_engine(
         InMemoryJobEngine.SchedulerConfig(workerCount = 1)
       )
       val order = ArrayBuffer.empty[String]
@@ -335,7 +335,7 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
         ExecutionContext.test(),
         JobSubmitOption(priority = -5)
       ))
-      awaitResult(jobengine, parentid)
+      await_result(jobengine, parentid)
 
       val entered = new CountDownLatch(1)
       val release = new CountDownLatch(1)
@@ -351,18 +351,18 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
       When("a same-job async task is enqueued after the lower-priority job")
       val _ = jobengine.enqueueTaskInJob(parentid, _RecordingTask("same-job", order), ExecutionContext.test()).toOption.get
       release.countDown()
-      awaitResult(jobengine, blockerid)
-      awaitResult(jobengine, regularid)
+      await_result(jobengine, blockerid)
+      await_result(jobengine, regularid)
 
       Then("the same-job task inherits the parent priority and runs first")
-      awaitCondition(order.synchronized(order.size == 2)) shouldBe true
+      await_condition(order.synchronized(order.size == 2)) shouldBe true
       order.synchronized(order.toVector) shouldBe Vector("same-job", "regular")
       jobengine.shutdown()
     }
 
     "treat scheduledStartAt at or before now as immediate async execution" in {
       Given("an async job whose scheduled start is already due")
-      val jobengine = createJobEngine()
+      val jobengine = create_job_engine()
 
       When("the job is submitted")
       val jobid = _jobid(jobengine.submit(
@@ -372,14 +372,14 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
       ))
 
       Then("it behaves like an immediate async submit")
-      awaitResult(jobengine, jobid) shouldBe a[Some[_]]
+      await_result(jobengine, jobid) shouldBe a[Some[_]]
       jobengine.query(jobid).get.timeline.events.exists(_.kind == "job.async.queued") shouldBe true
       jobengine.shutdown()
     }
 
     "reject delayed start beyond the built-in maximum window" in {
       Given("a delayed start request beyond the supported maximum")
-      val jobengine = createJobEngine()
+      val jobengine = create_job_engine()
 
       When("the job is submitted")
       val result = jobengine.submit(
@@ -406,7 +406,7 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
       val clock = new ManualJobTimeSource(Instant.parse("2026-05-04T00:00:00Z"))
       val timer1 = new InMemoryJobEngine.ManualJobTimer(clock)
       val scheduledat = clock.now().plusMillis(120L)
-      val engine1 = createManualInMemoryJobEngine(state, schedule, clock, timer1)
+      val engine1 = create_manual_in_memory_job_engine(state, schedule, clock, timer1)
       val jobid = _jobid(engine1.submit(
         List(_ValueTask("rehydrated")),
         ExecutionContext.test(),
@@ -417,13 +417,13 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
       When("the engine is restarted before the delayed start fires")
       engine1.shutdown()
       val timer2 = new InMemoryJobEngine.ManualJobTimer(clock)
-      val engine2 = createManualInMemoryJobEngine(state, schedule, clock, timer2)
+      val engine2 = create_manual_in_memory_job_engine(state, schedule, clock, timer2)
 
       Then("the delayed job is rehydrated and executes after manual clock advance")
       timer2.pendingCount shouldBe 1
       timer2.advanceBy(Duration.ofMillis(120L)) shouldBe 1
       engine2.drainAll()
-      awaitResult(engine2, jobid) shouldBe a[Some[_]]
+      await_result(engine2, jobid) shouldBe a[Some[_]]
       engine2.shutdown()
     }
 
@@ -433,7 +433,7 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
       val schedule = InMemoryJobEngine.RetrySchedule.default
       val clock = new ManualJobTimeSource(Instant.parse("2026-08-02T00:00:00Z"))
       val timer = new InMemoryJobEngine.ManualJobTimer(clock)
-      val jobengine = createManualInMemoryJobEngine(state, schedule, clock, timer)
+      val jobengine = create_manual_in_memory_job_engine(state, schedule, clock, timer)
       val jobid = _jobid(jobengine.submit(
         List(_ValueTask("drained-after-quiesce")),
         ExecutionContext.test(),
@@ -447,7 +447,7 @@ class InMemoryJobEngineSpec extends AnyWordSpec with Matchers with GivenWhenThen
       jobengine.drainAll()
 
       Then("the accepted work drains, while later admission fails structurally")
-      awaitResult(jobengine, jobid) shouldBe a[Some[_]]
+      await_result(jobengine, jobid) shouldBe a[Some[_]]
       later shouldBe a[Consequence.Failure[_]]
       jobengine.shutdown()
     }

@@ -974,11 +974,11 @@ private final case class SupplementalProcedureActionCall(
   def execute(): Consequence[OperationResponse] =
     mode match {
       case SupplementalMode.CorpusProcedure =>
-        executeProgram(for {
+        execute_program(for {
           _ <- corpus_candidate(summary = Some("procedure candidate"))
         } yield OperationResponse.Scalar("corpus-procedure"))
       case SupplementalMode.CorpusFailure =>
-        executeProgram(for {
+        execute_program(for {
           _ <- corpus_candidate(summary = Some("must be discarded"))
           _ <- exec_from[Unit](Consequence.argumentInvalid("planned supplemental failure"))
         } yield OperationResponse.Scalar("unreachable"))
@@ -986,18 +986,18 @@ private final case class SupplementalProcedureActionCall(
         execution_context.runtime.unitOfWork.stagePostCommit(
           throw new IllegalStateException("planned supplemental commit failure")
         )
-        executeProgram(for {
+        execute_program(for {
           _ <- corpus_candidate(summary = Some("committed post-commit failure"))
         } yield OperationResponse.Scalar("unreachable"))
       case SupplementalMode.CorpusSecret =>
-        executeProgram(for {
+        execute_program(for {
           _ <- corpus_candidate(
             summary = Some("secret evidence"),
             confidentiality = DataConfidentiality.Secret
           )
         } yield OperationResponse.Scalar("unreachable"))
       case SupplementalMode.CorpusTimeout =>
-        executeProgram(for {
+        execute_program(for {
           _ <- corpus_candidate(summary = Some("must not survive timeout"))
           _ <- exec_from[Unit](Consequence.serviceUnavailable(
             "planned supplemental timeout",
@@ -1006,7 +1006,7 @@ private final case class SupplementalProcedureActionCall(
           ))
         } yield OperationResponse.Scalar("unreachable"))
       case SupplementalMode.CorpusNested =>
-        executeProgram(for {
+        execute_program(for {
           _ <- corpus_candidate(summary = Some("nested outer candidate"))
         } yield ()).flatMap { _ =>
           val nested = component match {
@@ -1025,7 +1025,7 @@ private final case class SupplementalProcedureActionCall(
               Consequence.serviceUnavailable("nested component unavailable")
           }
           nested.flatMap { _ =>
-            executeProgram(for {
+            execute_program(for {
               _ <- corpus_candidate(summary = Some("nested outer candidate after child"))
             } yield OperationResponse.Scalar("nested-success"))
           }
@@ -1040,7 +1040,7 @@ private final case class SupplementalProcedureActionCall(
       case SupplementalMode.CorpusFatal =>
         throw new LinkageError("planned fatal linkage failure")
       case SupplementalMode.ExperimentProcedure =>
-        executeProgram(for {
+        execute_program(for {
           measurement <- operation_evaluation_measurement("score", BigDecimal("0.875"), Some("ratio"))
           label <- operation_evaluation_label("variant", "candidate")
           _ <- experiment_observation(Vector(measurement), Vector(label))
@@ -1055,7 +1055,7 @@ private final case class SupplementalRetryActionCall(
   attempts: AtomicInteger
 ) extends ProcedureActionCall {
   def execute(): Consequence[OperationResponse] =
-    executeProgram(for {
+    execute_program(for {
       _ <- corpus_candidate(summary = Some("retry candidate"))
     } yield ()).flatMap { _ =>
       if (attempts.getAndIncrement() == 0)
@@ -1071,7 +1071,7 @@ private final case class SupplementalBlockingActionCall(
   release: CountDownLatch
 ) extends ProcedureActionCall {
   def execute(): Consequence[OperationResponse] =
-    executeProgram(for {
+    execute_program(for {
       _ <- corpus_candidate(summary = Some("must not survive cancellation"))
     } yield ()).flatMap { _ =>
       entered.countDown()

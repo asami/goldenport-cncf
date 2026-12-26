@@ -55,7 +55,7 @@ trait StaticFormAppRendererComponentAdminPart {
     find_component(subsystem, componentName).map { component =>
       val componentpath = NamingConventions.toNormalizedSegment(componentName)
       Page(simple_page(
-        title = s"${escape(component.name)} Web Descriptor",
+        title = s"${escape_html(component.name)} Web Descriptor",
         subtitle = "Component Management Console descriptor view",
         body =
           s"""${admin_nav_card(Vector(
@@ -132,18 +132,18 @@ trait StaticFormAppRendererComponentAdminPart {
       val routeapps = componentselectors.flatMap(webDescriptor.routeAppsForComponent).distinct
       val applinks = routeapps match {
         case Vector() =>
-          Vector("App" -> s"/web/${escape(path)}")
+          Vector("App" -> s"/web/${escape_html(path)}")
         case Vector(app) =>
-          Vector("App" -> s"/web/${escape(app)}")
+          Vector("App" -> s"/web/${escape_html(app)}")
         case apps =>
-          apps.map(app => s"App: ${app}" -> s"/web/${escape(app)}")
+          apps.map(app => s"App: ${app}" -> s"/web/${escape_html(app)}")
       }
       s"""<div class="list-group-item">
          |  <div class="d-flex flex-wrap justify-content-between gap-2 align-items-center">
-         |    <strong>${escape(component.displayName)}</strong>
+         |    <strong>${escape_html(component.displayName)}</strong>
          |    ${admin_action_row(applinks ++ Vector(
-           "Admin" -> s"/web/${escape(path)}/admin",
-           "Manual" -> s"/man/${escape(path)}"
+           "Admin" -> s"/web/${escape_html(path)}/admin",
+           "Manual" -> s"/man/${escape_html(path)}"
          ), primary = false)}
          |  </div>
          |</div>""".stripMargin
@@ -181,8 +181,8 @@ trait StaticFormAppRendererComponentAdminPart {
              "Runtime",
              s"""${admin_table(
                   None,
-                  s"""<tr><th>Subsystem</th><td>${escape(subsystem.name)}</td></tr>
-                     |<tr><th>Operation mode</th><td>${escape(policy.operationMode.name)}</td></tr>
+                  s"""<tr><th>Subsystem</th><td>${escape_html(subsystem.name)}</td></tr>
+                     |<tr><th>Operation mode</th><td>${escape_html(policy.operationMode.name)}</td></tr>
                      |<tr><th>Components</th><td>${effectivecomponents.size}</td></tr>""".stripMargin,
                   tableClass = "table table-sm align-middle mb-0"
                 )}
@@ -199,7 +199,7 @@ trait StaticFormAppRendererComponentAdminPart {
     for {
       component <- find_component(subsystem, componentName)
     } yield Page(manual_page(
-      title = s"${escape(component.displayName)} Specification",
+      title = s"${escape_html(component.displayName)} Specification",
       subtitle = "Generated component specification",
       component = component,
       selector = Some(component.name),
@@ -218,7 +218,7 @@ trait StaticFormAppRendererComponentAdminPart {
       val componentpath = NamingConventions.toNormalizedSegment(componentName)
       val generated =
         Vector(
-          "Generated Help" -> s"/help/${escape(componentpath)}",
+          "Generated Help" -> s"/help/${escape_html(componentpath)}",
           "OpenAPI JSON" -> "/openapi.json",
           "MCP endpoint" -> "/mcp"
         )
@@ -242,7 +242,7 @@ trait StaticFormAppRendererComponentAdminPart {
                 |    </tbody>
                 |  </table>
                 |</div>""".stripMargin)}""".stripMargin
-      Page(simple_page(s"${escape(component.name)} Documents", "Specifications, user guides, and reference manuals", body))
+      Page(simple_page(s"${escape_html(component.name)} Documents", "Specifications, user guides, and reference manuals", body))
     }
 
   def renderComponentManualService(
@@ -254,7 +254,7 @@ trait StaticFormAppRendererComponentAdminPart {
       component <- find_component(subsystem, componentName)
       service <- component.protocol.services.services.find(s => NamingConventions.equivalentByNormalized(s.name, serviceName))
     } yield Page(manual_page(
-      title = s"${escape(component.displayName)}.${escape(service.name)} Specification",
+      title = s"${escape_html(component.displayName)}.${escape_html(service.name)} Specification",
       subtitle = "Generated service specification",
       component = component,
       selector = Some(s"${component.name}.${service.name}"),
@@ -273,7 +273,7 @@ trait StaticFormAppRendererComponentAdminPart {
       service <- component.protocol.services.services.find(s => NamingConventions.equivalentByNormalized(s.name, serviceName))
       operation <- service.operations.operations.find(o => NamingConventions.equivalentByNormalized(o.name, operationName))
     } yield Page(manual_page(
-      title = s"${escape(component.displayName)}.${escape(service.name)}.${escape(operation.name)} Specification",
+      title = s"${escape_html(component.displayName)}.${escape_html(service.name)}.${escape_html(operation.name)} Specification",
       subtitle = "Generated operation specification",
       component = component,
       selector = Some(s"${component.name}.${service.name}.${operation.name}"),
@@ -297,18 +297,18 @@ trait StaticFormAppRendererComponentAdminPart {
         val residentcount = collection.map(_.residentCount).getOrElse(0)
         val workingseterror = workingsetstatus.flatMap(_.error).getOrElse("")
         s"""<tr>
-           |  <td><a href="/web/${componentpath}/admin/entities/${entitypath}">${escape(descriptor.entityName)}</a></td>
-           |  <td><code>${escape(descriptor.collectionId.name)}</code></td>
-           |  <td>${escape(descriptor.entityKind.toString)}</td>
-           |  <td>${escape(descriptor.usageKind.toString)}</td>
-           |  <td>${escape(descriptor.effectiveOperationKind.toString)}</td>
-           |  <td>${escape(descriptor.applicationDomain.toString)}</td>
+           |  <td><a href="/web/${componentpath}/admin/entities/${entitypath}">${escape_html(descriptor.entityName)}</a></td>
+           |  <td><code>${escape_html(descriptor.collectionId.name)}</code></td>
+           |  <td>${escape_html(descriptor.entityKind.toString)}</td>
+           |  <td>${escape_html(descriptor.usageKind.toString)}</td>
+           |  <td>${escape_html(descriptor.effectiveOperationKind.toString)}</td>
+           |  <td>${escape_html(descriptor.applicationDomain.toString)}</td>
            |  <td>${descriptor.workingSet.map(_.entityIds.size.toString).getOrElse("none")}</td>
-           |  <td><code>${escape(workingsetpolicy)}</code></td>
-           |  <td>${escape(policysource)}</td>
-           |  <td><code>${escape(workingsetstate)}</code></td>
+           |  <td><code>${escape_html(workingsetpolicy)}</code></td>
+           |  <td>${escape_html(policysource)}</td>
+           |  <td><code>${escape_html(workingsetstate)}</code></td>
            |  <td>${residentcount}</td>
-           |  <td>${escape(workingseterror)}</td>
+           |  <td>${escape_html(workingseterror)}</td>
            |</tr>""".stripMargin
       }.mkString("\n")
       val body =
@@ -325,7 +325,7 @@ trait StaticFormAppRendererComponentAdminPart {
         "Operation forms" -> s"/form/${componentpath}"
       ))
       Page(simple_page(
-        title = s"${escape(component.name)} Entity Administration",
+        title = s"${escape_html(component.name)} Entity Administration",
         subtitle = "Entity CRUD management baseline",
         body =
           s"""${nav}
@@ -420,7 +420,7 @@ trait StaticFormAppRendererComponentAdminPart {
         "Operation forms" -> s"/form/${componentpath}"
       ))
       Page(simple_page(
-        title = s"${escape(component.name)} ${escape(entitylabel)} Administration",
+        title = s"${escape_html(component.name)} ${escape_html(entitylabel)} Administration",
         subtitle = "Entity record list baseline",
         body =
           s"""${nav}
@@ -431,10 +431,10 @@ trait StaticFormAppRendererComponentAdminPart {
              |  <div class="card-body">
              |    <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-3">
              |      <div>
-             |        <h2 class="card-title mb-1">${escape(entitylabel)} records</h2>
-             |        <p class="card-text text-body-secondary">List with paging${result.total.map(t => s" · total ${escape(t.toString)}").getOrElse("")}</p>
+             |        <h2 class="card-title mb-1">${escape_html(entitylabel)} records</h2>
+             |        <p class="card-text text-body-secondary">List with paging${result.total.map(t => s" · total ${escape_html(t.toString)}").getOrElse("")}</p>
              |      </div>
-             |      <a class="btn btn-primary" href="${escape(basepath)}/new">New ${escape(entitylabel)}</a>
+             |      <a class="btn btn-primary" href="${escape_html(basepath)}/new">New ${escape_html(entitylabel)}</a>
              |    </div>
              |    ${warninghtml}
              |    ${table}
@@ -491,12 +491,12 @@ trait StaticFormAppRendererComponentAdminPart {
           case (classification, rows) => s"$classification=${rows.size}"
         }.mkString(", ")
     s"""<tr>
-       |  <td><code>${escape(record.getString("entityName").getOrElse(""))}</code></td>
-       |  <td><code>${escape(record.getString("collectionId").getOrElse(""))}</code></td>
-       |  <td><code>${escape(record.getString("memoryPolicy").getOrElse(""))}</code></td>
-       |  <td><code>${escape(record.getString("workingSetPolicy").getOrElse("-"))}</code></td>
-       |  <td><code>${escape(shape.get("policy").flatMap(manual_scalar).getOrElse(""))}</code></td>
-       |  <td>${escape(fieldsummary)}</td>
+       |  <td><code>${escape_html(record.getString("entityName").getOrElse(""))}</code></td>
+       |  <td><code>${escape_html(record.getString("collectionId").getOrElse(""))}</code></td>
+       |  <td><code>${escape_html(record.getString("memoryPolicy").getOrElse(""))}</code></td>
+       |  <td><code>${escape_html(record.getString("workingSetPolicy").getOrElse("-"))}</code></td>
+       |  <td><code>${escape_html(shape.get("policy").flatMap(manual_scalar).getOrElse(""))}</code></td>
+       |  <td>${escape_html(fieldsummary)}</td>
        |</tr>""".stripMargin
   }
 
@@ -511,16 +511,16 @@ trait StaticFormAppRendererComponentAdminPart {
     else {
       val rows = fields.map { field =>
         s"""<tr>
-           |  <td><code>${escape(field.getString("logicalName").getOrElse(""))}</code></td>
-           |  <td><code>${escape(field.getString("storageName").getOrElse(""))}</code></td>
-           |  <td>${escape(field.getString("classification").getOrElse(""))}</td>
-           |  <td>${escape(field.getString("storageKind").getOrElse(""))}</td>
-           |  <td>${escape(field.getString("dataType").getOrElse(""))}</td>
-           |  <td>${escape(field.getString("source").getOrElse(""))}</td>
+           |  <td><code>${escape_html(field.getString("logicalName").getOrElse(""))}</code></td>
+           |  <td><code>${escape_html(field.getString("storageName").getOrElse(""))}</code></td>
+           |  <td>${escape_html(field.getString("classification").getOrElse(""))}</td>
+           |  <td>${escape_html(field.getString("storageKind").getOrElse(""))}</td>
+           |  <td>${escape_html(field.getString("dataType").getOrElse(""))}</td>
+           |  <td>${escape_html(field.getString("source").getOrElse(""))}</td>
            |</tr>""".stripMargin
       }.mkString("\n")
       s"""<section class="mt-3">
-         |  <h3 class="h6">${escape(entityname)} storage fields</h3>
+         |  <h3 class="h6">${escape_html(entityname)} storage fields</h3>
          |  <div class="table-responsive">
          |    <table class="table table-sm table-hover align-middle admin-storage-shape-fields">
          |      <thead><tr><th>Logical name</th><th>Storage name</th><th>Classification</th><th>Storage kind</th><th>Data type</th><th>Source</th></tr></thead>
@@ -558,15 +558,15 @@ trait StaticFormAppRendererComponentAdminPart {
           "Entity types" -> s"/web/${componentpath}/admin/entities"
         ))
         Page(simple_page(
-          title = s"${escape(component.name)} ${escape(entitylabel)} Detail",
+          title = s"${escape_html(component.name)} ${escape_html(entitylabel)} Detail",
           subtitle = "Entity record detail baseline",
           body =
             s"""${nav}
                |<article class="card admin-card">
                |  <div class="card-body">
                |    <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-3">
-               |      <h2 class="card-title mb-0">${escape(entitylabel)} detail</h2>
-               |      <a class="btn btn-primary" href="${escape(basepath + "/" + escape_path_segment(canonicalid) + "/edit" + querysuffix)}">Edit</a>
+               |      <h2 class="card-title mb-0">${escape_html(entitylabel)} detail</h2>
+               |      <a class="btn btn-primary" href="${escape_html(basepath + "/" + escape_path_segment(canonicalid) + "/edit" + querysuffix)}">Edit</a>
                |    </div>
                |    ${body}
                |  </div>
@@ -645,21 +645,21 @@ trait StaticFormAppRendererComponentAdminPart {
           s"Back to ${entitylabel} records" -> webbasepath
         ))
         Page(simple_page(
-          title = s"${escape(component.name)} ${escape(entitylabel)} Edit",
+          title = s"${escape_html(component.name)} ${escape_html(entitylabel)} Edit",
           subtitle = "Entity record edit baseline",
           body =
             s"""${nav}
                |<article class="card admin-card">
                |  <div class="card-body">
-               |    <h2 class="card-title">Edit ${escape(entitylabel)}</h2>
+               |    <h2 class="card-title">Edit ${escape_html(entitylabel)}</h2>
                |    ${form_error_panel(values)}${form_validation_panel(effectivevalidation)}
-               |    <form method="post" action="${escape(actionpath)}" class="admin-form" enctype="multipart/form-data">
+               |    <form method="post" action="${escape_html(actionpath)}" class="admin-form" enctype="multipart/form-data">
                |      ${controls}
                |      ${imageattachments}
                |      ${hiddencontext}
                |      <div class="d-flex flex-wrap gap-2">
                |        <button type="submit" class="btn btn-primary">Update</button>
-               |        <a class="btn btn-outline-secondary" href="${escape(webbasepath)}/${escape(canonicalid)}">Cancel</a>
+               |        <a class="btn btn-outline-secondary" href="${escape_html(webbasepath)}/${escape_html(canonicalid)}">Cancel</a>
                |      </div>
                |    </form>
                |  </div>
@@ -700,21 +700,21 @@ trait StaticFormAppRendererComponentAdminPart {
         "Entity types" -> s"/web/${componentpath}/admin/entities"
       ))
       Page(simple_page(
-        title = s"${escape(component.name)} ${escape(entitylabel)} New",
+        title = s"${escape_html(component.name)} ${escape_html(entitylabel)} New",
         subtitle = "Entity record create baseline",
         body =
           s"""${nav}
              |<article class="card admin-card">
              |  <div class="card-body">
-             |    <h2 class="card-title">New ${escape(entitylabel)}</h2>
+             |    <h2 class="card-title">New ${escape_html(entitylabel)}</h2>
              |    ${form_error_panel(values)}${form_validation_panel(effectivevalidation)}
-             |    <form method="post" action="${escape(actionpath)}" class="admin-form" enctype="multipart/form-data">
+             |    <form method="post" action="${escape_html(actionpath)}" class="admin-form" enctype="multipart/form-data">
              |      ${controls}
              |      ${imageattachments}
              |      ${hiddencontext}
              |      <div class="d-flex flex-wrap gap-2">
              |        <button type="submit" class="btn btn-primary">Create</button>
-             |        <a class="btn btn-outline-secondary" href="${escape(webbasepath)}">Cancel</a>
+             |        <a class="btn btn-outline-secondary" href="${escape_html(webbasepath)}">Cancel</a>
              |      </div>
              |    </form>
              |  </div>
@@ -729,20 +729,20 @@ trait StaticFormAppRendererComponentAdminPart {
       val base = s"imageAttachments.${index}"
       s"""<div class="row g-2 align-items-end mb-2">
          |  <div class="col-md-2">
-         |    <label class="form-label" for="${escape(idPrefix)}Role${index}">Role</label>
-         |    <input class="form-control" id="${escape(idPrefix)}Role${index}" name="${base}.role" list="entityImageAttachmentRoleOptions">
+         |    <label class="form-label" for="${escape_html(idPrefix)}Role${index}">Role</label>
+         |    <input class="form-control" id="${escape_html(idPrefix)}Role${index}" name="${base}.role" list="entityImageAttachmentRoleOptions">
          |  </div>
          |  <div class="col-md-3">
-         |    <label class="form-label" for="${escape(idPrefix)}BlobId${index}">Existing Blob id</label>
-         |    <input class="form-control" id="${escape(idPrefix)}BlobId${index}" name="${base}.blobId">
+         |    <label class="form-label" for="${escape_html(idPrefix)}BlobId${index}">Existing Blob id</label>
+         |    <input class="form-control" id="${escape_html(idPrefix)}BlobId${index}" name="${base}.blobId">
          |  </div>
          |  <div class="col-md-4">
-         |    <label class="form-label" for="${escape(idPrefix)}File${index}">Upload image</label>
-         |    <input class="form-control" id="${escape(idPrefix)}File${index}" name="${base}.file" type="file" accept="image/*">
+         |    <label class="form-label" for="${escape_html(idPrefix)}File${index}">Upload image</label>
+         |    <input class="form-control" id="${escape_html(idPrefix)}File${index}" name="${base}.file" type="file" accept="image/*">
          |  </div>
          |  <div class="col-md-2">
-         |    <label class="form-label" for="${escape(idPrefix)}Sort${index}">Sort</label>
-         |    <input class="form-control" id="${escape(idPrefix)}Sort${index}" name="${base}.sortOrder">
+         |    <label class="form-label" for="${escape_html(idPrefix)}Sort${index}">Sort</label>
+         |    <input class="form-control" id="${escape_html(idPrefix)}Sort${index}" name="${base}.sortOrder">
          |  </div>
          |</div>""".stripMargin
     }.mkString("\n")
@@ -768,7 +768,7 @@ trait StaticFormAppRendererComponentAdminPart {
     val webbasepath = s"/web/${componentpath}/admin/entities/${entitypath}"
     val rows = submitted_fields_rows(values)
     Page(simple_page(
-      title = s"${escape(componentName)} ${escape(entitylabel)} Update Result",
+      title = s"${escape_html(componentName)} ${escape_html(entitylabel)} Update Result",
       subtitle = "Entity record update submission baseline",
       body =
         s"""${admin_nav_card(Vector(
@@ -778,7 +778,7 @@ trait StaticFormAppRendererComponentAdminPart {
            ))}
            |${admin_card(
              "Update submitted",
-             s"""<p>${escape(message)}</p>
+             s"""<p>${escape_html(message)}</p>
                 |${admin_table(Some(admin_result_rows(applied, resultStatus, message)), rows)}""".stripMargin
            )}""".stripMargin
     ))
@@ -798,7 +798,7 @@ trait StaticFormAppRendererComponentAdminPart {
     val webbasepath = s"/web/${componentpath}/admin/entities/${entitypath}"
     val rows = submitted_fields_rows(values)
     Page(simple_page(
-      title = s"${escape(componentName)} ${escape(entitylabel)} Create Result",
+      title = s"${escape_html(componentName)} ${escape_html(entitylabel)} Create Result",
       subtitle = "Entity record create submission baseline",
       body =
         s"""${admin_nav_card(Vector(
@@ -807,7 +807,7 @@ trait StaticFormAppRendererComponentAdminPart {
            ))}
            |${admin_card(
              "Create submitted",
-             s"""<p>${escape(message)}</p>
+             s"""<p>${escape_html(message)}</p>
                 |${admin_table(Some(admin_result_rows(applied, resultStatus, message)), rows)}""".stripMargin
            )}""".stripMargin
     ))
@@ -881,14 +881,14 @@ trait StaticFormAppRendererComponentAdminPart {
     val filtercontrols = filterFields.filterNot(x => x == "id").take(renderer_config.adminFilterFieldLimit).map { field =>
       val value = values.get(field).getOrElse("")
       s"""<div class="col-12 col-md-4 col-xl-2">
-         |  <label class="form-label" for="adminSearchFilter${escape(field)}">${escape(title_label(field))}</label>
-         |  <input class="form-control" id="adminSearchFilter${escape(field)}" name="${escape(field)}" value="${escape(value)}">
+         |  <label class="form-label" for="adminSearchFilter${escape_html(field)}">${escape_html(title_label(field))}</label>
+         |  <input class="form-control" id="adminSearchFilter${escape_html(field)}" name="${escape_html(field)}" value="${escape_html(value)}">
          |</div>""".stripMargin
     }.mkString("\n")
     val sortoptions = ("", "Default") +: sortFields.map(x => x -> title_label(x))
     val sorthtml = sortoptions.map { case (value, label) =>
       val selected = if (value == selectedsort) " selected" else ""
-      s"""<option value="${escape(value)}"${selected}>${escape(label)}</option>"""
+      s"""<option value="${escape_html(value)}"${selected}>${escape_html(label)}</option>"""
     }.mkString("\n")
     val chips = admin_search_chips(values, profile, action)
     val summary =
@@ -898,15 +898,15 @@ trait StaticFormAppRendererComponentAdminPart {
        |    <div class="d-flex flex-column flex-md-row justify-content-between gap-2 mb-3">
        |      <div>
        |        <h2 class="card-title h5 mb-1">Search</h2>
-       |        <p class="card-text text-body-secondary mb-0">Full-text search uses <code>q</code>; <code>text</code> is accepted as a compatibility alias. ${escape(summary)}</p>
+       |        <p class="card-text text-body-secondary mb-0">Full-text search uses <code>q</code>; <code>text</code> is accepted as a compatibility alias. ${escape_html(summary)}</p>
        |      </div>
-       |      <a class="btn btn-sm btn-outline-secondary align-self-start" href="${escape(action)}">Clear search</a>
+       |      <a class="btn btn-sm btn-outline-secondary align-self-start" href="${escape_html(action)}">Clear search</a>
        |    </div>
        |    ${chips}
-       |    <form method="get" action="${escape(action)}" class="row g-2 align-items-end">
+       |    <form method="get" action="${escape_html(action)}" class="row g-2 align-items-end">
        |      <div class="col-12 col-md-5">
        |        <label class="form-label" for="adminSearchQ">Search text</label>
-       |        <input class="form-control" id="adminSearchQ" name="q" value="${escape(q)}" placeholder="Search visible text fields">
+       |        <input class="form-control" id="adminSearchQ" name="q" value="${escape_html(q)}" placeholder="Search visible text fields">
        |      </div>
        |      <div class="col-12 col-md-2">
        |        <label class="form-label" for="adminSearchMode">Mode</label>
@@ -929,7 +929,7 @@ trait StaticFormAppRendererComponentAdminPart {
        |      </div>
        |      ${filtercontrols}
        |      <div class="col-12 d-flex flex-wrap gap-2 justify-content-end">
-       |        <input type="hidden" name="includeTotal" value="${escape(values.getOrElse("includeTotal", "false"))}">
+       |        <input type="hidden" name="includeTotal" value="${escape_html(values.getOrElse("includeTotal", "false"))}">
        |        <button class="btn btn-primary" type="submit">Search</button>
        |      </div>
        |    </form>
@@ -942,7 +942,7 @@ trait StaticFormAppRendererComponentAdminPart {
     selected: SearchMode
   ): String = {
     val selectedattr = if (mode == selected) " selected" else ""
-    s"""<option value="${escape(mode.name)}"${selectedattr}>${escape(title_label(mode.name))}</option>"""
+    s"""<option value="${escape_html(mode.name)}"${selectedattr}>${escape_html(title_label(mode.name))}</option>"""
   }
 
   protected def admin_search_chips(
@@ -952,12 +952,12 @@ trait StaticFormAppRendererComponentAdminPart {
   ): String = {
     val searchvalues = admin_search_values(values, profile)
     val chips = searchvalues.toVector.sortBy(_._1).map { case (key, value) =>
-      s"""<span class="badge rounded-pill text-bg-light border">${escape(key)}: ${escape(value)}</span>"""
+      s"""<span class="badge rounded-pill text-bg-light border">${escape_html(key)}: ${escape_html(value)}</span>"""
     }
     if (chips.isEmpty)
       ""
     else
-      s"""<div class="d-flex flex-wrap gap-2 align-items-center mb-3 admin-search-active-filters"><span class="text-body-secondary small">Active filters</span>${chips.mkString}<a class="btn btn-sm btn-outline-secondary" href="${escape(clearHref)}">Clear</a></div>"""
+      s"""<div class="d-flex flex-wrap gap-2 align-items-center mb-3 admin-search-active-filters"><span class="text-body-secondary small">Active filters</span>${chips.mkString}<a class="btn btn-sm btn-outline-secondary" href="${escape_html(clearHref)}">Clear</a></div>"""
   }
 
   protected def admin_search_href(
@@ -994,7 +994,7 @@ trait StaticFormAppRendererComponentAdminPart {
     admin_record_table(
       displayfields,
       admin_entity_record_fields(subsystem, componentPath, entityPath, id, "detail"),
-      s"""No record is currently available for id <code>${escape(id)}</code>."""
+      s"""No record is currently available for id <code>${escape_html(id)}</code>."""
     )
   }
 
@@ -1020,7 +1020,7 @@ trait StaticFormAppRendererComponentAdminPart {
     admin_record_table(
       displayfields,
       fields,
-      s"""No record is currently available for id <code>${escape(id)}</code>."""
+      s"""No record is currently available for id <code>${escape_html(id)}</code>."""
     )
   }
 
@@ -1199,7 +1199,7 @@ trait StaticFormAppRendererComponentAdminPart {
     else
       s"""<div class="alert alert-warning admin-feedback" role="alert">
          |  <p class="alert-heading fw-semibold mb-2">Warning</p>
-         |  <p class="mb-0">${warnings.map(escape).mkString("<br>")}</p>
+         |  <p class="mb-0">${warnings.map(escape_html).mkString("<br>")}</p>
          |</div>""".stripMargin
 
   protected def admin_empty_state(
@@ -1211,21 +1211,21 @@ trait StaticFormAppRendererComponentAdminPart {
     message: String,
     cssClass: String = "web-empty-state"
   ): String =
-    s"""<div class="alert alert-info ${escape(cssClass)}" role="status" data-textus-empty-state="true">
-       |  <p class="mb-0">${escape(message)}</p>
+    s"""<div class="alert alert-info ${escape_html(cssClass)}" role="status" data-textus-empty-state="true">
+       |  <p class="mb-0">${escape_html(message)}</p>
        |</div>""".stripMargin
 
   protected def admin_empty_table_cell(
     colspan: Int,
     message: String
   ): String =
-    s"""<tr data-textus-empty-state="true"><td colspan="${colspan}"><div class="admin-empty-state text-body-secondary py-3" data-textus-empty-state="true">${escape(message)}</div></td></tr>"""
+    s"""<tr data-textus-empty-state="true"><td colspan="${colspan}"><div class="admin-empty-state text-body-secondary py-3" data-textus-empty-state="true">${escape_html(message)}</div></td></tr>"""
 
   protected def admin_nav_card(
     links: Vector[(String, String)]
   ): String = {
     val items = links.map { case (label, href) =>
-      s"""<li class="nav-item"><a class="nav-link border" href="${escape(href)}">${escape(label)}</a></li>"""
+      s"""<li class="nav-item"><a class="nav-link border" href="${escape_html(href)}">${escape_html(label)}</a></li>"""
     }.mkString("\n")
     s"""<article class="card admin-card admin-nav">
        |  <div class="card-body">
@@ -1239,7 +1239,7 @@ trait StaticFormAppRendererComponentAdminPart {
     links: Vector[(String, String)]
   ): String = {
     val items = links.map { case (label, href) =>
-      s"""<a class="list-group-item list-group-item-action" href="${escape(href)}">${escape(label)}</a>"""
+      s"""<a class="list-group-item list-group-item-action" href="${escape_html(href)}">${escape_html(label)}</a>"""
     }.mkString("\n")
     s"""<div class="list-group">${items}</div>"""
   }
@@ -1255,7 +1255,7 @@ trait StaticFormAppRendererComponentAdminPart {
             "btn btn-primary"
           else
             "btn btn-outline-secondary"
-        s"""<a class="${css}" href="${escape(href)}">${escape(label)}</a>"""
+        s"""<a class="${css}" href="${escape_html(href)}">${escape_html(label)}</a>"""
     }.mkString("\n")
     s"""<div class="admin-action-row d-flex flex-wrap gap-2">${items}</div>"""
   }
@@ -1271,31 +1271,31 @@ trait StaticFormAppRendererComponentAdminPart {
   ): String = {
     val modalid = admin_confirm_modal_id(action, hiddenFields)
     val hidden = hiddenFields.map { case (name, value) =>
-      s"""<input type="hidden" name="${escape(name)}" value="${escape(value)}">"""
+      s"""<input type="hidden" name="${escape_html(name)}" value="${escape_html(value)}">"""
     }.mkString("\n")
-    s"""<button class="${escape(triggerClass)}" type="button" data-bs-toggle="modal" data-bs-target="#${modalid}">${escape(label)}</button>
+    s"""<button class="${escape_html(triggerClass)}" type="button" data-bs-toggle="modal" data-bs-target="#${modalid}">${escape_html(label)}</button>
        |<div class="modal fade" id="${modalid}" tabindex="-1" aria-labelledby="${modalid}-title" aria-hidden="true">
        |  <div class="modal-dialog">
        |    <div class="modal-content">
        |      <div class="modal-header">
-       |        <h2 class="modal-title h5" id="${modalid}-title">${escape(title)}</h2>
+       |        <h2 class="modal-title h5" id="${modalid}-title">${escape_html(title)}</h2>
        |        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
        |      </div>
-       |      <div class="modal-body"><p class="mb-0">${escape(message)}</p></div>
+       |      <div class="modal-body"><p class="mb-0">${escape_html(message)}</p></div>
        |      <div class="modal-footer">
        |        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
-       |        <form method="post" action="${escape(action)}" class="${escape(formClass)}">
+       |        <form method="post" action="${escape_html(action)}" class="${escape_html(formClass)}">
        |          ${hidden}
-       |          <button class="btn btn-danger" type="submit">${escape(label)}</button>
+       |          <button class="btn btn-danger" type="submit">${escape_html(label)}</button>
        |        </form>
        |      </div>
        |    </div>
        |  </div>
        |</div>
        |<noscript>
-       |  <form method="post" action="${escape(action)}" class="${escape(formClass)}">
+       |  <form method="post" action="${escape_html(action)}" class="${escape_html(formClass)}">
        |    ${hidden}
-       |    <button class="${escape(triggerClass)}" type="submit">${escape(label)}</button>
+       |    <button class="${escape_html(triggerClass)}" type="submit">${escape_html(label)}</button>
        |  </form>
        |</noscript>""".stripMargin
   }
@@ -1314,7 +1314,7 @@ trait StaticFormAppRendererComponentAdminPart {
     tableClass: String = "table table-sm table-hover align-middle mb-0"
   ): String =
     s"""<div class="table-responsive">
-       |  <table class="${escape(tableClass)}">
+       |  <table class="${escape_html(tableClass)}">
        |    ${head.map(x => s"<thead>${x}</thead>").getOrElse("")}
        |    <tbody>${rows}</tbody>
        |  </table>
@@ -1325,10 +1325,10 @@ trait StaticFormAppRendererComponentAdminPart {
     body: String,
     id: Option[String] = None
   ): String = {
-    val idattr = id.map(x => s""" id="${escape(x)}"""").getOrElse("")
+    val idattr = id.map(x => s""" id="${escape_html(x)}"""").getOrElse("")
     s"""<article${idattr} class="card admin-card">
        |  <div class="card-body">
-       |    <h2 class="card-title">${escape(title)}</h2>
+       |    <h2 class="card-title">${escape_html(title)}</h2>
        |    ${body}
        |  </div>
        |</article>""".stripMargin
@@ -1351,7 +1351,7 @@ trait StaticFormAppRendererComponentAdminPart {
     admin_record_table(
       webschema.fieldNames,
       admin_data_record_fields(subsystem, componentPath, dataPath, id),
-      s"""No data record is currently available for id <code>${escape(id)}</code>."""
+      s"""No data record is currently available for id <code>${escape_html(id)}</code>."""
     )
   }
 
@@ -1441,7 +1441,7 @@ trait StaticFormAppRendererComponentAdminPart {
           case Some(xs: Seq[?]) =>
             xs.toVector.map(_.toString)
           case _ =>
-            record.getString("fields").map(lines).getOrElse(Vector.empty)
+            record.getString("fields").map(nonempty_lines).getOrElse(Vector.empty)
         }
       case None =>
         Vector.empty
@@ -1534,7 +1534,7 @@ trait StaticFormAppRendererComponentAdminPart {
         val total = record.getInt("total")
         val hasnext = record.getBoolean("hasNext")
         val table = admin_read_result_list_table(items, schemaFields, basePath, emptyMessage)
-        s"""<p>List with paging${total.map(t => s" · total ${escape(t.toString)}").getOrElse("")}</p>
+        s"""<p>List with paging${total.map(t => s" · total ${escape_html(t.toString)}").getOrElse("")}</p>
            |${warnings}
            |${table}
            |${paging_nav(page, pagesize, total, pageRequest.href(basePath), hasnext)}""".stripMargin
@@ -1562,7 +1562,7 @@ trait StaticFormAppRendererComponentAdminPart {
         val total = record.getInt("total")
         val hasnext = record.getBoolean("hasNext")
         val table = admin_read_result_list_table_labeled(items, schemafields, labels, basePath, emptyMessage)
-        s"""<p>List with paging${total.map(t => s" · total ${escape(t.toString)}").getOrElse("")}</p>
+        s"""<p>List with paging${total.map(t => s" · total ${escape_html(t.toString)}").getOrElse("")}</p>
            |${warnings}
            |${table}
            |${paging_nav(page, pagesize, total, pageRequest.href(basePath), hasnext)}""".stripMargin
@@ -1587,7 +1587,7 @@ trait StaticFormAppRendererComponentAdminPart {
           items.map { item =>
             val href = s"${basePath}/${escape_path_segment(admin_read_list_route_id(item))}${hidden_form_context_query_suffix(linkContext)}"
             val actions = admin_read_list_actions(href, includeEdit)
-            s"""<tr><td><code>${escape(item.id)}</code></td><td>${escape(item.label)}</td><td>${actions}</td></tr>"""
+            s"""<tr><td><code>${escape_html(item.id)}</code></td><td>${escape_html(item.label)}</td><td>${actions}</td></tr>"""
           }.mkString("\n")
         }
       s"""<div class="table-responsive"><table class="table table-sm table-hover align-middle">
@@ -1595,7 +1595,7 @@ trait StaticFormAppRendererComponentAdminPart {
          |  <tbody>${rows}</tbody>
          |</table></div>""".stripMargin
     } else {
-      val headings = schemaFields.map(x => s"<th>${escape(labels.getOrElse(x, x))}</th>").mkString
+      val headings = schemaFields.map(x => s"<th>${escape_html(labels.getOrElse(x, x))}</th>").mkString
       val rows =
         if (items.isEmpty) {
           admin_empty_table_cell(schemaFields.size + 1, emptyMessage)
@@ -1610,7 +1610,7 @@ trait StaticFormAppRendererComponentAdminPart {
                 else if (field == "value") values.getOrElse(field, item.value)
                 else admin_display_value(field, schemaFields.toSet, values)
               }
-              s"<td>${escape(value)}</td>"
+              s"<td>${escape_html(value)}</td>"
             }.mkString
             s"""<tr>${columns}<td>${admin_read_list_actions(href, includeEdit)}</td></tr>"""
           }.mkString("\n")
@@ -1653,10 +1653,10 @@ trait StaticFormAppRendererComponentAdminPart {
   ): String =
     if (includeEdit) {
       val edithref = append_path_before_query(href, "/edit")
-      s"""<div class="btn-group btn-group-sm" role="group" aria-label="Record actions"><a class="btn btn-outline-primary" href="${escape(href)}">Detail</a><a class="btn btn-outline-secondary" href="${escape(edithref)}">Edit</a></div>"""
+      s"""<div class="btn-group btn-group-sm" role="group" aria-label="Record actions"><a class="btn btn-outline-primary" href="${escape_html(href)}">Detail</a><a class="btn btn-outline-secondary" href="${escape_html(edithref)}">Edit</a></div>"""
     }
     else
-      s"""<a class="btn btn-outline-primary btn-sm" href="${escape(href)}">Detail</a>"""
+      s"""<a class="btn btn-outline-primary btn-sm" href="${escape_html(href)}">Detail</a>"""
 
   protected def append_path_before_query(
     href: String,
@@ -1734,7 +1734,7 @@ trait StaticFormAppRendererComponentAdminPart {
       case Some(xs: Seq[?]) => xs.toVector.map(_.toString)
       case Some(xs: java.util.List[?]) => xs.toArray.toVector.map(_.toString)
       case Some(value) => Vector(value.toString)
-      case None => record.getString("fields").map(lines).getOrElse(Vector.empty)
+      case None => record.getString("fields").map(nonempty_lines).getOrElse(Vector.empty)
     }
 
   protected def admin_operation_value_lines(
@@ -1744,16 +1744,19 @@ trait StaticFormAppRendererComponentAdminPart {
   ): Option[Vector[String]] =
     admin_operation_response(subsystem, path, form).flatMap {
       case OperationResponse.RecordResponse(record) =>
-        record.getString("fields").map(lines)
+        record.getString("fields").map(nonempty_lines)
       case _ =>
         None
     }
 
+  protected final def nonempty_lines(text: String): Vector[String] = lines(text)
+
+  // Continue to call existing overrides through the original method.
   protected def lines(text: String): Vector[String] =
     text.linesIterator.toVector.map(_.trim).filter(_.nonEmpty)
 
   protected def field_lines(text: String): Vector[(String, String)] =
-    lines(text).map { line =>
+    nonempty_lines(text).map { line =>
       val i = line.indexOf("=")
       if (i < 0) line -> ""
       else line.take(i) -> line.drop(i + 1)
@@ -1791,7 +1794,7 @@ trait StaticFormAppRendererComponentAdminPart {
   ): String = {
     val rows = fields.map {
       case (key, value) =>
-        s"""<tr><th>${escape(labels.getOrElse(key, key))}</th><td>${escape(value)}</td></tr>"""
+        s"""<tr><th>${escape_html(labels.getOrElse(key, key))}</th><td>${escape_html(value)}</td></tr>"""
     }.mkString("\n")
     s"""<div class="table-responsive"><table class="table table-sm table-hover align-middle">
        |  <tbody>${rows}</tbody>
@@ -1804,7 +1807,7 @@ trait StaticFormAppRendererComponentAdminPart {
       val (key, value) =
         if (i < 0) "value" -> line
         else line.take(i) -> line.drop(i + 1)
-      s"""<tr><th>${escape(key)}</th><td>${escape(value)}</td></tr>"""
+      s"""<tr><th>${escape_html(key)}</th><td>${escape_html(value)}</td></tr>"""
     }.mkString("\n")
     s"""<div class="table-responsive"><table class="table table-sm table-hover align-middle">
        |  <tbody>${rows}</tbody>
@@ -1820,7 +1823,7 @@ trait StaticFormAppRendererComponentAdminPart {
   protected def form_initial_fields(values: Map[String, String]): String =
     values.toVector
       .sortBy(_._1)
-      .map { case (key, value) => s"${escape(key)}=${escape(value)}" }
+      .map { case (key, value) => s"${escape_html(key)}=${escape_html(value)}" }
       .mkString("\n")
 
   protected def submitted_fields_rows(values: Map[String, String]): String =
@@ -1829,7 +1832,7 @@ trait StaticFormAppRendererComponentAdminPart {
     } else {
       values.toVector.sortBy(_._1).map {
         case (key, value) =>
-          s"""<tr><th>${escape(key)}</th><td>${escape(value)}</td></tr>"""
+          s"""<tr><th>${escape_html(key)}</th><td>${escape_html(value)}</td></tr>"""
       }.mkString("\n")
     }
 
@@ -1879,13 +1882,13 @@ trait StaticFormAppRendererComponentAdminPart {
         "update" -> "Update and command operations mutate aggregate state."
       ).map { case (kind, text) =>
         val count = grouped(kind).size
-        s"""<li><strong>${escape(kind)}</strong>: ${count} ${escape(text)}</li>"""
+        s"""<li><strong>${escape_html(kind)}</strong>: ${count} ${escape_html(text)}</li>"""
       }.mkString("\n")
       val rows = bindings.map { binding =>
         val path = form_operation_path(componentpath, binding.service, binding.operation)
         val style = if (binding.kind == "create") "btn-primary" else if (binding.kind == "update") "btn-warning" else "btn-outline-secondary"
         val label = aggregate_operation_action_label(binding.kind)
-        s"""<tr><td>${escape(binding.kind)}</td><td>${escape(binding.service)}</td><td>${escape(binding.operation)}</td><td><a class="btn btn-sm ${style}" href="${escape(path)}">${escape(label)}</a></td></tr>"""
+        s"""<tr><td>${escape_html(binding.kind)}</td><td>${escape_html(binding.service)}</td><td>${escape_html(binding.operation)}</td><td><a class="btn btn-sm ${style}" href="${escape_html(path)}">${escape_html(label)}</a></td></tr>"""
       }.mkString("\n")
       s"""<ul>${summary}</ul>
          |<div class="table-responsive"><table class="table table-sm">
@@ -1911,7 +1914,7 @@ trait StaticFormAppRendererComponentAdminPart {
         val path = form_operation_path(componentpath, binding.service, binding.operation, admin_operation_context("id" -> id, "crud.success.href" -> detailpath))
         val style = if (binding.kind == "update") "btn-warning" else "btn-outline-secondary"
         val label = aggregate_operation_action_label(binding.kind)
-        s"""<tr><td>${escape(binding.kind)}</td><td>${escape(binding.service)}</td><td>${escape(binding.operation)}</td><td><a class="btn btn-sm ${style}" href="${escape(path)}">${escape(label)}</a></td></tr>"""
+        s"""<tr><td>${escape_html(binding.kind)}</td><td>${escape_html(binding.service)}</td><td>${escape_html(binding.operation)}</td><td><a class="btn btn-sm ${style}" href="${escape_html(path)}">${escape_html(label)}</a></td></tr>"""
       }.mkString("\n")
       s"""<p>Instance operations are opened as normal Operation forms with the aggregate id prefilled.</p>
          |<div class="table-responsive"><table class="table table-sm">
@@ -2015,16 +2018,16 @@ trait StaticFormAppRendererComponentAdminPart {
         val viewpath = NamingConventions.toNormalizedSegment(definition.name)
         val viewnames =
           if (definition.viewNames.isEmpty) "default"
-          else definition.viewNames.map(escape).mkString(", ")
+          else definition.viewNames.map(escape_html).mkString(", ")
         val queries =
           if (definition.queries.isEmpty) "none"
-          else definition.queries.map(q => escape(q.name)).mkString(", ")
+          else definition.queries.map(q => escape_html(q.name)).mkString(", ")
         val sourceevents =
           if (definition.sourceEvents.isEmpty) "none"
-          else definition.sourceEvents.map(escape).mkString(", ")
+          else definition.sourceEvents.map(escape_html).mkString(", ")
         s"""<tr>
-           |  <td><a href="/web/${componentpath}/admin/views/${viewpath}">${escape(definition.name)}</a></td>
-           |  <td>${escape(definition.entityName)}</td>
+           |  <td><a href="/web/${componentpath}/admin/views/${viewpath}">${escape_html(definition.name)}</a></td>
+           |  <td>${escape_html(definition.entityName)}</td>
            |  <td>${viewnames}</td>
            |  <td>${queries}</td>
            |  <td>${sourceevents}</td>
@@ -2045,7 +2048,7 @@ trait StaticFormAppRendererComponentAdminPart {
         "Operation forms" -> s"/form/${componentpath}"
       ))
       Page(simple_page(
-        title = s"${escape(component.name)} View Administration",
+        title = s"${escape_html(component.name)} View Administration",
         subtitle = "View read management baseline",
         body =
           s"""${nav}
@@ -2083,12 +2086,12 @@ trait StaticFormAppRendererComponentAdminPart {
         case Some(d) =>
           s"""<div class="table-responsive"><table class="table table-sm table-hover align-middle">
              |  <tbody>
-             |    <tr><th>View</th><td>${escape(d.name)}</td></tr>
-             |    <tr><th>Entity</th><td>${escape(d.entityName)}</td></tr>
-             |    <tr><th>Names</th><td>${escape(if (d.viewNames.isEmpty) "default" else d.viewNames.mkString(", "))}</td></tr>
-             |    <tr><th>Queries</th><td>${escape(if (d.queries.isEmpty) "none" else d.queries.map(_.name).mkString(", "))}</td></tr>
-             |    <tr><th>Source events</th><td>${escape(if (d.sourceEvents.isEmpty) "none" else d.sourceEvents.mkString(", "))}</td></tr>
-             |    <tr><th>Rebuildable</th><td>${escape(d.rebuildable.map(_.toString).getOrElse("unspecified"))}</td></tr>
+             |    <tr><th>View</th><td>${escape_html(d.name)}</td></tr>
+             |    <tr><th>Entity</th><td>${escape_html(d.entityName)}</td></tr>
+             |    <tr><th>Names</th><td>${escape_html(if (d.viewNames.isEmpty) "default" else d.viewNames.mkString(", "))}</td></tr>
+             |    <tr><th>Queries</th><td>${escape_html(if (d.queries.isEmpty) "none" else d.queries.map(_.name).mkString(", "))}</td></tr>
+             |    <tr><th>Source events</th><td>${escape_html(if (d.sourceEvents.isEmpty) "none" else d.sourceEvents.mkString(", "))}</td></tr>
+             |    <tr><th>Rebuildable</th><td>${escape_html(d.rebuildable.map(_.toString).getOrElse("unspecified"))}</td></tr>
              |  </tbody>
              |</table></div>""".stripMargin
         case None =>
@@ -2109,7 +2112,7 @@ trait StaticFormAppRendererComponentAdminPart {
         webschema.fields
       )
       Page(simple_page(
-        title = s"${escape(component.name)} ${escape(title_label(viewpath))} View",
+        title = s"${escape_html(component.name)} ${escape_html(title_label(viewpath))} View",
         subtitle = "View read baseline",
         body =
           s"""${nav}
@@ -2156,7 +2159,7 @@ trait StaticFormAppRendererComponentAdminPart {
         )
       }.getOrElse(admin_empty_state(s"No canonical Entity ID is available for ${id}."))
       Page(simple_page(
-        title = s"${escape(component.name)} ${escape(title_label(viewpath))} View Detail",
+        title = s"${escape_html(component.name)} ${escape_html(title_label(viewpath))} View Detail",
         subtitle = "View instance read baseline",
         body =
           s"""${nav}
@@ -2174,22 +2177,22 @@ trait StaticFormAppRendererComponentAdminPart {
         val aggregatepath = NamingConventions.toNormalizedSegment(definition.name)
         val members =
           if (definition.members.isEmpty) "none"
-          else definition.members.map(m => escape(s"${m.name}:${m.entityName}")).mkString(", ")
+          else definition.members.map(m => escape_html(s"${m.name}:${m.entityName}")).mkString(", ")
         val commands =
           if (definition.commands.isEmpty) "none"
-          else definition.commands.map(c => escape(c.name)).mkString(", ")
+          else definition.commands.map(c => escape_html(c.name)).mkString(", ")
         val creates =
           if (definition.creates.isEmpty) "none"
-          else definition.creates.map(c => escape(c.name)).mkString(", ")
+          else definition.creates.map(c => escape_html(c.name)).mkString(", ")
         val state =
           if (definition.state.isEmpty) "none"
-          else definition.state.map(s => escape(s.name)).mkString(", ")
+          else definition.state.map(s => escape_html(s.name)).mkString(", ")
         val invariants =
           if (definition.invariants.isEmpty) "none"
-          else definition.invariants.map(i => escape(i.name)).mkString(", ")
+          else definition.invariants.map(i => escape_html(i.name)).mkString(", ")
         s"""<tr>
-           |  <td><a href="/web/${componentpath}/admin/aggregates/${aggregatepath}">${escape(definition.name)}</a></td>
-           |  <td>${escape(definition.entityName)}</td>
+           |  <td><a href="/web/${componentpath}/admin/aggregates/${aggregatepath}">${escape_html(definition.name)}</a></td>
+           |  <td>${escape_html(definition.entityName)}</td>
            |  <td>${members}</td>
            |  <td>${creates}</td>
            |  <td>${commands}</td>
@@ -2211,7 +2214,7 @@ trait StaticFormAppRendererComponentAdminPart {
         "Operation forms" -> s"/form/${componentpath}"
       ))
       Page(simple_page(
-        title = s"${escape(component.name)} Aggregate Administration",
+        title = s"${escape_html(component.name)} Aggregate Administration",
         subtitle = "Aggregate CRUD management baseline",
         body =
           s"""${nav}
@@ -2249,13 +2252,13 @@ trait StaticFormAppRendererComponentAdminPart {
         case Some(d) =>
           s"""<div class="table-responsive"><table class="table table-sm table-hover align-middle">
              |  <tbody>
-             |    <tr><th>Aggregate</th><td>${escape(d.name)}</td></tr>
-             |    <tr><th>Entity</th><td>${escape(d.entityName)}</td></tr>
-             |    <tr><th>Members</th><td>${escape(if (d.members.isEmpty) "none" else d.members.map(m => s"${m.name}:${m.entityName}").mkString(", "))}</td></tr>
-             |    <tr><th>Creates</th><td>${escape(if (d.creates.isEmpty) "none" else d.creates.map(_.name).mkString(", "))}</td></tr>
-             |    <tr><th>Commands</th><td>${escape(if (d.commands.isEmpty) "none" else d.commands.map(_.name).mkString(", "))}</td></tr>
-             |    <tr><th>State</th><td>${escape(if (d.state.isEmpty) "none" else d.state.map(_.name).mkString(", "))}</td></tr>
-             |    <tr><th>Invariants</th><td>${escape(if (d.invariants.isEmpty) "none" else d.invariants.map(_.name).mkString(", "))}</td></tr>
+             |    <tr><th>Aggregate</th><td>${escape_html(d.name)}</td></tr>
+             |    <tr><th>Entity</th><td>${escape_html(d.entityName)}</td></tr>
+             |    <tr><th>Members</th><td>${escape_html(if (d.members.isEmpty) "none" else d.members.map(m => s"${m.name}:${m.entityName}").mkString(", "))}</td></tr>
+             |    <tr><th>Creates</th><td>${escape_html(if (d.creates.isEmpty) "none" else d.creates.map(_.name).mkString(", "))}</td></tr>
+             |    <tr><th>Commands</th><td>${escape_html(if (d.commands.isEmpty) "none" else d.commands.map(_.name).mkString(", "))}</td></tr>
+             |    <tr><th>State</th><td>${escape_html(if (d.state.isEmpty) "none" else d.state.map(_.name).mkString(", "))}</td></tr>
+             |    <tr><th>Invariants</th><td>${escape_html(if (d.invariants.isEmpty) "none" else d.invariants.map(_.name).mkString(", "))}</td></tr>
              |  </tbody>
              |</table></div>""".stripMargin
         case None =>
@@ -2277,7 +2280,7 @@ trait StaticFormAppRendererComponentAdminPart {
       )
       val operations = aggregate_operation_actions(component, aggregateName)
       Page(simple_page(
-        title = s"${escape(component.name)} ${escape(title_label(aggregatepath))} Aggregate",
+        title = s"${escape_html(component.name)} ${escape_html(title_label(aggregatepath))} Aggregate",
         subtitle = "Aggregate read baseline",
         body =
           s"""${nav}
@@ -2328,7 +2331,7 @@ trait StaticFormAppRendererComponentAdminPart {
         admin_empty_state(s"No instance operations are available for unresolved id ${id}.")
       )
       Page(simple_page(
-        title = s"${escape(component.name)} ${escape(title_label(aggregatepath))} Aggregate Detail",
+        title = s"${escape_html(component.name)} ${escape_html(title_label(aggregatepath))} Aggregate Detail",
         subtitle = "Aggregate instance read baseline",
         body =
           s"""${nav}
@@ -2349,7 +2352,7 @@ trait StaticFormAppRendererComponentAdminPart {
         "Operation forms" -> s"/form/${componentpath}"
       ))
       Page(simple_page(
-        title = s"${escape(component.name)} Data Administration",
+        title = s"${escape_html(component.name)} Data Administration",
         subtitle = "Data record management baseline",
         body =
           s"""${nav}
@@ -2394,7 +2397,7 @@ trait StaticFormAppRendererComponentAdminPart {
         "Operation forms" -> s"/form/${componentpath}"
       ))
       Page(simple_page(
-        title = s"${escape(component.name)} ${escape(title_label(datapath))} Data Administration",
+        title = s"${escape_html(component.name)} ${escape_html(title_label(datapath))} Data Administration",
         subtitle = "Data record list baseline",
         body =
           s"""${nav}
@@ -2402,10 +2405,10 @@ trait StaticFormAppRendererComponentAdminPart {
              |  <div class="card-body">
              |    <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-3">
              |      <div>
-             |        <h2 class="card-title mb-1">${escape(title_label(datapath))} records</h2>
-             |        <p class="card-text text-body-secondary">List with paging${result.total.map(t => s" · total ${escape(t.toString)}").getOrElse("")}</p>
+             |        <h2 class="card-title mb-1">${escape_html(title_label(datapath))} records</h2>
+             |        <p class="card-text text-body-secondary">List with paging${result.total.map(t => s" · total ${escape_html(t.toString)}").getOrElse("")}</p>
              |      </div>
-             |      <a class="btn btn-primary" href="${escape(basepath)}/new">New ${escape(title_label(datapath))}</a>
+             |      <a class="btn btn-primary" href="${escape_html(basepath)}/new">New ${escape_html(title_label(datapath))}</a>
              |    </div>
              |    ${warninghtml}
              |    ${table}
@@ -2431,15 +2434,15 @@ trait StaticFormAppRendererComponentAdminPart {
       ))
       val body = admin_data_record_table(subsystem, componentpath, datapath, id, webDescriptor)
       Page(simple_page(
-        title = s"${escape(component.name)} ${escape(title_label(datapath))} Data Detail",
+        title = s"${escape_html(component.name)} ${escape_html(title_label(datapath))} Data Detail",
         subtitle = "Data record detail baseline",
         body =
           s"""${nav}
              |<article class="card admin-card">
              |  <div class="card-body">
              |    <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-3">
-             |      <h2 class="card-title mb-0">${escape(title_label(datapath))} detail</h2>
-             |      <a class="btn btn-primary" href="${escape(basepath)}/${escape(id)}/edit">Edit</a>
+             |      <h2 class="card-title mb-0">${escape_html(title_label(datapath))} detail</h2>
+             |      <a class="btn btn-primary" href="${escape_html(basepath)}/${escape_html(id)}/edit">Edit</a>
              |    </div>
              |    ${body}
              |  </div>
@@ -2482,20 +2485,20 @@ trait StaticFormAppRendererComponentAdminPart {
         s"Back to ${title_label(datapath)} records" -> webbasepath
       ))
       Page(simple_page(
-        title = s"${escape(component.name)} ${escape(title_label(datapath))} Data Edit",
+        title = s"${escape_html(component.name)} ${escape_html(title_label(datapath))} Data Edit",
         subtitle = "Data record edit baseline",
         body =
           s"""${nav}
              |<article class="card admin-card">
              |  <div class="card-body">
-             |    <h2 class="card-title">Edit ${escape(title_label(datapath))}</h2>
+             |    <h2 class="card-title">Edit ${escape_html(title_label(datapath))}</h2>
              |    ${form_error_panel(values)}${form_validation_panel(effectivevalidation)}
-             |    <form method="post" action="${escape(actionpath)}" class="admin-form">
+             |    <form method="post" action="${escape_html(actionpath)}" class="admin-form">
              |      ${controls}
              |      ${hiddencontext}
              |      <div class="d-flex flex-wrap gap-2">
              |        <button type="submit" class="btn btn-primary">Update</button>
-             |        <a class="btn btn-outline-secondary" href="${escape(webbasepath)}/${escape(id)}">Cancel</a>
+             |        <a class="btn btn-outline-secondary" href="${escape_html(webbasepath)}/${escape_html(id)}">Cancel</a>
              |      </div>
              |    </form>
              |  </div>
@@ -2531,20 +2534,20 @@ trait StaticFormAppRendererComponentAdminPart {
         "Data CRUD" -> s"/web/${componentpath}/admin/data"
       ))
       Page(simple_page(
-        title = s"${escape(component.name)} ${escape(title_label(datapath))} Data New",
+        title = s"${escape_html(component.name)} ${escape_html(title_label(datapath))} Data New",
         subtitle = "Data record create baseline",
         body =
           s"""${nav}
              |<article class="card admin-card">
              |  <div class="card-body">
-             |    <h2 class="card-title">New ${escape(title_label(datapath))}</h2>
+             |    <h2 class="card-title">New ${escape_html(title_label(datapath))}</h2>
              |    ${form_error_panel(values)}${form_validation_panel(effectivevalidation)}
-             |    <form method="post" action="${escape(actionpath)}" class="admin-form">
+             |    <form method="post" action="${escape_html(actionpath)}" class="admin-form">
              |      ${controls}
              |      ${hiddencontext}
              |      <div class="d-flex flex-wrap gap-2">
              |        <button type="submit" class="btn btn-primary">Create</button>
-             |        <a class="btn btn-outline-secondary" href="${escape(webbasepath)}">Cancel</a>
+             |        <a class="btn btn-outline-secondary" href="${escape_html(webbasepath)}">Cancel</a>
              |      </div>
              |    </form>
              |  </div>
@@ -2565,7 +2568,7 @@ trait StaticFormAppRendererComponentAdminPart {
     val datapath = NamingConventions.toNormalizedSegment(dataName)
     val webbasepath = s"/web/${componentpath}/admin/data/${datapath}"
     Page(simple_page(
-      title = s"${escape(componentName)} ${escape(title_label(datapath))} Data Update Result",
+      title = s"${escape_html(componentName)} ${escape_html(title_label(datapath))} Data Update Result",
       subtitle = "Data record update submission baseline",
       body =
         s"""${admin_nav_card(Vector(
@@ -2575,7 +2578,7 @@ trait StaticFormAppRendererComponentAdminPart {
            ))}
            |${admin_card(
              "Update submitted",
-             s"""<p>${escape(message)}</p>
+             s"""<p>${escape_html(message)}</p>
                 |${admin_table(Some(admin_result_rows(applied, resultStatus, message)), submitted_fields_rows(values))}""".stripMargin
            )}""".stripMargin
     ))
@@ -2593,7 +2596,7 @@ trait StaticFormAppRendererComponentAdminPart {
     val datapath = NamingConventions.toNormalizedSegment(dataName)
     val webbasepath = s"/web/${componentpath}/admin/data/${datapath}"
     Page(simple_page(
-      title = s"${escape(componentName)} ${escape(title_label(datapath))} Data Create Result",
+      title = s"${escape_html(componentName)} ${escape_html(title_label(datapath))} Data Create Result",
       subtitle = "Data record create submission baseline",
       body =
         s"""${admin_nav_card(Vector(
@@ -2602,7 +2605,7 @@ trait StaticFormAppRendererComponentAdminPart {
            ))}
            |${admin_card(
              "Create submitted",
-             s"""<p>${escape(message)}</p>
+             s"""<p>${escape_html(message)}</p>
                 |${admin_table(Some(admin_result_rows(applied, resultStatus, message)), submitted_fields_rows(values))}""".stripMargin
            )}""".stripMargin
     ))
@@ -2619,6 +2622,6 @@ trait StaticFormAppRendererComponentAdminPart {
       "result.ok" -> (resultStatus >= 200 && resultStatus < 400).toString,
       "result.body" -> resultBody
     ).map { case (key, value) =>
-      s"<tr><th>${escape(key)}</th><td>${escape(value)}</td></tr>"
+      s"<tr><th>${escape_html(key)}</th><td>${escape_html(value)}</td></tr>"
     }.mkString
 }

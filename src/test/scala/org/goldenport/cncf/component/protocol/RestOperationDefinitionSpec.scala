@@ -79,7 +79,7 @@ class RestOperationDefinitionSpec extends AnyWordSpec with Matchers with GivenWh
   // ------------------------------------------------------------------
   private def resolve_method(op: RestOperationDefinition): HttpRequest.Method =
     op.restOperationSpecification.method.getOrElse {
-      op.operationAttribute match {
+      op.operation_Attribute match {
         case OperationAttribute.Query => HttpRequest.GET
         case OperationAttribute.Command => HttpRequest.POST
         case _ => HttpRequest.POST

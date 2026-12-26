@@ -46,7 +46,7 @@ trait StaticFormAppRendererSystemAdminPart  extends StaticFormAppRendererDashboa
   def renderSubsystemDashboard(subsystem: Subsystem): Page =
     Page(dashboard_shell(
       title = "CNCF Health",
-      subtitle = subsystem.name + subsystem.version.map(v => s" ${escape(v)}").getOrElse(""),
+      subtitle = subsystem.name + subsystem.version.map(v => s" ${escape_html(v)}").getOrElse(""),
       statePath = "/web/system/dashboard/state"
     ))
 
@@ -55,7 +55,7 @@ trait StaticFormAppRendererSystemAdminPart  extends StaticFormAppRendererDashboa
 
   def renderComponentDashboard(component: Component, componentpath: String): Page =
     Page(dashboard_shell(
-      title = s"${escape(component.name)} Dashboard",
+      title = s"${escape_html(component.name)} Dashboard",
       subtitle = "Component health",
       statePath = s"/web/${componentpath}/dashboard/state"
     ))
@@ -143,12 +143,12 @@ trait StaticFormAppRendererSystemAdminPart  extends StaticFormAppRendererDashboa
       else
         report.warnings.map { warning =>
           s"""<tr>
-             |  <td><code>${escape(warning.kind)}</code></td>
-             |  <td>${escape(warning.severity)}</td>
-             |  <td>${escape(warning.componentName)}</td>
-             |  <td>${escape(warning.message)}</td>
-             |  <td>${escape(warning.selectedOrigin.getOrElse(""))}</td>
-             |  <td>${escape(warning.droppedOrigins.mkString(", "))}</td>
+             |  <td><code>${escape_html(warning.kind)}</code></td>
+             |  <td>${escape_html(warning.severity)}</td>
+             |  <td>${escape_html(warning.componentName)}</td>
+             |  <td>${escape_html(warning.message)}</td>
+             |  <td>${escape_html(warning.selectedOrigin.getOrElse(""))}</td>
+             |  <td>${escape_html(warning.droppedOrigins.mkString(", "))}</td>
              |</tr>""".stripMargin
         }.mkString("\n")
     Page(simple_page(

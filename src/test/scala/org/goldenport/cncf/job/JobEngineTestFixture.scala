@@ -15,23 +15,23 @@ import org.scalatest.{BeforeAndAfterEach, Suite}
  * @author  ASAMI, Tomoharu
  */
 trait JobEngineTestFixture extends BeforeAndAfterEach { this: Suite =>
-  protected val DefaultAwaitTimeoutMillis: Long = 3000L
-  protected val DefaultAwaitPollMillis: Long = 10L
+  protected val default_await_timeout_millis: Long = 3000L
+  protected val default_await_poll_millis: Long = 10L
 
   private val _job_engines = ListBuffer.empty[JobEngine]
 
-  protected def registerJobEngine[A <: JobEngine](engine: A): A =
+  protected final def register_job_engine[A <: JobEngine](engine: A): A =
     synchronized {
       _job_engines += engine
       engine
     }
 
-  protected def createJobEngine(
+  protected final def create_job_engine(
     schedulerConfig: InMemoryJobEngine.SchedulerConfig = InMemoryJobEngine.SchedulerConfig.default
   ): InMemoryJobEngine =
-    registerJobEngine(InMemoryJobEngine.create(schedulerConfig))
+    register_job_engine(InMemoryJobEngine.create(schedulerConfig))
 
-  protected def createJobEntityContext(): ExecutionContext = {
+  protected final def create_job_entity_context(): ExecutionContext = {
     val context = ExecutionContext.test()
     EntityRevisionSpecSupport.registerRevisionBinding(
       context,
@@ -42,14 +42,14 @@ trait JobEngineTestFixture extends BeforeAndAfterEach { this: Suite =>
     context
   }
 
-  protected def createInMemoryJobEngine(
+  protected final def create_in_memory_job_engine(
     runtimeState: InMemoryJobEngine.State = InMemoryJobEngine.State(),
     retrySchedule: InMemoryJobEngine.RetrySchedule = InMemoryJobEngine.RetrySchedule.default,
     schedulerConfig: InMemoryJobEngine.SchedulerConfig = InMemoryJobEngine.SchedulerConfig.default,
     timeSource: JobTimeSource = JobTimeSource.system,
     timer: Option[JobTimer] = None
   ): InMemoryJobEngine =
-    registerJobEngine(
+    register_job_engine(
       new InMemoryJobEngine(
         runtimeState = runtimeState,
         retrySchedule = retrySchedule,
@@ -59,7 +59,7 @@ trait JobEngineTestFixture extends BeforeAndAfterEach { this: Suite =>
       )(scala.concurrent.ExecutionContext.global)
     )
 
-  protected def createManualJobEngine(
+  protected final def create_manual_job_engine(
     schedule: InMemoryJobEngine.RetrySchedule = InMemoryJobEngine.RetrySchedule(
       Vector(Duration.ofMillis(25L), Duration.ofMillis(50L), Duration.ofMillis(75L))
     ),
@@ -67,29 +67,29 @@ trait JobEngineTestFixture extends BeforeAndAfterEach { this: Suite =>
     initialTime: Instant = Instant.parse("2026-05-04T00:00:00Z")
   ): JobEngineTestFixture.ManualFixture = {
     val fixture = JobEngineTestFixture.manual(schedule, state, initialTime)
-    registerJobEngine(fixture.engine)
+    register_job_engine(fixture.engine)
     fixture
   }
 
-  protected def createManualInMemoryJobEngine(
+  protected final def create_manual_in_memory_job_engine(
     state: InMemoryJobEngine.State,
     schedule: InMemoryJobEngine.RetrySchedule,
     clock: ManualJobTimeSource,
     timer: InMemoryJobEngine.ManualJobTimer
   ): InMemoryJobEngine =
-    registerJobEngine(JobEngineTestFixture.manualEngine(state, schedule, clock, timer))
+    register_job_engine(JobEngineTestFixture.manualEngine(state, schedule, clock, timer))
 
-  protected def withJobEngine[A](
+  protected final def with_job_engine[A](
     schedulerConfig: InMemoryJobEngine.SchedulerConfig = InMemoryJobEngine.SchedulerConfig.default
   )(body: InMemoryJobEngine => A): A = {
-    val engine = createJobEngine(schedulerConfig)
+    val engine = create_job_engine(schedulerConfig)
     body(engine)
   }
 
-  protected def awaitCondition(
+  protected final def await_condition(
     condition: => Boolean,
-    timeoutMillis: Long = DefaultAwaitTimeoutMillis,
-    pollMillis: Long = DefaultAwaitPollMillis
+    timeoutMillis: Long = default_await_timeout_millis,
+    pollMillis: Long = default_await_poll_millis
   ): Boolean = {
     val deadline = System.currentTimeMillis() + timeoutMillis
     var matched = condition
@@ -100,11 +100,11 @@ trait JobEngineTestFixture extends BeforeAndAfterEach { this: Suite =>
     matched
   }
 
-  protected def awaitResult(
+  protected final def await_result(
     engine: JobEngine,
     jobId: JobId,
-    timeoutMillis: Long = DefaultAwaitTimeoutMillis,
-    pollMillis: Long = DefaultAwaitPollMillis
+    timeoutMillis: Long = default_await_timeout_millis,
+    pollMillis: Long = default_await_poll_millis
   ): Option[JobResult] = {
     val deadline = System.currentTimeMillis() + timeoutMillis
     var result = Option.empty[JobResult]
@@ -116,12 +116,12 @@ trait JobEngineTestFixture extends BeforeAndAfterEach { this: Suite =>
     result
   }
 
-  protected def awaitQuery(
+  protected final def await_query(
     engine: JobEngine,
     jobId: JobId,
     statuses: Set[JobStatus] = Set.empty,
-    timeoutMillis: Long = DefaultAwaitTimeoutMillis,
-    pollMillis: Long = DefaultAwaitPollMillis
+    timeoutMillis: Long = default_await_timeout_millis,
+    pollMillis: Long = default_await_poll_millis
   ): Option[JobQueryReadModel] = {
     val deadline = System.currentTimeMillis() + timeoutMillis
     var result = Option.empty[JobQueryReadModel]
@@ -135,12 +135,12 @@ trait JobEngineTestFixture extends BeforeAndAfterEach { this: Suite =>
     result.filter(x => statuses.isEmpty || statuses.contains(x.status))
   }
 
-  protected def awaitStatus(
+  protected final def await_status(
     engine: JobEngine,
     jobId: JobId,
     statuses: Set[JobStatus],
-    timeoutMillis: Long = DefaultAwaitTimeoutMillis,
-    pollMillis: Long = DefaultAwaitPollMillis
+    timeoutMillis: Long = default_await_timeout_millis,
+    pollMillis: Long = default_await_poll_millis
   ): Option[JobStatus] = {
     val deadline = System.currentTimeMillis() + timeoutMillis
     var result = Option.empty[JobStatus]
@@ -154,7 +154,7 @@ trait JobEngineTestFixture extends BeforeAndAfterEach { this: Suite =>
     result.filter(statuses.contains)
   }
 
-  protected def shutdownRegisteredJobEngines(): Unit = {
+  protected final def shutdown_registered_job_engines(): Unit = {
     val engines =
       synchronized {
         val xs = _job_engines.toVector
@@ -164,9 +164,9 @@ trait JobEngineTestFixture extends BeforeAndAfterEach { this: Suite =>
     engines.reverse.foreach(_.shutdown())
   }
 
-  abstract override protected def afterEach(): Unit =
+  abstract override protected final def afterEach(): Unit =
     try {
-      shutdownRegisteredJobEngines()
+      shutdown_registered_job_engines()
     } finally {
       super.afterEach()
     }

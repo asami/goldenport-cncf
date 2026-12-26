@@ -51,7 +51,7 @@ trait StaticFormAppRendererJobPart {
         ),
         200,
         "application/json",
-        s"""{"jobId":"${json(jobId)}","jobStatus":"accepted","message":"Job result is available from this system page."}"""
+        s"""{"jobId":"${escape_json_string(jobId)}","jobStatus":"accepted","message":"Job result is available from this system page."}"""
       ),
       system_job_template("Job result")
     )
@@ -104,7 +104,7 @@ trait StaticFormAppRendererJobPart {
     title: String
   ): String =
     s"""<article>
-       |  <h2>${escape(title)}</h2>
+       |  <h2>${escape_html(title)}</h2>
        |  <textus:job-ticket></textus:job-ticket>
        |  <textus:action-link source="result.action.detail" class="btn btn-outline-secondary btn-sm"></textus:action-link>
        |  <textus-error-panel source="error"></textus-error-panel>
@@ -155,14 +155,14 @@ trait StaticFormAppRendererJobPart {
         """<tr><td colspan="7" class="text-secondary">No task records are available.</td></tr>"""
       else
         model.tasks.tasks.map { task =>
-          s"""<tr><td><code>${escape(task.taskId.value)}</code></td><td>${escape(task.status.toString)}</td><td>${escape(task.component.getOrElse(""))}</td><td>${escape(task.operation.getOrElse(""))}</td><td>${escape(task.result.message.getOrElse(""))}</td><td>${escape(task.startedAt.toString)}</td><td>${escape(task.finishedAt.map(_.toString).getOrElse(""))}</td></tr>"""
+          s"""<tr><td><code>${escape_html(task.taskId.value)}</code></td><td>${escape_html(task.status.toString)}</td><td>${escape_html(task.component.getOrElse(""))}</td><td>${escape_html(task.operation.getOrElse(""))}</td><td>${escape_html(task.result.message.getOrElse(""))}</td><td>${escape_html(task.startedAt.toString)}</td><td>${escape_html(task.finishedAt.map(_.toString).getOrElse(""))}</td></tr>"""
         }.mkString("\n")
     val eventrows =
       if (model.timeline.events.isEmpty)
         """<tr><td colspan="5" class="text-secondary">No timeline events are available.</td></tr>"""
       else
         model.timeline.events.map { event =>
-          s"""<tr><td>${event.sequence}</td><td>${escape(event.kind)}</td><td>${escape(event.occurredAt.toString)}</td><td>${escape(event.taskId.map(_.value).getOrElse(""))}</td><td>${escape(event.note.getOrElse(""))}</td></tr>"""
+          s"""<tr><td>${event.sequence}</td><td>${escape_html(event.kind)}</td><td>${escape_html(event.occurredAt.toString)}</td><td>${escape_html(event.taskId.map(_.value).getOrElse(""))}</td><td>${escape_html(event.note.getOrElse(""))}</td></tr>"""
         }.mkString("\n")
     Page(simple_page(
       title = s"System Admin Job ${model.jobId.value}",
@@ -176,13 +176,13 @@ trait StaticFormAppRendererJobPart {
            |${admin_card(
              "Summary",
              s"""<dl class="row mb-0">
-           |    <dt class="col-sm-3">Job ID</dt><dd class="col-sm-9"><code>${escape(model.jobId.value)}</code></dd>
-           |    <dt class="col-sm-3">Status</dt><dd class="col-sm-9">${escape(model.status.toString)}</dd>
-           |    <dt class="col-sm-3">Persistence</dt><dd class="col-sm-9">${escape(model.persistence.toString)}</dd>
-           |    <dt class="col-sm-3">Target</dt><dd class="col-sm-9"><code>${escape(target)}</code></dd>
-           |    <dt class="col-sm-3">Result</dt><dd class="col-sm-9">${escape(model.resultSummary.message.getOrElse(""))}</dd>
-           |    <dt class="col-sm-3">Trace ID</dt><dd class="col-sm-9"><code>${escape(model.lineage.correlationId.getOrElse(model.debug.parameters.getOrElse("traceId", "")))}</code></dd>
-           |    <dt class="col-sm-3">Updated</dt><dd class="col-sm-9">${escape(model.updatedAt.toString)}</dd>
+           |    <dt class="col-sm-3">Job ID</dt><dd class="col-sm-9"><code>${escape_html(model.jobId.value)}</code></dd>
+           |    <dt class="col-sm-3">Status</dt><dd class="col-sm-9">${escape_html(model.status.toString)}</dd>
+           |    <dt class="col-sm-3">Persistence</dt><dd class="col-sm-9">${escape_html(model.persistence.toString)}</dd>
+           |    <dt class="col-sm-3">Target</dt><dd class="col-sm-9"><code>${escape_html(target)}</code></dd>
+           |    <dt class="col-sm-3">Result</dt><dd class="col-sm-9">${escape_html(model.resultSummary.message.getOrElse(""))}</dd>
+           |    <dt class="col-sm-3">Trace ID</dt><dd class="col-sm-9"><code>${escape_html(model.lineage.correlationId.getOrElse(model.debug.parameters.getOrElse("traceId", "")))}</code></dd>
+           |    <dt class="col-sm-3">Updated</dt><dd class="col-sm-9">${escape_html(model.updatedAt.toString)}</dd>
            |  </dl>""".stripMargin
            )}
            |${admin_card("Calltree", calltree)}
@@ -214,7 +214,7 @@ trait StaticFormAppRendererJobPart {
       else
         jobs.map(application_job_row(appPath, _)).mkString("\n")
     Page(simple_page(
-      title = s"${escape(app)} Jobs",
+      title = s"${escape_html(app)} Jobs",
       subtitle = "Your application jobs",
       body =
         s"""<article class="card">
@@ -224,7 +224,7 @@ trait StaticFormAppRendererJobPart {
            |        <h2 class="h5 card-title mb-1">My jobs</h2>
            |        <p class="text-secondary mb-0">Jobs started from this application by the current user or session.</p>
            |      </div>
-           |      <a class="btn btn-outline-secondary btn-sm" href="/web/${escape(appPath)}">Back to application</a>
+           |      <a class="btn btn-outline-secondary btn-sm" href="/web/${escape_html(appPath)}">Back to application</a>
            |    </div>
            |    <div class="table-responsive">
            |      <table class="table table-sm table-hover align-middle mb-0">
@@ -248,7 +248,7 @@ trait StaticFormAppRendererJobPart {
     )
     val result = model.result.map(_.print).getOrElse(model.resultSummary.message.getOrElse(""))
     Page(simple_page(
-      title = s"${escape(app)} Job ${model.jobId.value}",
+      title = s"${escape_html(app)} Job ${model.jobId.value}",
       subtitle = "Application job result",
       body =
         s"""<article class="card mb-3">
@@ -256,22 +256,22 @@ trait StaticFormAppRendererJobPart {
            |    <div class="d-flex flex-wrap justify-content-between gap-2 align-items-start mb-3">
            |      <div>
            |        <h2 class="h5 card-title mb-1">Job result</h2>
-           |        <p class="text-secondary mb-0"><code>${escape(target)}</code></p>
+           |        <p class="text-secondary mb-0"><code>${escape_html(target)}</code></p>
            |      </div>
-           |      <a class="btn btn-outline-secondary btn-sm" href="/web/${escape(appPath)}/jobs">My jobs</a>
+           |      <a class="btn btn-outline-secondary btn-sm" href="/web/${escape_html(appPath)}/jobs">My jobs</a>
            |    </div>
            |    <dl class="row mb-0">
-           |      <dt class="col-sm-3">Job ID</dt><dd class="col-sm-9"><code>${escape(model.jobId.value)}</code></dd>
-           |      <dt class="col-sm-3">Status</dt><dd class="col-sm-9"><span class="badge text-bg-${escape(job_status_variant(model.status.toString))}">${escape(model.status.toString)}</span></dd>
-           |      <dt class="col-sm-3">Result</dt><dd class="col-sm-9">${escape(model.resultSummary.message.getOrElse(""))}</dd>
-           |      <dt class="col-sm-3">Updated</dt><dd class="col-sm-9">${escape(model.updatedAt.toString)}</dd>
+           |      <dt class="col-sm-3">Job ID</dt><dd class="col-sm-9"><code>${escape_html(model.jobId.value)}</code></dd>
+           |      <dt class="col-sm-3">Status</dt><dd class="col-sm-9"><span class="badge text-bg-${escape_html(job_status_variant(model.status.toString))}">${escape_html(model.status.toString)}</span></dd>
+           |      <dt class="col-sm-3">Result</dt><dd class="col-sm-9">${escape_html(model.resultSummary.message.getOrElse(""))}</dd>
+           |      <dt class="col-sm-3">Updated</dt><dd class="col-sm-9">${escape_html(model.updatedAt.toString)}</dd>
            |    </dl>
            |  </div>
            |</article>
            |<article class="card mb-3">
            |  <div class="card-body">
            |    <h2 class="h5 card-title">Response</h2>
-           |    <pre class="bg-light border rounded p-3 mb-0"><code>${escape(result)}</code></pre>
+           |    <pre class="bg-light border rounded p-3 mb-0"><code>${escape_html(result)}</code></pre>
            |  </div>
            |</article>
            |<article class="card">
@@ -292,7 +292,7 @@ trait StaticFormAppRendererJobPart {
     model: JobQueryReadModel
   ): String = {
     val target = job_target(model)
-    s"""<tr><td><code>${escape(model.jobId.value)}</code></td><td>${escape(model.status.toString)}</td><td><code>${escape(target)}</code></td><td>${escape(model.resultSummary.message.getOrElse(""))}</td><td>${escape(model.updatedAt.toString)}</td><td><a href="/web/${escape(appPath)}/jobs/${escape_path_segment(model.jobId.value)}">Open</a></td></tr>"""
+    s"""<tr><td><code>${escape_html(model.jobId.value)}</code></td><td>${escape_html(model.status.toString)}</td><td><code>${escape_html(target)}</code></td><td>${escape_html(model.resultSummary.message.getOrElse(""))}</td><td>${escape_html(model.updatedAt.toString)}</td><td><a href="/web/${escape_html(appPath)}/jobs/${escape_path_segment(model.jobId.value)}">Open</a></td></tr>"""
   }
 
   protected def system_admin_job_row(
@@ -302,7 +302,7 @@ trait StaticFormAppRendererJobPart {
     val trace = model.lineage.correlationId
       .orElse(model.debug.parameters.get("traceId"))
       .getOrElse("")
-    s"""<tr><td><code>${escape(model.jobId.value)}</code></td><td>${escape(model.status.toString)}</td><td><code>${escape(target)}</code></td><td>${escape(model.resultSummary.message.getOrElse(""))}</td><td><code>${escape(trace)}</code></td><td>${escape(model.updatedAt.toString)}</td><td><a href="/web/system/admin/jobs/${escape_path_segment(model.jobId.value)}">Open</a></td></tr>"""
+    s"""<tr><td><code>${escape_html(model.jobId.value)}</code></td><td>${escape_html(model.status.toString)}</td><td><code>${escape_html(target)}</code></td><td>${escape_html(model.resultSummary.message.getOrElse(""))}</td><td><code>${escape_html(trace)}</code></td><td>${escape_html(model.updatedAt.toString)}</td><td><a href="/web/system/admin/jobs/${escape_path_segment(model.jobId.value)}">Open</a></td></tr>"""
   }
 
   protected def job_target(
@@ -315,7 +315,7 @@ trait StaticFormAppRendererJobPart {
   protected def job_calltree_panel(
     record: Record
   ): String =
-    s"""<pre class="bg-light border rounded p-3"><code>${escape(record.show)}</code></pre>"""
+    s"""<pre class="bg-light border rounded p-3"><code>${escape_html(record.show)}</code></pre>"""
 
   protected def admin_job_control(
     configuration: Option[ResolvedConfiguration]

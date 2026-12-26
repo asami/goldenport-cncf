@@ -76,7 +76,7 @@ final class JobCommandSyncAndTaskFirstSpec
           case OperationResponse.Scalar(v) => JobId.parse(v.toString).toOption
           case _ => None
         }.getOrElse(fail("command response should be a JobId scalar"))
-        awaitCondition(executed.get()) shouldBe true
+        await_condition(executed.get()) shouldBe true
 
         Then("execution remains under Job lifecycle and is retrievable by JobId")
         jobid.value.nonEmpty shouldBe true

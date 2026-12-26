@@ -303,7 +303,7 @@ abstract class Component() extends Component.Core.Holder {
     try {
       _prepare_factory_initialization(params)
       _services = Some(ServiceGroup(protocol.services.services.map(_to_service)))
-      initialize_component_c(params).map(_ => this)
+      initialize_ComponentC(params).map(_ => this)
     } catch {
       case NonFatal(e) => Consequence.componentInvalid(e)
     }
@@ -388,6 +388,10 @@ abstract class Component() extends Component.Core.Holder {
 
   protected def initialize_Component(params: ComponentInit): Unit = {}
 
+  protected def initialize_ComponentC(params: ComponentInit): Consequence[Unit] =
+    initialize_component_c(params)
+
+  // Keep the Consequence hook implemented by existing components.
   protected def initialize_component_c(params: ComponentInit): Consequence[Unit] =
     try {
       initialize_Component(params)

@@ -183,12 +183,12 @@ private[http] trait StaticFormAppRendererManualPart { self: StaticFormAppRendere
     val body =
       s"""${manual_card("Specification navigation",
          s"""<p>This generated specification is read-only. Use it to inspect help, describe, schema, OpenAPI, and MCP entry points.</p>
-            |<p class="mb-0">CLI help: <code>cncf command meta.help ${escape(componentpath)}</code></p>
+            |<p class="mb-0">CLI help: <code>cncf command meta.help ${escape_html(componentpath)}</code></p>
             |<div class="d-flex flex-wrap gap-2 mt-3">
-            |  <a class="btn btn-outline-primary" href="${escape(currentPath)}#help">Help</a>
-            |  <a class="btn btn-outline-primary" href="${escape(currentPath)}#describe">Describe</a>
-            |  <a class="btn btn-outline-primary" href="${escape(currentPath)}#schema">Schema</a>
-            |  <a class="btn btn-outline-secondary" href="/man/${escape(componentpath)}">Manual</a>
+            |  <a class="btn btn-outline-primary" href="${escape_html(currentPath)}#help">Help</a>
+            |  <a class="btn btn-outline-primary" href="${escape_html(currentPath)}#describe">Describe</a>
+            |  <a class="btn btn-outline-primary" href="${escape_html(currentPath)}#schema">Schema</a>
+            |  <a class="btn btn-outline-secondary" href="/man/${escape_html(componentpath)}">Manual</a>
             |  <a class="btn btn-outline-secondary" href="/openapi.json">OpenAPI JSON</a>
             |  <a class="btn btn-outline-secondary" href="/mcp">MCP endpoint</a>
             |  <a class="btn btn-outline-secondary" href="/web/console">Console</a>
@@ -239,7 +239,7 @@ private[http] trait StaticFormAppRendererManualPart { self: StaticFormAppRendere
     else
       components.sortBy(_.name).map { component =>
         val segment = NamingConventions.toNormalizedSegment(component.displayName)
-        s"""<a class="btn btn-sm btn-outline-primary" href="/help/${escape(segment)}">${escape(component.displayName)}</a>"""
+        s"""<a class="btn btn-sm btn-outline-primary" href="/help/${escape_html(segment)}">${escape_html(component.displayName)}</a>"""
       }.mkString("""<div class="d-flex flex-wrap gap-2">""", "\n", "</div>")
 
   protected def manual_component_document_links(
@@ -250,7 +250,7 @@ private[http] trait StaticFormAppRendererManualPart { self: StaticFormAppRendere
     else
       components.sortBy(_.name).map { component =>
         val segment = NamingConventions.toNormalizedSegment(component.displayName)
-        s"""<a class="btn btn-sm btn-outline-primary" href="/man/${escape(segment)}">${escape(component.displayName)}</a>"""
+        s"""<a class="btn btn-sm btn-outline-primary" href="/man/${escape_html(segment)}">${escape_html(component.displayName)}</a>"""
       }.mkString("""<div class="d-flex flex-wrap gap-2">""", "\n", "</div>")
 
   protected def manual_child_links(
@@ -262,7 +262,7 @@ private[http] trait StaticFormAppRendererManualPart { self: StaticFormAppRendere
     else
       children.map { child =>
         val segment = NamingConventions.toNormalizedSegment(child)
-        s"""<a class="btn btn-sm btn-outline-primary" href="${escape(currentPath + "/" + segment)}">${escape(child)}</a>"""
+        s"""<a class="btn btn-sm btn-outline-primary" href="${escape_html(currentPath + "/" + segment)}">${escape_html(child)}</a>"""
       }.mkString("""<div class="d-flex flex-wrap gap-2">""", "\n", "</div>")
 
   protected def manual_projection_card(
@@ -330,7 +330,7 @@ private[http] trait StaticFormAppRendererManualPart { self: StaticFormAppRendere
     val children = manual_seq_values(record.asMap.get("children"))
     val detailcomponents = manual_record_values(record.asMap.get("details")).get("components").map(x => manual_seq_values(Some(x))).getOrElse(Vector.empty)
     val components = if (detailcomponents.nonEmpty) detailcomponents else children
-    s"""<p class="mb-3">${escape(if (summary.nonEmpty) summary else s"Subsystem: $name")}</p>
+    s"""<p class="mb-3">${escape_html(if (summary.nonEmpty) summary else s"Subsystem: $name")}</p>
        |${manual_kv_summary(Vector(
          "Name" -> name,
          "Component count" -> components.size.toString
@@ -348,7 +348,7 @@ private[http] trait StaticFormAppRendererManualPart { self: StaticFormAppRendere
     val relationships = manual_record_seq(record.asMap.get("relationshipDefinitions"))
     val operationdefs = manual_record_seq(record.asMap.get("operationDefinitions")).flatMap(_.getString("name"))
     val artifact = manual_record_values(record.asMap.get("artifact"))
-    s"""<p class="mb-3">${escape(record.getString("summary").getOrElse(s"Component ${record.getString("name").getOrElse("")}"))}</p>
+    s"""<p class="mb-3">${escape_html(record.getString("summary").getOrElse(s"Component ${record.getString("name").getOrElse("")}"))}</p>
        |${manual_kv_summary(Vector(
          "Name" -> record.getString("name").getOrElse(""),
          "Origin" -> record.getString("origin").getOrElse(""),
@@ -373,18 +373,18 @@ private[http] trait StaticFormAppRendererManualPart { self: StaticFormAppRendere
       ""
     else {
       val rows = relationships.map { r =>
-        val name = escape(r.getString("name").getOrElse(""))
-        val kind = escape(r.getString("kind").getOrElse(""))
-        val source = escape(r.getString("sourceEntityName").getOrElse(""))
-        val target = escape(r.getString("targetEntityName").getOrElse(""))
-        val targetmodel = escape(r.getString("targetModelKind").getOrElse(""))
-        val storage = escape(r.getString("storageMode").getOrElse(""))
-        val parent = escape(r.getString("parentIdField").getOrElse(""))
-        val value = escape(r.getString("valueField").getOrElse(""))
-        val sort = escape(r.getString("sortOrderField").getOrElse(""))
-        val domain = escape(r.getString("associationDomain").getOrElse(""))
-        val targetkind = escape(r.getString("targetKind").getOrElse(""))
-        val lifecycle = escape(r.getString("lifecyclePolicy").getOrElse(""))
+        val name = escape_html(r.getString("name").getOrElse(""))
+        val kind = escape_html(r.getString("kind").getOrElse(""))
+        val source = escape_html(r.getString("sourceEntityName").getOrElse(""))
+        val target = escape_html(r.getString("targetEntityName").getOrElse(""))
+        val targetmodel = escape_html(r.getString("targetModelKind").getOrElse(""))
+        val storage = escape_html(r.getString("storageMode").getOrElse(""))
+        val parent = escape_html(r.getString("parentIdField").getOrElse(""))
+        val value = escape_html(r.getString("valueField").getOrElse(""))
+        val sort = escape_html(r.getString("sortOrderField").getOrElse(""))
+        val domain = escape_html(r.getString("associationDomain").getOrElse(""))
+        val targetkind = escape_html(r.getString("targetKind").getOrElse(""))
+        val lifecycle = escape_html(r.getString("lifecyclePolicy").getOrElse(""))
         s"<tr><td>$name</td><td>$kind</td><td>$source</td><td>$target</td><td>$targetmodel</td><td>$storage</td><td>$parent</td><td>$value</td><td>$sort</td><td>$domain</td><td>$targetkind</td><td>$lifecycle</td></tr>"
       }.mkString("\n")
       s"""<section class="mt-3">
@@ -484,33 +484,33 @@ private[http] trait StaticFormAppRendererManualPart { self: StaticFormAppRendere
     record: Record
   ): String =
     s"""<tr>
-       |  <td><code>${escape(record.getString("name").getOrElse(""))}</code></td>
-       |  <td>${escape(manual_seq_values(record.asMap.get("includes")).mkString(", "))}</td>
-       |  <td>${escape(manual_seq_values(record.asMap.get("capabilities")).mkString(", "))}</td>
-       |  <td>${escape(record.getString("source").getOrElse(""))}</td>
+       |  <td><code>${escape_html(record.getString("name").getOrElse(""))}</code></td>
+       |  <td>${escape_html(manual_seq_values(record.asMap.get("includes")).mkString(", "))}</td>
+       |  <td>${escape_html(manual_seq_values(record.asMap.get("capabilities")).mkString(", "))}</td>
+       |  <td>${escape_html(record.getString("source").getOrElse(""))}</td>
        |</tr>""".stripMargin
 
   protected def manual_authorization_resource_row(
     record: Record
   ): String =
     s"""<tr>
-       |  <td>${escape(record.getString("family").getOrElse(""))}</td>
-       |  <td><code>${escape(record.getString("resource").getOrElse(""))}</code></td>
-       |  <td><code>${escape(record.getString("action").getOrElse(""))}</code></td>
-       |  <td>${escape(manual_seq_values(record.asMap.get("requiredCapabilities")).mkString(", "))}</td>
-       |  <td>${escape(record.getString("permissionOverride").filter(_.nonEmpty).getOrElse("-"))}</td>
-       |  <td>${escape(record.getString("source").getOrElse(""))}</td>
+       |  <td>${escape_html(record.getString("family").getOrElse(""))}</td>
+       |  <td><code>${escape_html(record.getString("resource").getOrElse(""))}</code></td>
+       |  <td><code>${escape_html(record.getString("action").getOrElse(""))}</code></td>
+       |  <td>${escape_html(manual_seq_values(record.asMap.get("requiredCapabilities")).mkString(", "))}</td>
+       |  <td>${escape_html(record.getString("permissionOverride").filter(_.nonEmpty).getOrElse("-"))}</td>
+       |  <td>${escape_html(record.getString("source").getOrElse(""))}</td>
        |</tr>""".stripMargin
 
   protected def manual_authorization_blob_requirement_row(
     record: Record
   ): String =
     s"""<tr>
-       |  <td><code>${escape(record.getString("operation").getOrElse(""))}</code></td>
-       |  <td>${escape(record.getString("family").getOrElse(""))}</td>
-       |  <td><code>${escape(record.getString("resource").getOrElse(""))}</code></td>
-       |  <td><code>${escape(record.getString("action").getOrElse(""))}</code></td>
-       |  <td>${escape(record.getString("requirement").getOrElse(""))}</td>
+       |  <td><code>${escape_html(record.getString("operation").getOrElse(""))}</code></td>
+       |  <td>${escape_html(record.getString("family").getOrElse(""))}</td>
+       |  <td><code>${escape_html(record.getString("resource").getOrElse(""))}</code></td>
+       |  <td><code>${escape_html(record.getString("action").getOrElse(""))}</code></td>
+       |  <td>${escape_html(record.getString("requirement").getOrElse(""))}</td>
        |</tr>""".stripMargin
 
   protected def manual_storage_shape_summary_row(
@@ -519,11 +519,11 @@ private[http] trait StaticFormAppRendererManualPart { self: StaticFormAppRendere
     val shape = manual_record_values(record.asMap.get("storageShape"))
     val policy = shape.get("policy").flatMap(manual_scalar).getOrElse("")
     s"""<tr>
-       |  <td><code>${escape(record.getString("entityName").getOrElse(""))}</code></td>
-       |  <td><code>${escape(record.getString("collectionId").getOrElse(""))}</code></td>
-       |  <td><code>${escape(record.getString("memoryPolicy").getOrElse(""))}</code></td>
-       |  <td><code>${escape(record.getString("workingSetPolicy").getOrElse("-"))}</code></td>
-       |  <td><code>${escape(policy)}</code></td>
+       |  <td><code>${escape_html(record.getString("entityName").getOrElse(""))}</code></td>
+       |  <td><code>${escape_html(record.getString("collectionId").getOrElse(""))}</code></td>
+       |  <td><code>${escape_html(record.getString("memoryPolicy").getOrElse(""))}</code></td>
+       |  <td><code>${escape_html(record.getString("workingSetPolicy").getOrElse("-"))}</code></td>
+       |  <td><code>${escape_html(policy)}</code></td>
        |</tr>""".stripMargin
   }
 
@@ -535,22 +535,22 @@ private[http] trait StaticFormAppRendererManualPart { self: StaticFormAppRendere
     val fields = manual_record_seq(shape.get("fields"))
     if (fields.isEmpty)
       s"""<section class="mt-3">
-         |  <h3 class="h6">${escape(entityname)} fields</h3>
+         |  <h3 class="h6">${escape_html(entityname)} fields</h3>
          |  ${web_empty_state("No storage-shape field metadata.")}
          |</section>""".stripMargin
     else {
       val rows = fields.map { field =>
         s"""<tr>
-           |  <td><code>${escape(field.getString("logicalName").getOrElse(""))}</code></td>
-           |  <td><code>${escape(field.getString("storageName").getOrElse(""))}</code></td>
-           |  <td>${escape(field.getString("classification").getOrElse(""))}</td>
-           |  <td>${escape(field.getString("storageKind").getOrElse(""))}</td>
-           |  <td>${escape(field.getString("dataType").getOrElse(""))}</td>
-           |  <td>${escape(field.getString("source").getOrElse(""))}</td>
+           |  <td><code>${escape_html(field.getString("logicalName").getOrElse(""))}</code></td>
+           |  <td><code>${escape_html(field.getString("storageName").getOrElse(""))}</code></td>
+           |  <td>${escape_html(field.getString("classification").getOrElse(""))}</td>
+           |  <td>${escape_html(field.getString("storageKind").getOrElse(""))}</td>
+           |  <td>${escape_html(field.getString("dataType").getOrElse(""))}</td>
+           |  <td>${escape_html(field.getString("source").getOrElse(""))}</td>
            |</tr>""".stripMargin
       }.mkString("\n")
       s"""<section class="mt-3">
-         |  <h3 class="h6">${escape(entityname)} fields</h3>
+         |  <h3 class="h6">${escape_html(entityname)} fields</h3>
          |  <div class="table-responsive">
          |    <table class="table table-sm table-hover align-middle manual-storage-shape-fields">
          |      <thead><tr><th>Logical name</th><th>Storage name</th><th>Classification</th><th>Storage kind</th><th>Data type</th><th>Source</th></tr></thead>
@@ -569,7 +569,7 @@ private[http] trait StaticFormAppRendererManualPart { self: StaticFormAppRendere
     val children = manual_seq_values(record.asMap.get("children"))
     val operations = manual_record_seq(record.asMap.get("operations")).flatMap(_.getString("name"))
     val items = if (operations.nonEmpty) operations else children
-    s"""<p class="mb-3">${escape(record.getString("summary").getOrElse("Service reference"))}</p>
+    s"""<p class="mb-3">${escape_html(record.getString("summary").getOrElse("Service reference"))}</p>
        |${manual_kv_summary(Vector(
          "Service" -> record.getString("name").getOrElse(""),
          "Operation count" -> items.size.toString
@@ -601,8 +601,8 @@ private[http] trait StaticFormAppRendererManualPart { self: StaticFormAppRendere
         describeargumentrows
       else
         manual_schema_parameters_from_help(details, component, service, operation)
-    s"""<p class="mb-3">${escape(record.getString("summary").getOrElse("Operation reference"))}</p>
-       |${if (description.nonEmpty) s"""<p class="mb-3">${escape(description)}</p>""" else ""}
+    s"""<p class="mb-3">${escape_html(record.getString("summary").getOrElse("Operation reference"))}</p>
+       |${if (description.nonEmpty) s"""<p class="mb-3">${escape_html(description)}</p>""" else ""}
        |${manual_kv_summary(Vector(
          "Selector" -> selectortext,
          "Component" -> component,
@@ -784,7 +784,7 @@ private[http] trait StaticFormAppRendererManualPart { self: StaticFormAppRendere
     else
       s"""<section class="mt-3">
          |  <h3 class="h6">Response</h3>
-         |  <p class="mb-0">${escape(returns.mkString(", "))}</p>
+         |  <p class="mb-0">${escape_html(returns.mkString(", "))}</p>
          |</section>""".stripMargin
 
   protected def manual_parameter_table(
@@ -794,7 +794,7 @@ private[http] trait StaticFormAppRendererManualPart { self: StaticFormAppRendere
       web_empty_state("No parameter details.")
     else {
       val body = rows.map { row =>
-        s"""<tr>${row.map(x => s"<td>${escape(x)}</td>").mkString}</tr>"""
+        s"""<tr>${row.map(x => s"<td>${escape_html(x)}</td>").mkString}</tr>"""
       }.mkString("\n")
       s"""<section class="mt-3">
          |  <h3 class="h6">Parameters</h3>
@@ -843,7 +843,7 @@ private[http] trait StaticFormAppRendererManualPart { self: StaticFormAppRendere
       web_empty_state("No summary details.")
     else {
       val rows = effective.map { case (key, value) =>
-        s"""<tr><th>${escape(key)}</th><td><code>${escape(value)}</code></td></tr>"""
+        s"""<tr><th>${escape_html(key)}</th><td><code>${escape_html(value)}</code></td></tr>"""
       }.mkString("\n")
       s"""<div class="table-responsive">
          |  <table class="table table-sm table-hover align-middle manual-summary-table mb-0">
@@ -863,7 +863,7 @@ private[http] trait StaticFormAppRendererManualPart { self: StaticFormAppRendere
       ""
     else
       effective.map { case (label, href) =>
-        s"""<a class="btn btn-sm btn-outline-secondary" href="${escape(href)}">${escape(label)}</a>"""
+        s"""<a class="btn btn-sm btn-outline-secondary" href="${escape_html(href)}">${escape_html(label)}</a>"""
       }.mkString("""<div class="d-flex flex-wrap gap-2 mt-3">""", "\n", "</div>")
   }
 
@@ -875,8 +875,8 @@ private[http] trait StaticFormAppRendererManualPart { self: StaticFormAppRendere
       ""
     else
       s"""<section class="mt-3">
-         |  <h3 class="h6">${escape(title)}</h3>
-         |  <div class="d-flex flex-wrap gap-2">${items.map(x => s"""<span class="badge text-bg-light border">${escape(x)}</span>""").mkString("\n")}</div>
+         |  <h3 class="h6">${escape_html(title)}</h3>
+         |  <div class="d-flex flex-wrap gap-2">${items.map(x => s"""<span class="badge text-bg-light border">${escape_html(x)}</span>""").mkString("\n")}</div>
          |</section>""".stripMargin
 
   protected def manual_raw_details(
@@ -886,7 +886,7 @@ private[http] trait StaticFormAppRendererManualPart { self: StaticFormAppRendere
     val rendered = manual_raw_json(record).map(_.spaces2).getOrElse(manual_raw_text(record))
     val yaml = manual_raw_json(record).map(json_to_yaml).getOrElse(manual_raw_text(record))
     s"""<details class="mt-3 manual-raw-details">
-       |  <summary>Raw ${escape(title)}</summary>
+       |  <summary>Raw ${escape_html(title)}</summary>
        |  ${raw_format_tabs(rendered, yaml, "manual")}
        |</details>""".stripMargin
 

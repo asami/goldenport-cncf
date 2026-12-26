@@ -9,5 +9,8 @@ import org.goldenport.cncf.context.ExecutionContext
  * @author  ASAMI, Tomoharu
  */
 trait ServiceCall {
+  protected def execution_Context: ExecutionContext = execution_context
+
+  // Existing service calls supply this abstract member.
   protected def execution_context: ExecutionContext
 }

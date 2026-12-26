@@ -20,7 +20,7 @@ final class JobPrimaryResultSpec
   "Job primary result" should {
     "remain independent from an asynchronous continuation failure" in {
       Given("a synchronous primary Task that queues a failing continuation on a manual scheduler")
-      val engine = createJobEngine(
+      val engine = create_job_engine(
         InMemoryJobEngine.SchedulerConfig(workerCount = 1, autoStartWorkers = false)
       )
       val continuation = _FailingTask("continuation failed")

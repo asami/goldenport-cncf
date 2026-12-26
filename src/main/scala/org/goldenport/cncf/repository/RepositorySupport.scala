@@ -15,11 +15,14 @@ import org.goldenport.cncf.datastore.DataStoreSpace
  * @author  ASAMI, Tomoharu
  */
 trait RepositorySupport {
+  protected def execution_Context: ExecutionContext = executionContext
+
+  // Existing repository subclasses implement this abstract entry point.
   protected def executionContext: ExecutionContext
 
-  protected final def unitOfWork = executionContext.runtime.unitOfWork
+  protected final def unit_of_work = execution_Context.runtime.unitOfWork
 
-  protected final def data_store: DataStoreSpace = executionContext.dataStoreSpace
+  protected final def data_store: DataStoreSpace = execution_Context.dataStoreSpace
 
   // Retain the existing entry point for repository subclasses.
   protected final def datastore: DataStoreSpace = data_store
@@ -29,22 +32,39 @@ trait RepositorySupport {
   //     throw new IllegalStateException("SearchableDataStore is required for search operations")
   //   )
 
-  protected final def searchRecords(
+  protected final def search_records(
     collection: DataStore.CollectionId,
     directive: QueryDirective
   ): Consequence[SearchResult] = {
-    given ExecutionContext = executionContext
+    given ExecutionContext = execution_Context
     data_store.search(collection, directive)
   }
+
+  protected final def search_for_view(
+    collection: DataStore.CollectionId,
+    directive: QueryDirective
+  ): Consequence[SearchResult] =
+    search_records(collection, directive)
+
+  protected final def map_records[A](
+    result: SearchResult
+  )(f: Record => A): (Vector[A], ResultRange, Option[Cursor]) =
+    (result.records.map(f), result.range, result.cursor)
+
+  // Retain the existing helper signatures for repository subclasses.
+  protected final def unitOfWork = unit_of_work
+
+  protected final def searchRecords(
+    collection: DataStore.CollectionId,
+    directive: QueryDirective
+  ): Consequence[SearchResult] = search_records(collection, directive)
 
   protected final def searchForView(
     collection: DataStore.CollectionId,
     directive: QueryDirective
-  ): Consequence[SearchResult] =
-    searchRecords(collection, directive)
+  ): Consequence[SearchResult] = search_for_view(collection, directive)
 
   protected final def mapRecords[A](
     result: SearchResult
-  )(f: Record => A): (Vector[A], ResultRange, Option[Cursor]) =
-    (result.records.map(f), result.range, result.cursor)
+  )(f: Record => A): (Vector[A], ResultRange, Option[Cursor]) = map_records(result)(f)
 }

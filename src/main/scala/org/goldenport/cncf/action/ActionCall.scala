@@ -185,8 +185,12 @@ abstract class FunctionalActionCall extends ActionCall {
 abstract class ProcedureActionCall extends ActionCall {
   override def execute(): Consequence[OperationResponse]
 
-  protected final def executeProgram[A](program: ExecUowM[A]): Consequence[A] =
+  protected final def execute_program[A](program: ExecUowM[A]): Consequence[A] =
     program.value.foldMap(executionContext.runtime.unitOfWorkInterpreter).flatMap(identity)
+
+  // Retain the entry point used by existing ProcedureActionCall subclasses.
+  protected final def executeProgram[A](program: ExecUowM[A]): Consequence[A] =
+    execute_program(program)
 }
 
 object ActionCall {

@@ -25,6 +25,15 @@ abstract class DockerCommandComponent(
     CommandParameterMappingRule.Default
 ) extends ShellCommandComponent(mapping) {
 
+  protected def docker_Executor: ShellCommandExecutor = dockerExecutor
+
+  protected def docker_Specification(operation: OperationDefinition): DockerCommandSpecification =
+    dockerSpecification(operation)
+
+  protected def docker_command_Prefix(operation: OperationDefinition): Vector[String] =
+    dockerCommandPrefix(operation)
+
+  // Retain the hooks implemented by existing Docker components.
   // Executor for Docker execution (can be a local shell executor or a dedicated executor)
   protected def dockerExecutor: ShellCommandExecutor
 
@@ -37,12 +46,12 @@ abstract class DockerCommandComponent(
     Vector.empty
 
   override protected final def shell_Executor: ShellCommandExecutor =
-    dockerExecutor
+    docker_Executor
 
   override protected final def base_Command(operation: OperationDefinition): Vector[String] = {
-    val spec = dockerSpecification(operation)
+    val spec = docker_Specification(operation)
     spec.baseCommand ++
-      dockerCommandPrefix(operation)
+      docker_command_Prefix(operation)
   }
 
   protected final def collect_artifacts(

@@ -62,10 +62,10 @@ class JobLifecycleScenarioSpec extends AnyWordSpec with GivenWhenThen
         jobIdValue shouldBe jobId.get.value
 
         Then("JobStatus becomes Succeeded")
-        awaitCondition(adapter.jobStatus(jobId.get).contains(JobStatus.Succeeded)) shouldBe true
+        await_condition(adapter.jobStatus(jobId.get).contains(JobStatus.Succeeded)) shouldBe true
 
         Then("result is retrievable by JobId and matches scalar output")
-        awaitCondition(adapter.jobResult(jobId.get).nonEmpty) shouldBe true
+        await_condition(adapter.jobResult(jobId.get).nonEmpty) shouldBe true
         adapter.jobResult(jobId.get) match {
           case Some(JobResult.Success(response)) =>
             adapter.toStringResponse(response) should be_success("Command(hello)")
@@ -96,10 +96,10 @@ class JobLifecycleScenarioSpec extends AnyWordSpec with GivenWhenThen
         jobIdValue shouldBe jobId.get.value
 
         Then("JobStatus becomes Failed")
-        awaitCondition(adapter.jobStatus(jobId.get).contains(JobStatus.Failed)) shouldBe true
+        await_condition(adapter.jobStatus(jobId.get).contains(JobStatus.Failed)) shouldBe true
 
         Then("failure result is retrievable by JobId")
-        awaitCondition(adapter.jobResult(jobId.get).nonEmpty) shouldBe true
+        await_condition(adapter.jobResult(jobId.get).nonEmpty) shouldBe true
         adapter.jobResult(jobId.get) match {
           case Some(JobResult.Failure(_)) => succeed
           case Some(JobResult.Success(_)) => fail("expected failure result")

@@ -61,7 +61,7 @@ final class ProcessExecutionJobCancellationSpec
         val capability = ProcessCapabilityId.parseC("codex-cli").toOption.get
         val driver = new BlockingDriver(_result(capability, ProcessExecutionTermination.Cancelled))
         val context = _context(driver)
-        val engine = createJobEngine()
+        val engine = create_job_engine()
         val task = new ProcessTask(_execution(capability))
         val worker = _submit_sync(engine, task, context)
         withClue(s"worker=${worker.getState} process failure=${task.failure.map(_.display)}") {
@@ -74,8 +74,8 @@ final class ProcessExecutionJobCancellationSpec
         engine.control(jobid, JobControlRequest(JobControlCommand.Cancel)).isSuccess shouldBe true
 
         Then("the handle is signalled once and the Job remains terminally cancelled")
-        awaitCondition(driver.cancelcount.get == 1) shouldBe true
-        awaitStatus(engine, jobid, Set(JobStatus.Cancelled)) shouldBe Some(JobStatus.Cancelled)
+        await_condition(driver.cancelcount.get == 1) shouldBe true
+        await_status(engine, jobid, Set(JobStatus.Cancelled)) shouldBe Some(JobStatus.Cancelled)
         driver.cancelcount.get shouldBe 1
         worker.join(_process_await_timeout_millis)
       }
@@ -89,7 +89,7 @@ final class ProcessExecutionJobCancellationSpec
         val processcompleted = new CountDownLatch(1)
         val release = new CountDownLatch(1)
         val context = _context(driver)
-        val engine = createJobEngine()
+        val engine = create_job_engine()
         val task = new ProcessTask(_execution(capability), Some(() => {
           processcompleted.countDown()
           release.await(_process_await_timeout_millis, TimeUnit.MILLISECONDS)

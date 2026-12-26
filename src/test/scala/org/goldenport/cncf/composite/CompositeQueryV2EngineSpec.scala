@@ -339,7 +339,7 @@ final class CompositeQueryV2EngineSpec extends AnyWordSpec with Matchers with Gi
     "E11 retain no real request payload in PersistentDiagnostics Jobs" must _e11 {
       "when a persistent diagnostic branch completes" in _with_fixture { fixture =>
         Given("configured durable Job storage plus ephemeral and PersistentDiagnostics queries")
-        val durablecontext = createJobEntityContext()
+        val durablecontext = create_job_entity_context()
         When("the real branch Jobs are submitted through the configured persistence provider")
         val ephemeral = _success(_execute(fixture, Vector(fixture.branch("ephemeral")), context = durablecontext))
         val beforepersistent = fixture.jobEngine.listJobs(persistentOnly = true)
@@ -450,7 +450,7 @@ final class CompositeQueryV2EngineSpec extends AnyWordSpec with Matchers with Gi
   }
 
   private def _with_fixture(body: CompositeQueryV2Fixture => Unit): Unit = {
-    val fixture = new CompositeQueryV2Fixture(suppliedJobEngine = createJobEngine(InMemoryJobEngine.SchedulerConfig(workerCount = 4)))
+    val fixture = new CompositeQueryV2Fixture(suppliedJobEngine = create_job_engine(InMemoryJobEngine.SchedulerConfig(workerCount = 4)))
     try body(fixture) finally fixture.close()
   }
 

@@ -137,7 +137,7 @@ private[component] trait ComponentMetadataActions { self: Component.type =>
   private final case class DefaultSystemOperationalObservationsActionCall(core: ActionCall.Core, limit: Int)
       extends ProcedureActionCall {
     override def execute(): Consequence[OperationResponse] =
-      executeProgram(operational_observations(limit)).flatMap { value =>
+      execute_program(operational_observations(limit)).flatMap { value =>
         value.jsonC match {
           case Consequence.Success(text) => io.circe.parser.parse(text).fold(
             _ => Consequence.operationInvalid("Operational observations could not encode their fixed JSON contract"),

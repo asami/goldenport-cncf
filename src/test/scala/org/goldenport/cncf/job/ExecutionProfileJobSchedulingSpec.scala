@@ -65,7 +65,7 @@ final class ExecutionProfileJobSchedulingSpec
         runMode = RunMode.Command
       )
       val control = global.executionProfileRuntime.testControl.get
-      val engine = registerJobEngine(subsystem.jobEngine)
+      val engine = register_job_engine(subsystem.jobEngine)
       val order = ArrayBuffer.empty[String]
       val dueat = start.plusSeconds(30L)
 
@@ -98,7 +98,7 @@ final class ExecutionProfileJobSchedulingSpec
       val profile = ExecutionProfileResolver.resolveForSpec(_controlled_configuration).toOption.get
       val runtime = profile.newRuntime(IdGenerationContext.DEFAULT_NAMESPACE)
       val control = runtime.testControl.get
-      val engine = registerJobEngine(InMemoryJobEngine.create(runtime))
+      val engine = register_job_engine(InMemoryJobEngine.create(runtime))
       val attempts = new AtomicInteger(0)
       val task = RetryOnceTask(attempts = attempts)
 
@@ -122,7 +122,7 @@ final class ExecutionProfileJobSchedulingSpec
       val profile = ExecutionProfileResolver.resolveForSpec(_controlled_configuration).toOption.get
       val runtime = profile.newRuntime(IdGenerationContext.DEFAULT_NAMESPACE)
       val control = runtime.testControl.get
-      val engine = registerJobEngine(InMemoryJobEngine.create(runtime))
+      val engine = register_job_engine(InMemoryJobEngine.create(runtime))
       val dueat = control.now.plus(Duration.ofMinutes(10L))
       val jobid = engine.submit(
         List(RecordingTask("delayed", ArrayBuffer.empty)),
@@ -161,7 +161,7 @@ final class ExecutionProfileJobSchedulingSpec
       val profile = ExecutionProfileResolver.resolveForSpec(_controlled_configuration).toOption.get
       val runtime = profile.newRuntime(IdGenerationContext.DEFAULT_NAMESPACE)
       val control = runtime.testControl.get
-      val engine = registerJobEngine(InMemoryJobEngine.create(runtime))
+      val engine = register_job_engine(InMemoryJobEngine.create(runtime))
       val jobid = engine.submit(
         List(RecordingTask("ready", ArrayBuffer.empty)),
         ExecutionContext.test()
@@ -194,7 +194,7 @@ final class ExecutionProfileJobSchedulingSpec
       val profile = ExecutionProfileResolver.resolveForSpec(_controlled_configuration).toOption.get
       val runtime = profile.newRuntime(IdGenerationContext.DEFAULT_NAMESPACE)
       val control = runtime.testControl.get
-      val engine = registerJobEngine(InMemoryJobEngine.create(runtime))
+      val engine = register_job_engine(InMemoryJobEngine.create(runtime))
       val task = CallbackTask(() => control.advanceBy(Duration.ofHours(4L)))
 
       When("the Task completes after changing logical wall time")

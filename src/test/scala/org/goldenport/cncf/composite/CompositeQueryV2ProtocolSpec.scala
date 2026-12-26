@@ -219,7 +219,7 @@ final class CompositeQueryV2ProtocolSpec extends AnyWordSpec with Matchers with 
           ExecutionContext.test(),
           ExecutionContext.test().security.copy(session = Some(org.goldenport.cncf.context.SessionContext(sessionId = Some("fixture-session"), tokenId = Some(secret))))
         )
-        val durablecaller = createJobEntityContext()
+        val durablecaller = create_job_entity_context()
         val context = ExecutionContext.withSecurityContext(durablecaller, caller.security)
         When("ephemeral and PersistentDiagnostics tasks execute through the configured provider")
         val ephemeral = _success(_execute_using(context, fixture, CompositeQueryV2Targets.empty, Vector(_secret_branch_("ephemeralPayload", "payload"))))
@@ -276,6 +276,6 @@ final class CompositeQueryV2ProtocolSpec extends AnyWordSpec with Matchers with 
     given ExecutionContext = context
     CompositeQueryV2Engine(fixture.subsystem, fixture.jobEngine, targets).executeBlocking(CompositeQueryV2Request(branches, policy))
   }
-  private def _with_fixture(body: CompositeQueryV2Fixture => Unit): Unit = { val fixture = new CompositeQueryV2Fixture(suppliedJobEngine = createJobEngine(InMemoryJobEngine.SchedulerConfig(workerCount = 4))); try body(fixture) finally fixture.close() }
+  private def _with_fixture(body: CompositeQueryV2Fixture => Unit): Unit = { val fixture = new CompositeQueryV2Fixture(suppliedJobEngine = create_job_engine(InMemoryJobEngine.SchedulerConfig(workerCount = 4))); try body(fixture) finally fixture.close() }
   private def _success[A](value: Consequence[A]): A = value.toOption.getOrElse(fail("expected Consequence.Success"))
 }

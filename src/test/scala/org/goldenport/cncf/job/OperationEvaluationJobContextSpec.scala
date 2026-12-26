@@ -72,7 +72,7 @@ final class OperationEvaluationJobContextSpec
         "textus-corpus"
       ))
       val prepared = _success(ExecutionContext.withActiveOperationEvaluationSink(prepared0, sink))
-      val engine1 = createManualInMemoryJobEngine(state, schedule, clock, timer1)
+      val engine1 = create_manual_in_memory_job_engine(state, schedule, clock, timer1)
       val jobid = _success(engine1.submit(List(task), prepared))
 
       When("the first attempt requests a delayed retry and a new engine rehydrates it")
@@ -80,7 +80,7 @@ final class OperationEvaluationJobContextSpec
       engine1.query(jobid).flatMap(_.retry.nextRetryDueAt) should not be empty
       engine1.shutdown()
       val timer2 = new InMemoryJobEngine.ManualJobTimer(clock)
-      val engine2 = createManualInMemoryJobEngine(state, schedule, clock, timer2)
+      val engine2 = create_manual_in_memory_job_engine(state, schedule, clock, timer2)
       try {
         timer2.pendingCount shouldBe 1
         timer2.advanceBy(Duration.ofMillis(60L)) shouldBe 1
@@ -147,7 +147,7 @@ final class OperationEvaluationJobContextSpec
         new OperationEvaluationAttemptCapture(operation, deliveryruntime),
         (response, _) => Consequence.success(response)
       )
-      val engine1 = createManualInMemoryJobEngine(state, schedule, clock, timer1)
+      val engine1 = create_manual_in_memory_job_engine(state, schedule, clock, timer1)
       val jobid = _success(engine1.submit(
         List(task),
         prepared,
@@ -160,7 +160,7 @@ final class OperationEvaluationJobContextSpec
         engine1.query(jobid).flatMap(_.retry.nextRetryDueAt) should not be empty
         engine1.shutdown()
         val timer2 = new InMemoryJobEngine.ManualJobTimer(clock)
-        val engine2 = createManualInMemoryJobEngine(state, schedule, clock, timer2)
+        val engine2 = create_manual_in_memory_job_engine(state, schedule, clock, timer2)
         timer2.pendingCount shouldBe 1
         timer2.advanceBy(Duration.ofMillis(60L)) shouldBe 1
         engine2.drainAll()

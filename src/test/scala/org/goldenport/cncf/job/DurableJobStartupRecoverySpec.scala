@@ -60,7 +60,7 @@ final class DurableJobStartupRecoverySpec
       given ExecutionContext = fixture.context
       _create(fixture.store, _record("job-terminal", DurableJobLifecycleStatus.Succeeded))
       val source = _source(Vector(_candidate(0L, "job-terminal")))
-      val enginefixture = createManualJobEngine(state = InMemoryJobEngine.State())
+      val enginefixture = create_manual_job_engine(state = InMemoryJobEngine.State())
 
       When("a distinct runtime invokes bounded startup recovery")
       val report = _success(
@@ -106,7 +106,7 @@ final class DurableJobStartupRecoverySpec
         _candidate(1L, "job-retryable"),
         _candidate(2L, "job-incomplete", evidence = DurableReplayEvidence())
       ))
-      val engine = createManualJobEngine(state = InMemoryJobEngine.State()).engine
+      val engine = create_manual_job_engine(state = InMemoryJobEngine.State()).engine
 
       When("the fresh engine loads and classifies only those provider candidates")
       val report = _success(engine.recoverDurableStartup(source, fixture.store, 3))
@@ -155,7 +155,7 @@ final class DurableJobStartupRecoverySpec
         startedAt = Some(_instant.plusSeconds(10L))
       ))
       val source = _source(Vector(_candidate(0L, "job-interrupted")))
-      val engine = createManualJobEngine(state = InMemoryJobEngine.State()).engine
+      val engine = create_manual_job_engine(state = InMemoryJobEngine.State()).engine
 
       When("the fresh engine observes the explicit candidate")
       val report = _success(engine.recoverDurableStartup(source, fixture.store, 1))
@@ -195,7 +195,7 @@ final class DurableJobStartupRecoverySpec
         _candidate(1L, "job-corrupt"),
         _candidate(2L, "job-refused", access = refusedaccess)
       ))
-      val engine = createManualJobEngine(state = InMemoryJobEngine.State()).engine
+      val engine = create_manual_job_engine(state = InMemoryJobEngine.State()).engine
 
       When("the engine loads each provider-supplied id through the durable-store boundary")
       val report = _success(engine.recoverDurableStartup(source, fixture.store, 3))
@@ -226,7 +226,7 @@ final class DurableJobStartupRecoverySpec
         _candidate(1L, "job-duplicate")
       ))
       val unused = _source(Vector(_candidate(0L, "job-never-requested")))
-      val engine = createManualJobEngine(state = InMemoryJobEngine.State()).engine
+      val engine = create_manual_job_engine(state = InMemoryJobEngine.State()).engine
 
       When("the fresh engine receives invalid bounded discovery responses")
       val oversizedresult = engine.recoverDurableStartup(oversized, fixture.store, 1)
@@ -270,7 +270,7 @@ final class DurableJobStartupRecoverySpec
           _candidate(index.toLong, s"job-generated-$seed")
         }
         val source = _source(candidates)
-        val engine = createManualJobEngine(state = InMemoryJobEngine.State()).engine
+        val engine = create_manual_job_engine(state = InMemoryJobEngine.State()).engine
 
         When("the fresh engine admits the generated provider sequence")
         val report = _success(engine.recoverDurableStartup(source, fixture.store, candidates.size))
@@ -298,7 +298,7 @@ final class DurableJobStartupRecoverySpec
       given ExecutionContext = fixture.context
       _create(fixture.store, _record("job-durable", DurableJobLifecycleStatus.Succeeded))
       val source = _source(Vector(_candidate(0L, "job-durable")))
-      val engine = createManualJobEngine(state = InMemoryJobEngine.State()).engine
+      val engine = create_manual_job_engine(state = InMemoryJobEngine.State()).engine
 
       When("the fresh engine consumes the provider-owned candidate sequence")
       val report = _success(engine.recoverDurableStartup(source, fixture.store, 1))

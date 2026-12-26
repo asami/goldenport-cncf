@@ -15,7 +15,7 @@ import org.goldenport.record.Record
  */
 trait LogBackend {
   def log(level: String, message: String): Unit =
-    writeLine(formatLine(level, message))
+    writeLine(format_line(level, message))
 
   def logStructured(event: StructuredLogEvent): Unit =
     log(event.level, event.message)
@@ -24,6 +24,10 @@ trait LogBackend {
 
   def supportsBootstrapReplay: Boolean = false
 
+  protected[log] def format_line(level: String, message: String): String =
+    formatLine(level, message)
+
+  // Retain formatting overrides on existing backends.
   protected[log] def formatLine(level: String, message: String): String = message
 }
 
@@ -114,7 +118,7 @@ object LogBackend {
 
     override def log(level: String, message: String): Unit = {
       delegate.log(level, message)
-      val line = delegate.formatLine(level, message)
+      val line = delegate.format_line(level, message)
       _buffer.synchronized {
         _buffer += line
       }

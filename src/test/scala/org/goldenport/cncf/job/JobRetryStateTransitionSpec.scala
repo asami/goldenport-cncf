@@ -27,7 +27,7 @@ final class JobRetryStateTransitionSpec
 
   "OPS-01 deterministic retry state transitions" should {
     "retry immediately without wall-clock waiting" in {
-      val fixture = createManualJobEngine()
+      val fixture = create_manual_job_engine()
       val attempts = new AtomicInteger(0)
       val task = _CountingTask(
         conclusion = _failure(Disposition.UserAction.RetryNow, "retry-now"),
@@ -50,7 +50,7 @@ final class JobRetryStateTransitionSpec
     }
 
     "promote delayed RetryLater only after manual time advance" in {
-      val fixture = createManualJobEngine(
+      val fixture = create_manual_job_engine(
         schedule = InMemoryJobEngine.RetrySchedule(Vector(Duration.ofMillis(60L)))
       )
       val attempts = new AtomicInteger(0)
@@ -89,7 +89,7 @@ final class JobRetryStateTransitionSpec
     }
 
     "preserve original priority when delayed retry joins the ready queue" in {
-      val fixture = createManualJobEngine(
+      val fixture = create_manual_job_engine(
         schedule = InMemoryJobEngine.RetrySchedule(Vector(Duration.ofMillis(80L)))
       )
       val order = ArrayBuffer.empty[String]
@@ -123,7 +123,7 @@ final class JobRetryStateTransitionSpec
     }
 
     "dead-letter exhausted delayed retries without wall-clock waiting" in {
-      val fixture = createManualJobEngine(
+      val fixture = create_manual_job_engine(
         schedule = InMemoryJobEngine.RetrySchedule(
           delayedRetryDelays = Vector(Duration.ofMillis(20L), Duration.ofMillis(30L), Duration.ofMillis(40L))
         )
@@ -168,7 +168,7 @@ final class JobRetryStateTransitionSpec
         attempts = attempts,
         succeedAt = 2
       )
-      val engine1 = createManualInMemoryJobEngine(state, schedule, clock, timer1)
+      val engine1 = create_manual_in_memory_job_engine(state, schedule, clock, timer1)
       val jobId = _jobid(engine1.submit(List(task), ExecutionContext.test()))
 
       engine1.drainOne() shouldBe true
@@ -176,7 +176,7 @@ final class JobRetryStateTransitionSpec
       engine1.shutdown()
 
       val timer2 = new InMemoryJobEngine.ManualJobTimer(clock)
-      val engine2 = createManualInMemoryJobEngine(state, schedule, clock, timer2)
+      val engine2 = create_manual_in_memory_job_engine(state, schedule, clock, timer2)
       try {
         timer2.pendingCount shouldBe 1
         timer2.advanceBy(Duration.ofMillis(60L)) shouldBe 1

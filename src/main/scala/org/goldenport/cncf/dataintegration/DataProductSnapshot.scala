@@ -59,14 +59,14 @@ object DataProductSnapshot {
   }
   final class Handle private[DataProductSnapshot] (private[DataProductSnapshot] val provider: Provider)
   trait Owner { self: Component =>
-    protected final def dataProductSnapshotProvider(descriptor: Descriptor, source: String,
+    protected final def data_product_snapshot_provider(descriptor: Descriptor, source: String,
       root: DataStore.CollectionId, operation: Operation, policy: Policy, budget: Budget,
       executor: ExecutorService,
       project: (Record, EntityRevision, Set[(String, String)]) => Consequence[Vector[Fact]]): Handle =
       new Handle(new Provider(this, descriptor, source, root, operation, policy, budget, executor, project, Map.empty))
 
     /** Bind the exact descriptor and unit semantics returned by CAR model derivation. */
-    protected final def dataProductSnapshotProviderWithUnits(derived: DefaultLineProduct.Derived, source: String,
+    protected final def data_product_snapshot_provider_with_units(derived: DefaultLineProduct.Derived, source: String,
       root: DataStore.CollectionId, operation: Operation, policy: Policy, budget: Budget,
       executor: ExecutorService,
       project: (Record, EntityRevision, Set[(String, String)]) => Consequence[Vector[Fact]]): Handle =

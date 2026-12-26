@@ -335,9 +335,9 @@ private[http] trait StaticFormAppRendererDashboardPart { self: StaticFormAppRend
       val services = component.protocol.services.services.map { service =>
         val operations = service.operations.operations.toVector.map { operation =>
           val path = NamingConventions.toNormalizedPath(component.name, service.name, operation.name)
-          s"""<li>${escape(operation.name)} <code>${escape(path)}</code></li>"""
+          s"""<li>${escape_html(operation.name)} <code>${escape_html(path)}</code></li>"""
         }.mkString("\n")
-        s"""<section><h3>${escape(service.name)}</h3><ul>${operations}</ul></section>"""
+        s"""<section><h3>${escape_html(service.name)}</h3><ul>${operations}</ul></section>"""
       }.mkString("\n")
       val version = component.artifactMetadata.map(_.version).getOrElse("unversioned")
       val componentlets = componentlet_table(component)
@@ -351,14 +351,14 @@ private[http] trait StaticFormAppRendererDashboardPart { self: StaticFormAppRend
       val cards = admin_entry_cards(Vector(
         admin_entry_card(
           "Entities",
-          s"${pluralize(entitycount, "runtime descriptor", "runtime descriptors")} ready for list/detail/new/edit.",
+          s"${pluralize_count(entitycount, "runtime descriptor", "runtime descriptors")} ready for list/detail/new/edit.",
           s"/web/${componentpath}/admin/entities",
           Some(entitycount.toString)
         ),
         admin_entry_card(
           "Data",
           if (datacount > 0)
-            s"${pluralize(datacount, "descriptor surface", "descriptor surfaces")} available through data admin."
+            s"${pluralize_count(datacount, "descriptor surface", "descriptor surfaces")} available through data admin."
           else
             "Open descriptor-backed data collections and concrete datastore records.",
           s"/web/${componentpath}/admin/data",
@@ -366,13 +366,13 @@ private[http] trait StaticFormAppRendererDashboardPart { self: StaticFormAppRend
         ),
         admin_entry_card(
           "Aggregates",
-          s"${pluralize(aggregatecount, "aggregate", "aggregates")} available for read/list drill-down.",
+          s"${pluralize_count(aggregatecount, "aggregate", "aggregates")} available for read/list drill-down.",
           s"/web/${componentpath}/admin/aggregates",
           Some(aggregatecount.toString)
         ),
         admin_entry_card(
           "Views",
-          s"${pluralize(viewcount, "view definition", "view definitions")} available for read-only inspection.",
+          s"${pluralize_count(viewcount, "view definition", "view definitions")} available for read-only inspection.",
           s"/web/${componentpath}/admin/views",
           Some(viewcount.toString)
         ),
@@ -383,7 +383,7 @@ private[http] trait StaticFormAppRendererDashboardPart { self: StaticFormAppRend
         ),
         admin_entry_card(
           "Forms",
-          s"${pluralize(formscount, "operation form", "operation forms")} available for controlled execution.",
+          s"${pluralize_count(formscount, "operation form", "operation forms")} available for controlled execution.",
           s"/form/${componentpath}",
           Some(formscount.toString)
         )
@@ -393,15 +393,15 @@ private[http] trait StaticFormAppRendererDashboardPart { self: StaticFormAppRend
         s"""<details class="mt-3">
            |  <summary>Technical details</summary>
            |  <div class="mt-3">
-           |    <h3>${escape(component.name)}</h3>
-           |    <p class="text-body-secondary">Version ${escape(version)}</p>
+           |    <h3>${escape_html(component.name)}</h3>
+           |    <p class="text-body-secondary">Version ${escape_html(version)}</p>
            |    ${componentlets}
            |    ${services}
            |  </div>
            |</details>""".stripMargin
       admin_card(
         component.name,
-        s"""<p class="text-body-secondary">Version ${escape(version)}</p>
+        s"""<p class="text-body-secondary">Version ${escape_html(version)}</p>
            |${cards}
            |${componentownedadminpages}
            |${technicaldetails}""".stripMargin
@@ -413,9 +413,9 @@ private[http] trait StaticFormAppRendererDashboardPart { self: StaticFormAppRend
       else
         ""
     val runtimerows =
-      s"""<tr><th>CNCF version</th><td>${escape(CncfVersion.current)}</td></tr>
-         |<tr><th>Subsystem</th><td>${escape(subsystemName)}</td></tr>
-         |<tr><th>Subsystem version</th><td>${escape(subsystemVersion.getOrElse("unversioned"))}</td></tr>
+      s"""<tr><th>CNCF version</th><td>${escape_html(CncfVersion.current)}</td></tr>
+         |<tr><th>Subsystem</th><td>${escape_html(subsystemName)}</td></tr>
+         |<tr><th>Subsystem version</th><td>${escape_html(subsystemVersion.getOrElse("unversioned"))}</td></tr>
          |<tr><th>Components</th><td>${components.size}</td></tr>""".stripMargin
     val runtimecard =
       admin_card(
@@ -471,25 +471,25 @@ private[http] trait StaticFormAppRendererDashboardPart { self: StaticFormAppRend
       val entries = Vector(
         Option.when(entitycount > 0)(admin_entry_card(
           "Entities",
-          s"${pluralize(entitycount, "runtime descriptor", "runtime descriptors")} available for application operations.",
+          s"${pluralize_count(entitycount, "runtime descriptor", "runtime descriptors")} available for application operations.",
           s"/web/${componentpath}/admin/entities",
           Some(entitycount.toString)
         )),
         Option.when(datacount > 0)(admin_entry_card(
           "Data",
-          s"${pluralize(datacount, "descriptor surface", "descriptor surfaces")} available for application operations.",
+          s"${pluralize_count(datacount, "descriptor surface", "descriptor surfaces")} available for application operations.",
           s"/web/${componentpath}/admin/data",
           Some(datacount.toString)
         )),
         Option.when(aggregatecount > 0)(admin_entry_card(
           "Aggregates",
-          s"${pluralize(aggregatecount, "aggregate", "aggregates")} available for application operations.",
+          s"${pluralize_count(aggregatecount, "aggregate", "aggregates")} available for application operations.",
           s"/web/${componentpath}/admin/aggregates",
           Some(aggregatecount.toString)
         )),
         Option.when(viewcount > 0)(admin_entry_card(
           "Views",
-          s"${pluralize(viewcount, "view definition", "view definitions")} available for application operations.",
+          s"${pluralize_count(viewcount, "view definition", "view definitions")} available for application operations.",
           s"/web/${componentpath}/admin/views",
           Some(viewcount.toString)
         ))
@@ -527,16 +527,16 @@ private[http] trait StaticFormAppRendererDashboardPart { self: StaticFormAppRend
     val items = pages.flatMap { page =>
       page.canonicalHref.map { href =>
       val description = Option(page.description).map(_.trim).filter(_.nonEmpty)
-        .map(value => s"""<p class="mb-2 text-body-secondary">${escape(value)}</p>""")
+        .map(value => s"""<p class="mb-2 text-body-secondary">${escape_html(value)}</p>""")
         .getOrElse("")
-      s"""<a class="list-group-item list-group-item-action" href="${escape(href)}">
+      s"""<a class="list-group-item list-group-item-action" href="${escape_html(href)}">
          |  <div class="d-flex justify-content-between align-items-start gap-3">
          |    <div>
-         |      <div class="fw-semibold">${escape(page.effectiveLabel)}</div>
+         |      <div class="fw-semibold">${escape_html(page.effectiveLabel)}</div>
          |      ${description}
-         |      <code>${escape(href)}</code>
+         |      <code>${escape_html(href)}</code>
          |    </div>
-         |    <span class="badge text-bg-secondary">${escape(page.effectivePermission)}</span>
+         |    <span class="badge text-bg-secondary">${escape_html(page.effectivePermission)}</span>
          |  </div>
          |</a>""".stripMargin
       }
@@ -571,7 +571,7 @@ private[http] trait StaticFormAppRendererDashboardPart { self: StaticFormAppRend
       "textus.web.operation.dispatcher" -> runtime.webOperationDispatcher
     ).map {
       case (key, value) =>
-        s"""<tr><td><code>${escape(key)}</code></td><td>${escape(value)}</td></tr>"""
+        s"""<tr><td><code>${escape_html(key)}</code></td><td>${escape_html(value)}</td></tr>"""
     }
     s"""<h3>Effective Runtime Policy</h3>
        |<div class="table-responsive"><table class="table table-sm">
@@ -591,7 +591,7 @@ private[http] trait StaticFormAppRendererDashboardPart { self: StaticFormAppRend
           val sensitive = is_sensitive_configuration_key(key)
           val rendered = if (sensitive) "********" else configuration_value_text(value)
           val visibility = if (sensitive) "masked" else "visible"
-          s"""<tr><td><code>${escape(key)}</code></td><td>${escape(rendered)}</td><td>${visibility}</td></tr>"""
+          s"""<tr><td><code>${escape_html(key)}</code></td><td>${escape_html(rendered)}</td><td>${visibility}</td></tr>"""
       }
     if (rows.isEmpty) {
       "<p>No explicit runtime configuration values are resolved.</p>"
@@ -684,11 +684,11 @@ private[http] trait StaticFormAppRendererDashboardPart { self: StaticFormAppRend
         val webroots = base.toVector.flatMap { path =>
           Vector(path.resolve("car.d").resolve("web"), path.resolve("src").resolve("main").resolve("web"), path.resolve("web"))
             .filter(Files.isDirectory(_))
-        }.map(path => escape(path.toString)).mkString("<br>")
+        }.map(path => escape_html(path.toString)).mkString("<br>")
         s"""<tr>
-           |  <td><code>${escape(component.name)}</code></td>
-           |  <td><code>${escape(base.map(_.toString).getOrElse(""))}</code></td>
-           |  <td><code>${escape(classpath.map(_.toString).getOrElse(""))}</code></td>
+           |  <td><code>${escape_html(component.name)}</code></td>
+           |  <td><code>${escape_html(base.map(_.toString).getOrElse(""))}</code></td>
+           |  <td><code>${escape_html(classpath.map(_.toString).getOrElse(""))}</code></td>
            |  <td>${if (webroots.isEmpty) "<span class=\"text-body-secondary\">No Web root</span>" else webroots}</td>
            |</tr>""".stripMargin
       }
@@ -716,11 +716,11 @@ private[http] trait StaticFormAppRendererDashboardPart { self: StaticFormAppRend
       .sortBy(_.name)
       .map { componentlet =>
         s"""<tr>
-           |  <td><code>${escape(componentlet.name)}</code></td>
-           |  <td>${escape(componentlet.kind.getOrElse("componentlet"))}</td>
-           |  <td>${escape(componentlet.archiveScope.getOrElse(""))}</td>
-           |  <td>${escape(componentlet.implementationClass.getOrElse(""))}</td>
-           |  <td>${escape(componentlet.factoryObject.getOrElse(""))}</td>
+           |  <td><code>${escape_html(componentlet.name)}</code></td>
+           |  <td>${escape_html(componentlet.kind.getOrElse("componentlet"))}</td>
+           |  <td>${escape_html(componentlet.archiveScope.getOrElse(""))}</td>
+           |  <td>${escape_html(componentlet.implementationClass.getOrElse(""))}</td>
+           |  <td>${escape_html(componentlet.factoryObject.getOrElse(""))}</td>
            |</tr>""".stripMargin
       }
       .mkString("\n")

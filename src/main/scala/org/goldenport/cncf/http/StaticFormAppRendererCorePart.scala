@@ -205,6 +205,9 @@ trait StaticFormAppRendererCorePart {
     ))
   }
 
+  protected final def escape_html(value: String): String = escape(value)
+
+  // Continue to call existing overrides through the original method.
   protected def escape(value: String): String =
     value
       .replace("&", "&amp;")
@@ -214,7 +217,7 @@ trait StaticFormAppRendererCorePart {
       .replace("'", "&#39;")
 
   protected def ux_profile_attr(profile: WebUxProfile): String =
-    s""" data-textus-ux-profile="${escape(profile.name)}""""
+    s""" data-textus-ux-profile="${escape_html(profile.name)}""""
 
   protected def title_label(
     segment: String
@@ -226,6 +229,9 @@ trait StaticFormAppRendererCorePart {
       .map(x => s"${x.head.toUpper}${x.tail}")
       .mkString(" ")
 
+  protected final def escape_json_string(value: String): String = json(value)
+
+  // Continue to call existing overrides through the original method.
   protected def json(value: String): String =
     value
       .replace("\\", "\\\\")

@@ -52,7 +52,7 @@ final class QueryFixtureComponent(runtimeDisplayAbi: Option[String]) extends Com
     val policy = Policy(_ => Some("tenant-a"), () => "policy-1", (_, _) => true,
       (_, _, _) => allow.get(), row => Consequence.success(Json.fromString(row.getString("owner_id").getOrElse(""))),
       (subject, _, evidence) => rowAllowed.get() && subject.subjectId == "alice" && evidence.asString.contains("alice"))
-    dataProductSnapshotProvider(descriptor, "consumer", org.goldenport.cncf.datastore.DataStore.CollectionId.EntityStore(collection),
+    data_product_snapshot_provider(descriptor, "consumer", org.goldenport.cncf.datastore.DataStore.CollectionId.EntityStore(collection),
       Operation("sales", operationDefinitions.find(_.name == "sales.snapshot").get), policy,
       Budget(100, 200, 1048576, if (slow) java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(200) else java.util.concurrent.TimeUnit.SECONDS.toNanos(5), 8,
         if (short) java.util.concurrent.TimeUnit.SECONDS.toNanos(2) else java.util.concurrent.TimeUnit.MINUTES.toNanos(1)), executor,
@@ -106,7 +106,7 @@ final class QueryFixtureComponent(runtimeDisplayAbi: Option[String]) extends Com
       (_, _, _) => true, (_, _, _, _) => true,
       (s, _, _, _) => s.subjectId == "alice", (s, _, _, _) => s.subjectId == "alice",
       (_, _, _) => true, (_, _, _) => true, (_, _, _) => None, (_, _, _, _) => true)
-    val handle = documentProvider(descriptor, "consumer", operations, storage, Set("customer"), policy,
+    val handle = document_provider(descriptor, "consumer", operations, storage, Set("customer"), policy,
       (record, revision, _) => {
         val first = record.getAny("first_qty").get.toString.toLong
         val second = record.getAny("second_qty").get.toString.toLong
@@ -389,7 +389,7 @@ class QueryFixtureProvider extends DisplayV2Provider {
   private final case class Detail(summary: Summary, lines: Vector[Line])
   private final case class Line(number: Int, quantity: BigDecimal)
   private val _jpy = Currency.getInstance("JPY")
-  protected def summaryOutputType: String = "Order"
+  protected final def summary_output_type: String = "Order"
 
   def bindings(component: Component): Consequence[Vector[DisplayV2Provider.Binding]] = {
     val ordercolumns = Vector(_column("id", XString), _column("number", XString),
@@ -412,7 +412,7 @@ class QueryFixtureProvider extends DisplayV2Provider {
       10, 5000000000L)
     val fields = Set("id", "number", "revision", "total", "lineCount").map("Order" -> _)
     val detailfields = fields ++ Set("Order" -> "lines", "OrderLine" -> "number", "OrderLine" -> "quantity")
-    val summary = DisplayV2Provider.Query("summary", summaryOutputType, fields, _summary_c)
+    val summary = DisplayV2Provider.Query("summary", summary_output_type, fields, _summary_c)
     val detail = DisplayV2Provider.Query("detail", "Order", detailfields, _detail_c)
     val label = Label("order", "Order", Map("ja" -> "受注"))
     val number = FieldBinding[Summary]("number", label, ValueKind.Text, value => Value.Text(value.number))

@@ -421,7 +421,7 @@ class ActionCallSpec extends AnyWordSpec with Matchers {
       )
 
       def execute(): Consequence[OperationResponse] =
-        executeProgram(program).map(OperationResponse.Scalar.apply)
+        execute_program(program).map(OperationResponse.Scalar.apply)
     }
   }
 

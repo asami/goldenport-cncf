@@ -25,7 +25,7 @@ final class JobManagementControlSpec
   "E1 Job management control" must _e1 {
     "authorize before observing an existing or missing job" in {
       Given("a submitted Job, a denied policy, and an unknown JobId")
-      val fixture = createManualJobEngine()
+      val fixture = create_manual_job_engine()
       val jobid = _jobid(fixture.engine.submit(Nil, ExecutionContext.test()))
       val missing = JobId.generate()
       given ExecutionContext = ExecutionContext.test()
@@ -50,13 +50,13 @@ final class JobManagementControlSpec
 
     "apply each control command once and make the desired-state replay a no-op" in {
       Given("manual Jobs at the source state for every supported command")
-      val cancel = createManualJobEngine()
+      val cancel = create_manual_job_engine()
       val cancelid = _jobid(cancel.engine.submit(Nil, ExecutionContext.test()))
-      val suspend = createManualJobEngine()
+      val suspend = create_manual_job_engine()
       val suspendid = _jobid(suspend.engine.submit(Nil, ExecutionContext.test()))
-      val resume = createManualJobEngine()
+      val resume = create_manual_job_engine()
       val resumeid = _jobid(resume.engine.submit(Nil, ExecutionContext.test()))
-      val retry = createManualJobEngine()
+      val retry = create_manual_job_engine()
       val retryid = _jobid(retry.engine.submit(List(FailingTask()), ExecutionContext.test()))
       retry.engine.drainOne() shouldBe true
       retry.engine.getStatus(retryid) shouldBe Some(JobStatus.Failed)

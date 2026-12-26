@@ -349,7 +349,7 @@ final class JobExperienceSpec extends AnyWordSpec with Matchers with GivenWhenTh
 
     "J5 drive the canonical runtime control transition and replay through the admitted Mine facade" in {
       Given("a manual runtime Job owned by a control-capable session")
-      val fixture = createManualJobEngine()
+      val fixture = create_manual_job_engine()
       val owner = _context("control-owner", "control-session", SecurityContext.Privilege.ApplicationContentManager)
       val jobid = _jobid(fixture.engine.submit(Nil, owner, JobSubmitOption(persistence = JobPersistencePolicy.Ephemeral)))
       val service = new JobExperienceService(fixture.engine)
@@ -374,7 +374,7 @@ final class JobExperienceSpec extends AnyWordSpec with Matchers with GivenWhenTh
 
     "J5 reject missing foreign no-capability and durable controls before canonical Job effects" in {
       Given("a manual runtime Job, a foreign session, a non-controlling owner, and a durable canonical projection")
-      val fixture = createManualJobEngine()
+      val fixture = create_manual_job_engine()
       val owner = _context("owner", "owner-session", SecurityContext.Privilege.ApplicationContentManager)
       val foreign = _context("foreign", "foreign-session", SecurityContext.Privilege.ApplicationContentManager)
       val nocapabilityowner = _context("plain-owner", "plain-session", SecurityContext.Privilege.User)
@@ -433,8 +433,8 @@ final class JobExperienceSpec extends AnyWordSpec with Matchers with GivenWhenTh
 
     "J5 route canonical suspend resume and failure recovery transitions through the Mine control contract" in {
       Given("manual runtime Jobs at submitted suspended and failed recovery states")
-      val suspendedfixture = createManualJobEngine()
-      val failedfixture = createManualJobEngine()
+      val suspendedfixture = create_manual_job_engine()
+      val failedfixture = create_manual_job_engine()
       val owner = _context("lifecycle-owner", "lifecycle-session", SecurityContext.Privilege.ApplicationContentManager)
       val suspendedid = _jobid(suspendedfixture.engine.submit(Nil, owner, JobSubmitOption(persistence = JobPersistencePolicy.Ephemeral)))
       val failedid = _jobid(failedfixture.engine.submit(List(FailingTask()), owner, JobSubmitOption(persistence = JobPersistencePolicy.Ephemeral)))

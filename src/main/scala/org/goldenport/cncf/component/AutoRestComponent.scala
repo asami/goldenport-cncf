@@ -13,5 +13,9 @@ import org.goldenport.protocol.spec as spec
  * @author  ASAMI, Tomoharu
  */
 abstract class AutoRestComponent extends RestComponent {
+  protected def service_definition_Group: spec.ServiceDefinitionGroup =
+    serviceDefinitionGroup
+
+  // Retain the abstract contract of previously generated subclasses.
   protected def serviceDefinitionGroup: spec.ServiceDefinitionGroup
 }

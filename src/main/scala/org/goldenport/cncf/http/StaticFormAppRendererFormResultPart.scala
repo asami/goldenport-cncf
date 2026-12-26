@@ -72,8 +72,8 @@ trait StaticFormAppRendererFormResultPart {
          |  <h3>Submitted Values</h3>
          |  <textus-property-list source="form"></textus-property-list>
          |  <div class="admin-action-row d-flex flex-wrap gap-2 mt-3">
-         |    <a class="btn btn-primary" href="/form/${escape(NamingConventions.toNormalizedSegment(properties.componentName))}/${escape(NamingConventions.toNormalizedSegment(properties.serviceName))}/${escape(NamingConventions.toNormalizedSegment(properties.operationName))}">Run again</a>
-         |    <a class="btn btn-outline-secondary" href="/form/${escape(NamingConventions.toNormalizedSegment(properties.componentName))}">Operations</a>
+         |    <a class="btn btn-primary" href="/form/${escape_html(NamingConventions.toNormalizedSegment(properties.componentName))}/${escape_html(NamingConventions.toNormalizedSegment(properties.serviceName))}/${escape_html(NamingConventions.toNormalizedSegment(properties.operationName))}">Run again</a>
+         |    <a class="btn btn-outline-secondary" href="/form/${escape_html(NamingConventions.toNormalizedSegment(properties.componentName))}">Operations</a>
          |  </div>
          |  </div>
          |</article>""".stripMargin
@@ -100,7 +100,7 @@ trait StaticFormAppRendererFormResultPart {
     else
       Page(StaticFormAppLayout.completeDeclaredAssets(
         simple_page(
-          title = s"${escape(properties.operationLabel)} Result",
+          title = s"${escape_html(properties.operationLabel)} Result",
           subtitle = s"HTTP ${properties.status}",
           body = withdebug
         ),
@@ -166,7 +166,7 @@ trait StaticFormAppRendererFormResultPart {
     else
       Page(simple_page(
         title = s"HTTP ${status}",
-        subtitle = escape(path),
+        subtitle = escape_html(path),
         body = body
       ))
   }
@@ -179,21 +179,21 @@ trait StaticFormAppRendererFormResultPart {
       s"""  <p class="mb-0"><strong>Detail code:</strong> <code>${x}</code></p>"""
     ).getOrElse("")
     val appstatus = error.appStatus.map(x =>
-      s"""  <p class="mb-0"><strong>Application status:</strong> <code>${escape(x)}</code></p>"""
+      s"""  <p class="mb-0"><strong>Application status:</strong> <code>${escape_html(x)}</code></p>"""
     ).getOrElse("")
     val body =
       s"""<section class="alert alert-danger" role="alert">
          |  <h2 class="h5">Request failed</h2>
-         |  <p class="mb-2">${escape(error.message)}</p>
+         |  <p class="mb-2">${escape_html(error.message)}</p>
          |  <p class="mb-1"><strong>Status:</strong> <code>${error.status}</code></p>
-         |  <p class="mb-1"><strong>Status text:</strong> <code>${escape(error.statusText)}</code></p>
+         |  <p class="mb-1"><strong>Status text:</strong> <code>${escape_html(error.statusText)}</code></p>
          |${detailcode}
          |${appstatus}
          |</section>
          |${renderStructuredErrorPanel(error)}""".stripMargin
     Page(simple_page(
       title = s"HTTP ${error.status}",
-      subtitle = escape(error.path),
+      subtitle = escape_html(error.path),
       body = body
     ))
   }
@@ -208,7 +208,7 @@ trait StaticFormAppRendererFormResultPart {
          |  <details>
          |    <summary>Debug error details</summary>
          |    <p class="text-secondary mb-2">Structured error projection for non-production troubleshooting.</p>
-         |    <pre class="bg-light border rounded p-3"><code>${escape(error.diagnosticYaml)}</code></pre>
+         |    <pre class="bg-light border rounded p-3"><code>${escape_html(error.diagnosticYaml)}</code></pre>
          |  </details>
          |</section>""".stripMargin
 
@@ -302,22 +302,22 @@ trait StaticFormAppRendererFormResultPart {
       val joblinks = jobid.map { id =>
           val apphref = pageproperties.value("result.job.href")
           val systemhref = s"/web/system/admin/jobs/${escape_path_segment(id)}"
-          val app = if (apphref.nonEmpty) s"""<a class="btn btn-sm btn-outline-primary" href="${escape(apphref)}">Application job</a>""" else ""
-          s"""<div class="d-flex flex-wrap gap-2 mt-2">${app}<a class="btn btn-sm btn-outline-secondary" href="${escape(systemhref)}">System debug job</a></div>"""
+          val app = if (apphref.nonEmpty) s"""<a class="btn btn-sm btn-outline-primary" href="${escape_html(apphref)}">Application job</a>""" else ""
+          s"""<div class="d-flex flex-wrap gap-2 mt-2">${app}<a class="btn btn-sm btn-outline-secondary" href="${escape_html(systemhref)}">System debug job</a></div>"""
       }.getOrElse("")
       val executionpathhtml =
         if (providerpath.isEmpty && failure.isEmpty)
           ""
         else {
           val provideritems = providerpath.map(provider =>
-            s"""<li><span class="text-secondary">Provider</span> <code>${escape(provider)}</code></li>"""
+            s"""<li><span class="text-secondary">Provider</span> <code>${escape_html(provider)}</code></li>"""
           ).mkString("\n")
           val failureitem = failure.map(x =>
-            s"""<li><span class="text-secondary">Failure</span> <code>${escape(x)}</code></li>"""
+            s"""<li><span class="text-secondary">Failure</span> <code>${escape_html(x)}</code></li>"""
           ).getOrElse("")
           s"""<h3 class="h6 mt-3">Execution path</h3>
              |<ol class="mb-0">
-             |  <li><span class="text-secondary">Operation</span> <code>${escape(properties.operationLabel)}</code></li>
+             |  <li><span class="text-secondary">Operation</span> <code>${escape_html(properties.operationLabel)}</code></li>
              |  ${provideritems}
              |  ${failureitem}
              |</ol>""".stripMargin
@@ -325,7 +325,7 @@ trait StaticFormAppRendererFormResultPart {
       val arguments = debug_operation_arguments(pageproperties, properties.fieldConfidentiality)
       val argumentshtml =
         if (arguments.nonEmpty)
-          s"""<pre class="bg-light border rounded p-3"><code>${escape(debug_record_pretty(Record.dataAuto(arguments.toVector.sortBy(_._1)*)))}</code></pre>"""
+          s"""<pre class="bg-light border rounded p-3"><code>${escape_html(debug_record_pretty(Record.dataAuto(arguments.toVector.sortBy(_._1)*)))}</code></pre>"""
         else
           """<p class="text-secondary mb-0">No operation arguments were captured for this response.</p>"""
       val effectivecalltreehtml =
@@ -346,9 +346,9 @@ trait StaticFormAppRendererFormResultPart {
           ("danger", "text-danger-emphasis")
       val summary =
         s"""<dl class="row mb-3">
-           |  <dt class="col-sm-3">Operation</dt><dd class="col-sm-9"><code>${escape(properties.operationLabel)}</code></dd>
+           |  <dt class="col-sm-3">Operation</dt><dd class="col-sm-9"><code>${escape_html(properties.operationLabel)}</code></dd>
            |  <dt class="col-sm-3">HTTP status</dt><dd class="col-sm-9">${properties.status}</dd>
-           |  <dt class="col-sm-3">Mode</dt><dd class="col-sm-9">${escape(properties.operationMode.name)}</dd>
+           |  <dt class="col-sm-3">Mode</dt><dd class="col-sm-9">${escape_html(properties.operationMode.name)}</dd>
            |  <dt class="col-sm-3">Saga</dt><dd class="col-sm-9">${debug_context_value(sagaid)}</dd>
            |  <dt class="col-sm-3">Job</dt><dd class="col-sm-9">${debug_context_value(executionjobid)}</dd>
            |  <dt class="col-sm-3">Task</dt><dd class="col-sm-9">${debug_context_value(taskid)}</dd>
@@ -366,7 +366,7 @@ trait StaticFormAppRendererFormResultPart {
          |      <h3 class="h6 mt-3">Operation arguments</h3>
          |      ${argumentshtml}
          |      <h3 class="h6 mt-3">Result body</h3>
-         |      <pre class="bg-light border rounded p-3"><code>${escape(debug_body_pretty(properties.body, properties.fieldConfidentiality).take(renderer_config.debugBodyPreviewChars))}</code></pre>
+         |      <pre class="bg-light border rounded p-3"><code>${escape_html(debug_body_pretty(properties.body, properties.fieldConfidentiality).take(renderer_config.debugBodyPreviewChars))}</code></pre>
          |      <h3 class="h6 mt-3">CallTree</h3>
          |      ${effectivecalltreehtml}
          |    </div>
@@ -378,7 +378,7 @@ trait StaticFormAppRendererFormResultPart {
     value: Option[String]
   ): String =
     value.filter(_.trim.nonEmpty)
-      .map(x => s"""<code>${escape(x)}</code>""")
+      .map(x => s"""<code>${escape_html(x)}</code>""")
       .getOrElse("""<span class="text-secondary">none</span>""")
 
   protected def debug_page_value(
@@ -393,7 +393,7 @@ trait StaticFormAppRendererFormResultPart {
     href: Option[String],
     label: String
   ): String =
-    href.map(x => s"""<a class="btn btn-sm btn-outline-secondary" href="${escape(x)}">${escape(label)}</a>""")
+    href.map(x => s"""<a class="btn btn-sm btn-outline-secondary" href="${escape_html(x)}">${escape_html(label)}</a>""")
       .getOrElse("")
 
   protected def is_development_operation_mode(
@@ -1006,12 +1006,12 @@ trait StaticFormAppRendererFormResultPart {
       .getOrElse("")
     val style = s"padding-left:${if (line.depth == 0) 0.75 else 1.0}rem"
     val lane = if (line.depth == 0) "" else """<span class="textus-calltree-lane" aria-hidden="true"></span>"""
-    s"""<div class="list-group-item py-2 textus-calltree-row textus-calltree-row-${escape(line.role)}" style="${style}" data-calltree-node data-calltree-row data-calltree-${escape(line.role)}="true" data-calltree-pair="${escape(line.pair)}" data-calltree-depth="${line.depth}" data-calltree-kind="${escape(line.kind)}" data-calltree-real-io="${escape(realio)}" data-calltree-source="${escape(source)}">
+    s"""<div class="list-group-item py-2 textus-calltree-row textus-calltree-row-${escape_html(line.role)}" style="${style}" data-calltree-node data-calltree-row data-calltree-${escape_html(line.role)}="true" data-calltree-pair="${escape_html(line.pair)}" data-calltree-depth="${line.depth}" data-calltree-kind="${escape_html(line.kind)}" data-calltree-real-io="${escape_html(realio)}" data-calltree-source="${escape_html(source)}">
        |  ${lane}
        |  <details${if (line.depth <= renderer_config.callTreeInitialOpenDepth) " open" else ""}>
        |    <summary class="d-flex flex-wrap align-items-center gap-2">
-       |      <span class="badge ${debug_calltree_role_badge_variant(line.role)}" data-calltree-role>${escape(line.kind)}</span>
-       |      <span class="fw-semibold" data-calltree-label>${escape(line.displayLabel)}</span>
+       |      <span class="badge ${debug_calltree_role_badge_variant(line.role)}" data-calltree-role>${escape_html(line.kind)}</span>
+       |      <span class="fw-semibold" data-calltree-label>${escape_html(line.displayLabel)}</span>
        |      ${badges}
        |    </summary>
        |    <div class="mt-2">${body}</div>
@@ -1034,10 +1034,10 @@ trait StaticFormAppRendererFormResultPart {
           .orElse(observation.attributes.get("cache_layer"))
           .orElse(observation.attributes.get("datastore"))
           .getOrElse("")
-        s"""<div class="border-start border-2 ps-2 py-1 mb-1 textus-calltree-observation" data-calltree-observation data-calltree-observation-kind="${escape(observation.kind)}" data-calltree-observation-real-io="${escape(realio)}" data-calltree-observation-source="${escape(source)}">
+        s"""<div class="border-start border-2 ps-2 py-1 mb-1 textus-calltree-observation" data-calltree-observation data-calltree-observation-kind="${escape_html(observation.kind)}" data-calltree-observation-real-io="${escape_html(realio)}" data-calltree-observation-source="${escape_html(source)}">
            |  <div class="d-flex flex-wrap align-items-center gap-2">
            |    <span class="badge text-bg-secondary">observation</span>
-           |    <span class="fw-semibold" data-calltree-observation-label>${escape(observation.displayLabel)}</span>
+           |    <span class="fw-semibold" data-calltree-observation-label>${escape_html(observation.displayLabel)}</span>
            |    ${badges}
            |  </div>
            |  <div class="mt-1">${attrs}</div>
@@ -1087,7 +1087,7 @@ trait StaticFormAppRendererFormResultPart {
         case "cache_hit" => "text-bg-info"
         case _ => "text-bg-secondary"
       }
-      s"""<span class="badge ${variant} ms-2" data-calltree-badge data-calltree-highlight="${escape(highlight)}">${escape(highlight)}</span>"""
+      s"""<span class="badge ${variant} ms-2" data-calltree-badge data-calltree-highlight="${escape_html(highlight)}">${escape_html(highlight)}</span>"""
     }
     val keys = Vector("outcome", "duration_millis", "cache_layer", "source", "datastore")
     val badges = keys.flatMap { key =>
@@ -1102,7 +1102,7 @@ trait StaticFormAppRendererFormResultPart {
             case _ => "text-bg-secondary"
           }
         val label = if (key == "duration_millis") s"${value}ms" else s"${key}=${value}"
-        s"""<span class="badge ${variant} ms-2" data-calltree-badge>${escape(label)}</span>"""
+        s"""<span class="badge ${variant} ms-2" data-calltree-badge>${escape_html(label)}</span>"""
       }
     }
     (highlightbadges ++ badges).mkString
@@ -1160,11 +1160,11 @@ trait StaticFormAppRendererFormResultPart {
              if (debug_calltree_payload_attribute(key))
                debug_calltree_payload_html(key, value)
              else if (long)
-               s"""<pre class="bg-light border rounded p-2 mb-1"><code>${escape(value)}</code></pre>"""
+               s"""<pre class="bg-light border rounded p-2 mb-1"><code>${escape_html(value)}</code></pre>"""
              else
-               s"""<code>${escape(value)}</code>"""
+               s"""<code>${escape_html(value)}</code>"""
            val longattr = if (long) """ data-calltree-long-attribute="true"""" else ""
-           s"""<dt class="col-sm-3" data-calltree-attribute-key="${escape(key)}">${escape(key)}</dt><dd class="col-sm-9" data-calltree-attribute data-calltree-attribute-key="${escape(key)}"${longattr}>${body}</dd>"""
+           s"""<dt class="col-sm-3" data-calltree-attribute-key="${escape_html(key)}">${escape_html(key)}</dt><dd class="col-sm-9" data-calltree-attribute data-calltree-attribute-key="${escape_html(key)}"${longattr}>${body}</dd>"""
          }.mkString}
          |</dl>""".stripMargin
   }
@@ -1196,13 +1196,13 @@ trait StaticFormAppRendererFormResultPart {
     val details =
       if (debug_calltree_payload_detail_required(parsed, value))
         s"""<details class="textus-calltree-payload-details mt-1">
-           |  <summary class="small text-secondary">Show ${escape(key)}</summary>
-           |  <pre class="bg-light border rounded p-2 mt-1 mb-1"><code>${escape(parsed.map(_.spaces2).getOrElse(value))}</code></pre>
+           |  <summary class="small text-secondary">Show ${escape_html(key)}</summary>
+           |  <pre class="bg-light border rounded p-2 mt-1 mb-1"><code>${escape_html(parsed.map(_.spaces2).getOrElse(value))}</code></pre>
            |</details>""".stripMargin
       else
         ""
-    s"""<div class="textus-calltree-payload" data-calltree-payload="${escape(key)}">
-       |  <code>${escape(summary)}</code>
+    s"""<div class="textus-calltree-payload" data-calltree-payload="${escape_html(key)}">
+       |  <code>${escape_html(summary)}</code>
        |  ${external.map(debug_calltree_external_payload_html(key, _)).getOrElse("")}
        |  $details
        |</div>""".stripMargin
@@ -1296,9 +1296,9 @@ trait StaticFormAppRendererFormResultPart {
   ): String = {
     val label = s"Open external $key"
     if (target._2)
-      s"""<a class="btn btn-sm btn-outline-secondary ms-2" href="${escape(target._1)}">${escape(label)}</a>"""
+      s"""<a class="btn btn-sm btn-outline-secondary ms-2" href="${escape_html(target._1)}">${escape_html(label)}</a>"""
     else
-      s"""<span class="badge text-bg-light ms-2">external: ${escape(target._1)}</span>"""
+      s"""<span class="badge text-bg-light ms-2">external: ${escape_html(target._1)}</span>"""
   }
 
   protected def debug_calltree_compact_text(

@@ -15,12 +15,16 @@ abstract class CollaboratorActionCall(
   override def execute(): Consequence[OperationResponse] = {
     val req = collaborator_request
     val res = collaborator.execute(executionContext, req)
-    res.flatMap(to_Operation_Response)
+    res.flatMap(to_operation_Response)
   }
 
   protected def collaborator_request: Request =
     action.request.withOperation(operationName)
 
+  protected def to_operation_Response(response: Response): Consequence[OperationResponse] =
+    to_Operation_Response(response)
+
+  // Existing subclasses may customize response conversion through this hook.
   protected def to_Operation_Response(response: Response): Consequence[OperationResponse] =
     Consequence(OperationResponse.from(response))
 }

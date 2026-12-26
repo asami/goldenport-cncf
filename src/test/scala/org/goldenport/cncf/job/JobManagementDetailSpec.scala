@@ -29,7 +29,7 @@ final class JobManagementDetailSpec
   "E1 Job management detail" must _e1 {
     "return bounded live exact detail and the existing typed result" in {
       Given("a completed live job with debug input that management detail must not disclose")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val context = ExecutionContext.test()
       val jobid = _submit(engine, context, "live-detail", JobSubmitOption(
         requestSummary = Some("must not appear"),
@@ -63,7 +63,7 @@ final class JobManagementDetailSpec
 
     "return the closed pending outcome before a live result exists" in {
       Given("a manually scheduled live job which has not started")
-      val fixture = createManualJobEngine()
+      val fixture = create_manual_job_engine()
       val context = ExecutionContext.test()
       val task = ActionTask(ActionId.generate(), _success_action("pending"), ActionEngine.create(), None)
       val jobid = fixture.engine.submit(List(task), context, JobSubmitOption(
@@ -84,7 +84,7 @@ final class JobManagementDetailSpec
 
     "make denied and missing exact reads indistinguishable" in {
       Given("one existing job and a policy that denies its found model")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val context = ExecutionContext.test()
       val jobid = _submit(engine, context, "denied")
       val missing = JobId.generate()
@@ -122,7 +122,7 @@ final class JobManagementDetailSpec
 
     "reject invalid task and timeline pages before authorization observation" in {
       Given("an existing job and a policy which records authorization attempts")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val context = ExecutionContext.test()
       val jobid = _submit(engine, context, "bounds")
       final class CountingJobQueryPolicy extends JobQueryPolicy {

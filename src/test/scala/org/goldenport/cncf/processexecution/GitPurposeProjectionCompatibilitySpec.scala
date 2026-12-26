@@ -238,7 +238,7 @@ final class GitPurposeProjectionCompatibilitySpec extends AnyWordSpec with Match
   }
 
   private final class WorkspaceProcedure(val core: ActionCall.Core) extends ProcedureActionCall with ActionCall.Core.Holder {
-    def run[A](program: ExecUowM[A]): Consequence[A] = executeProgram(program)
+    def run[A](program: ExecUowM[A]): Consequence[A] = execute_program(program)
     override def execute(): Consequence[OperationResponse] = Consequence.success(OperationResponse.Scalar("candidate workspace"))
   }
 }

@@ -33,6 +33,9 @@ abstract class RestOperationDefinition()
   def restOperationSpecification: RestOperationSpecification =
     RestOperationSpecification()
 
+  protected[protocol] def operation_Attribute: OperationAttribute = operationAttribute
+
+  // Preserve the default and existing subclass overrides.
   protected[protocol] def operationAttribute: OperationAttribute =
     OperationAttribute.Command
 
@@ -114,7 +117,7 @@ final case class RestCall(
     val params = resolvedRule.parameters(operation, request)
     val baseUrl = opSpec.baseUrl.getOrElse(spec.baseUrl)
     val method = opSpec.method.getOrElse {
-      operation.operationAttribute match {
+      operation.operation_Attribute match {
         case OperationAttribute.Query => HttpRequest.GET
         case OperationAttribute.Command => HttpRequest.POST
         case _ => HttpRequest.POST

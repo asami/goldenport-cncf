@@ -138,7 +138,7 @@ private[http] trait StaticFormAppRendererFormatPart { self: StaticFormAppRendere
     prefix: String
   ): String = {
     val token = s"${prefix}-${math.abs((json + yaml).hashCode)}"
-    s"""<div class="${escape(prefix)}-raw-tabs mt-3">
+    s"""<div class="${escape_html(prefix)}-raw-tabs mt-3">
        |  <ul class="nav nav-tabs" id="${token}-tablist" role="tablist">
        |    <li class="nav-item" role="presentation">
        |      <button class="nav-link active" id="${token}-json-tab" data-bs-toggle="tab" data-bs-target="#${token}-json-pane" type="button" role="tab" aria-controls="${token}-json-pane" aria-selected="true">JSON</button>
@@ -149,10 +149,10 @@ private[http] trait StaticFormAppRendererFormatPart { self: StaticFormAppRendere
        |  </ul>
        |  <div class="tab-content border border-top-0 rounded-bottom">
        |    <div class="tab-pane fade show active" id="${token}-json-pane" role="tabpanel" aria-labelledby="${token}-json-tab" tabindex="0">
-       |      <pre class="bg-light border-0 rounded-0 rounded-bottom p-3 mb-0"><code>${escape(json)}</code></pre>
+       |      <pre class="bg-light border-0 rounded-0 rounded-bottom p-3 mb-0"><code>${escape_html(json)}</code></pre>
        |    </div>
        |    <div class="tab-pane fade" id="${token}-yaml-pane" role="tabpanel" aria-labelledby="${token}-yaml-tab" tabindex="0">
-       |      <pre class="bg-light border-0 rounded-0 rounded-bottom p-3 mb-0"><code>${escape(yaml)}</code></pre>
+       |      <pre class="bg-light border-0 rounded-0 rounded-bottom p-3 mb-0"><code>${escape_html(yaml)}</code></pre>
        |    </div>
        |  </div>
        |</div>""".stripMargin
@@ -213,10 +213,10 @@ private[http] trait StaticFormAppRendererFormatPart { self: StaticFormAppRendere
     body: String,
     id: Option[String] = None
   ): String = {
-    val idtext = id.map(x => s""" id="${escape(x)}"""").getOrElse("")
+    val idtext = id.map(x => s""" id="${escape_html(x)}"""").getOrElse("")
     s"""<article${idtext} class="card manual-card shadow-sm">
        |  <div class="card-body">
-       |    <h2 class="card-title h5">${escape(title)}</h2>
+       |    <h2 class="card-title h5">${escape_html(title)}</h2>
        |    ${body}
        |  </div>
        |</article>""".stripMargin
@@ -247,6 +247,6 @@ private[http] trait StaticFormAppRendererFormatPart { self: StaticFormAppRendere
 
   protected def property_rows(properties: Map[String, String]): String =
     properties.toVector.sortBy(_._1).map { case (key, value) =>
-      s"""<dt class="col-sm-3">${escape(key)}</dt><dd class="col-sm-9"><code>${escape(value)}</code></dd>"""
+      s"""<dt class="col-sm-3">${escape_html(key)}</dt><dd class="col-sm-9"><code>${escape_html(value)}</code></dd>"""
     }.mkString("\n")
 }

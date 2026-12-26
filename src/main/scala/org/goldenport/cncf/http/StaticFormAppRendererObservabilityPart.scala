@@ -91,9 +91,9 @@ trait StaticFormAppRendererObservabilityPart {
       val points = snapshot.points.filter(_.scope == scope.scope)
       admin_card(
         scope.label,
-        s"""<p class="mb-2">${escape(scope.description)}</p>
+        s"""<p class="mb-2">${escape_html(scope.description)}</p>
            |<p><span class="badge text-bg-secondary">${points.map(_.count).sum}</span> event(s).</p>
-           |<p class="text-secondary mb-0">Labels: ${escape(scope.labelKeys.mkString(", "))}</p>""".stripMargin,
+           |<p class="text-secondary mb-0">Labels: ${escape_html(scope.labelKeys.mkString(", "))}</p>""".stripMargin,
         Some(s"metrics-${scope.scope.replace('.', '-')}")
       )
     }.mkString("\n")
@@ -205,11 +205,11 @@ trait StaticFormAppRendererObservabilityPart {
           .map(avg => s"avg ${avg} ms, min ${point.durationMinMillis.getOrElse(0L)} ms, max ${point.durationMaxMillis.getOrElse(0L)} ms")
           .getOrElse("")
         s"""<tr>
-           |  <td><code>${escape(point.name)}</code></td>
+           |  <td><code>${escape_html(point.name)}</code></td>
            |  <td>${labels}</td>
            |  <td>${point.count}</td>
            |  <td>${point.errorCount}</td>
-           |  <td>${escape(duration)}</td>
+           |  <td>${escape_html(duration)}</td>
            |</tr>""".stripMargin
       }.mkString("\n")
       s"""<div class="table-responsive"><table class="table table-sm table-hover align-middle">
@@ -228,7 +228,7 @@ trait StaticFormAppRendererObservabilityPart {
         case ("diagnostic_key", value) =>
           metric_diagnostic_link(point.scope, value)
         case (key, value) =>
-          s"""<span class="badge text-bg-light border me-1">${escape(key)}=${escape(value)}</span>"""
+          s"""<span class="badge text-bg-light border me-1">${escape_html(key)}=${escape_html(value)}</span>"""
       }.mkString
 
   protected def metric_diagnostic_link(
@@ -245,9 +245,9 @@ trait StaticFormAppRendererObservabilityPart {
     diagnosticScope match {
       case Some(scope) =>
         val href = s"/web/system/admin/observability/diagnostics/${escape_path_segment(scope)}/${escape_path_segment(diagnosticKey)}"
-        s"""<a class="badge text-bg-light border me-1" href="${escape(href)}">diagnostic_key=${escape(diagnosticKey)}</a>"""
+        s"""<a class="badge text-bg-light border me-1" href="${escape_html(href)}">diagnostic_key=${escape_html(diagnosticKey)}</a>"""
       case None =>
-        s"""<span class="badge text-bg-light border me-1">diagnostic_key=${escape(diagnosticKey)}</span>"""
+        s"""<span class="badge text-bg-light border me-1">diagnostic_key=${escape_html(diagnosticKey)}</span>"""
     }
   }
 
@@ -281,7 +281,7 @@ trait StaticFormAppRendererObservabilityPart {
         val href = s"/web/system/admin/observability/diagnostics/${escape_path_segment(group.scope)}/${escape_path_segment(group.diagnosticKey)}"
         val latest = group.latestRecord.map(diagnostic_record_compact).getOrElse("")
         s"""<tr>
-           |  <td><a href="${escape(href)}"><code>${escape(group.diagnosticKey)}</code></a></td>
+           |  <td><a href="${escape_html(href)}"><code>${escape_html(group.diagnosticKey)}</code></a></td>
            |  <td>${group.count}</td>
            |  <td>${latest}</td>
            |</tr>""".stripMargin
@@ -330,7 +330,7 @@ trait StaticFormAppRendererObservabilityPart {
       record_string(record, "taxonomy"),
       record_string(record, "causeKind").map(x => s"cause $x")
     ).flatten.filter(_.nonEmpty)
-    xs.map(x => s"<span class=\"badge text-bg-light border me-1\">${escape(x)}</span>").mkString
+    xs.map(x => s"<span class=\"badge text-bg-light border me-1\">${escape_html(x)}</span>").mkString
   }
 
   protected def observability_examples_table(
@@ -341,11 +341,11 @@ trait StaticFormAppRendererObservabilityPart {
     else {
       val rows = examples.map { example =>
         s"""<tr>
-           |  <td>${escape(instant_text(example.observedAt))}</td>
-           |  <td>${escape(example.operation.getOrElse(""))}</td>
-           |  <td>${escape(example.kind.getOrElse(""))}</td>
-           |  <td>${escape(example.sourceMode.getOrElse(""))}</td>
-           |  <td>${escape(example.backend.getOrElse(""))}</td>
+           |  <td>${escape_html(instant_text(example.observedAt))}</td>
+           |  <td>${escape_html(example.operation.getOrElse(""))}</td>
+           |  <td>${escape_html(example.kind.getOrElse(""))}</td>
+           |  <td>${escape_html(example.sourceMode.getOrElse(""))}</td>
+           |  <td>${escape_html(example.backend.getOrElse(""))}</td>
            |</tr>""".stripMargin
       }.mkString("\n")
       s"""<div class="table-responsive"><table class="table table-sm table-hover align-middle">
@@ -378,10 +378,10 @@ trait StaticFormAppRendererObservabilityPart {
         case (path, href) =>
           val value =
             if (href.startsWith("/web/system/admin/observability/payloads/"))
-              s"""<a href="${escape(href)}"><code>${escape(href)}</code></a>"""
+              s"""<a href="${escape_html(href)}"><code>${escape_html(href)}</code></a>"""
             else
-              s"<code>${escape(href)}</code>"
-          s"<tr><th>${escape(path)}</th><td>${value}</td></tr>"
+              s"<code>${escape_html(href)}</code>"
+          s"<tr><th>${escape_html(path)}</th><td>${value}</td></tr>"
       }.mkString("\n")
       s"""<div class="table-responsive"><table class="table table-sm table-hover align-middle">
          |  <tbody>${rows}</tbody>
@@ -464,7 +464,7 @@ trait StaticFormAppRendererObservabilityPart {
     label: String,
     window: RuntimeDashboardMetrics.CountWindow
   ): String =
-    s"<tr><td>${escape(label)}</td><td>${window.total}</td><td>${window.errors}</td></tr>"
+    s"<tr><td>${escape_html(label)}</td><td>${window.total}</td><td>${window.errors}</td></tr>"
 
   protected def diagnostics_table(
     counts: Map[String, Long],
@@ -478,14 +478,14 @@ trait StaticFormAppRendererObservabilityPart {
         case (kind, count) =>
           val diagnosticLabel = scope.map { s =>
             val href = s"/web/system/admin/observability/diagnostics/${escape_path_segment(s)}/${escape_path_segment(kind)}"
-            s"""<a href="${escape(href)}"><code>${escape(kind)}</code></a>"""
-          }.getOrElse(s"<code>${escape(kind)}</code>")
+            s"""<a href="${escape_html(href)}"><code>${escape_html(kind)}</code></a>"""
+          }.getOrElse(s"<code>${escape_html(kind)}</code>")
           val detail = records.get(kind).map { record =>
             val status = record.getInt("webStatus").map(_.toString).getOrElse("")
             val detailCode = record.getAny("detailCode").map(_.toString).getOrElse("")
             val taxonomy = record.getString("taxonomy").getOrElse("")
             val cause = record.getString("causeKind").getOrElse("")
-            Vector(status, detailCode, taxonomy, cause).filter(_.nonEmpty).map(escape).mkString("<br>")
+            Vector(status, detailCode, taxonomy, cause).filter(_.nonEmpty).map(escape_html).mkString("<br>")
           }.getOrElse("")
           s"<tr><td>${diagnosticLabel}</td><td>${count}</td><td>${detail}</td></tr>"
       }.mkString("\n")
@@ -541,7 +541,7 @@ trait StaticFormAppRendererObservabilityPart {
       web_empty_state(emptyMessage)
     } else {
       val rows = requests.map { x =>
-        s"""<tr><td>${escape(instant_text(x.observedAt))}</td><td>${escape(x.method)}</td><td><code>${escape(x.path)}</code></td><td>${x.status}</td><td>${x.elapsedMillis} ms</td></tr>"""
+        s"""<tr><td>${escape_html(instant_text(x.observedAt))}</td><td>${escape_html(x.method)}</td><td><code>${escape_html(x.path)}</code></td><td>${x.status}</td><td>${x.elapsedMillis} ms</td></tr>"""
       }.mkString("\n")
       s"""<div class="table-responsive"><table class="table table-sm table-hover align-middle">
          |  <thead><tr><th>Observed at</th><th>Method</th><th>Path</th><th>Status</th><th>Elapsed</th></tr></thead>
@@ -556,12 +556,12 @@ trait StaticFormAppRendererObservabilityPart {
     val services = component.protocol.services.services.map { service =>
       val operations = service.operations.operations.toVector.map { operation =>
         val path = NamingConventions.toNormalizedPath(component.name, service.name, operation.name)
-        s"""{"name":"${json(operation.name)}","path":"${json(path)}"}"""
+        s"""{"name":"${escape_json_string(operation.name)}","path":"${escape_json_string(path)}"}"""
       }.mkString("[", ",", "]")
-      s"""{"name":"${json(service.name)}","operationCount":${service.operations.operations.length},"operations":${operations}}"""
+      s"""{"name":"${escape_json_string(service.name)}","operationCount":${service.operations.operations.length},"operations":${operations}}"""
     }.mkString("[", ",", "]")
     val operationCount = component.protocol.services.services.map(_.operations.operations.length).sum
-    s"""{"name":"${json(component.name)}","version":${component.artifactMetadata.map(_.version).map(v => "\"" + json(v) + "\"").getOrElse("null")},"serviceCount":${component.protocol.services.services.size},"operationCount":${operationCount},"services":${services}}"""
+    s"""{"name":"${escape_json_string(component.name)}","version":${component.artifactMetadata.map(_.version).map(v => "\"" + escape_json_string(v) + "\"").getOrElse("null")},"serviceCount":${component.protocol.services.services.size},"operationCount":${operationCount},"services":${services}}"""
   }
 
   protected def component_reference_list(components: Vector[Component]): String =
@@ -570,7 +570,7 @@ trait StaticFormAppRendererObservabilityPart {
          val componentPath = NamingConventions.toNormalizedSegment(component.name)
          s"""  <div class="list-group-item">
             |    <div class="d-flex flex-wrap justify-content-between gap-2 align-items-center">
-            |      <strong>${escape(component.name)}</strong>
+            |      <strong>${escape_html(component.name)}</strong>
             |      ${admin_action_row(Vector(
               "Dashboard" -> s"/web/${componentPath}/dashboard",
               "Admin" -> s"/web/${componentPath}/admin",
@@ -586,7 +586,7 @@ trait StaticFormAppRendererObservabilityPart {
        |${components.map { component =>
          val componentPath = NamingConventions.toNormalizedSegment(component.name)
          s"""  <a class="list-group-item list-group-item-action d-flex flex-wrap justify-content-between gap-2 align-items-center" href="/form/${componentPath}">
-            |    <strong>${escape(component.name)}</strong>
+            |    <strong>${escape_html(component.name)}</strong>
             |    <span class="badge text-bg-secondary">Operation forms</span>
             |  </a>""".stripMargin
        }.mkString("\n")}

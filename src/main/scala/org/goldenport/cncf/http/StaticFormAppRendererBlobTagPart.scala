@@ -113,7 +113,7 @@ trait StaticFormAppRendererBlobTagPart {
         "Blob admin" -> "/web/blob/admin"
       ))
       Page(simple_page(
-        title = s"Blob ${escape(id)}",
+        title = s"Blob ${escape_html(id)}",
         subtitle = "Blob metadata detail",
         body =
           s"""${nav}
@@ -141,7 +141,7 @@ trait StaticFormAppRendererBlobTagPart {
           """<div class="alert alert-info">This Blob has no visible associations. Default delete is expected to remove metadata and managed payload if present.</div>"""
       val form =
         s"""<form method="post" action="/web/blob/admin/blobs/${escape_path_segment(id)}/delete" class="border rounded p-3">
-           |  <input type="hidden" name="id" value="${escape(id)}">
+           |  <input type="hidden" name="id" value="${escape_html(id)}">
            |  <div class="form-check mb-3">
            |    <input class="form-check-input" type="checkbox" id="blobAdminForceDelete" name="force" value="true">
            |    <label class="form-check-label" for="blobAdminForceDelete">Force delete and remove referencing Blob associations</label>
@@ -152,7 +152,7 @@ trait StaticFormAppRendererBlobTagPart {
            |  </div>
            |</form>""".stripMargin
       Page(simple_page(
-        title = s"Delete Blob ${escape(id)}",
+        title = s"Delete Blob ${escape_html(id)}",
         subtitle = "Confirm controlled Blob deletion",
         body =
           s"""${admin_nav_card(Vector("Blob detail" -> s"/web/blob/admin/blobs/${escape_path_segment(id)}", "Blobs" -> "/web/blob/admin/blobs", "Associations" -> s"/web/blob/admin/associations?id=${escapeQuery(id)}"))}
@@ -174,7 +174,7 @@ trait StaticFormAppRendererBlobTagPart {
     blob_admin_record(subsystem, "admin_delete_blob", Vector("id" -> id, "force" -> force.toString), requestProperties).map { record =>
       Page(simple_page(
         title = "Blob Deleted",
-        subtitle = s"Deleted Blob ${escape(id)}",
+        subtitle = s"Deleted Blob ${escape_html(id)}",
         body =
           s"""${admin_nav_card(Vector("Blobs" -> "/web/blob/admin/blobs", "Associations" -> "/web/blob/admin/associations", "Blob admin" -> "/web/blob/admin"))}
              |${admin_card("Delete result", field_table(record.asMap.toVector.map { case (k, v) => k -> display_value(v) }.sortBy(_._1)))}
@@ -325,7 +325,7 @@ trait StaticFormAppRendererBlobTagPart {
              |    <div class="d-flex flex-column flex-md-row justify-content-between gap-3 mb-3">
              |      <div>
              |        <h2 class="card-title h5 mb-1">TagSpace selector</h2>
-             |        <p class="text-body-secondary mb-0">Current TagSpace <span class="badge text-bg-secondary">${escape(tagspace)}</span></p>
+             |        <p class="text-body-secondary mb-0">Current TagSpace <span class="badge text-bg-secondary">${escape_html(tagspace)}</span></p>
              |      </div>
              |      <div class="text-body-secondary small">Tags are shared master data inside the selected TagSpace.</div>
              |    </div>
@@ -356,7 +356,7 @@ trait StaticFormAppRendererBlobTagPart {
              |    <div class="d-flex flex-column flex-md-row justify-content-between gap-2 mb-3">
              |      <div>
              |        <h2 class="card-title h5 mb-1">Tags</h2>
-             |        <p class="text-body-secondary mb-0">Browse, update, and move Tags in <span class="badge text-bg-secondary">${escape(tagspace)}</span>.</p>
+             |        <p class="text-body-secondary mb-0">Browse, update, and move Tags in <span class="badge text-bg-secondary">${escape_html(tagspace)}</span>.</p>
              |      </div>
              |      <span class="badge text-bg-light border align-self-start">${tags.size} tags</span>
              |    </div>
@@ -405,7 +405,7 @@ trait StaticFormAppRendererBlobTagPart {
              |  <div class="card-body">
              |    <div class="d-flex flex-column flex-md-row justify-content-between gap-3 mb-3">
              |      <div>
-             |        <h1 class="h4 mb-1">TagSpace <span class="badge text-bg-secondary">${escape(tagspace)}</span></h1>
+             |        <h1 class="h4 mb-1">TagSpace <span class="badge text-bg-secondary">${escape_html(tagspace)}</span></h1>
              |        <p class="text-body-secondary mb-0">Browse shared application Tags and maintain the strict Tag tree used by content and Information screens.</p>
              |      </div>
              |      <span class="badge text-bg-light border align-self-start">${tags.size} tags</span>
@@ -803,13 +803,13 @@ trait StaticFormAppRendererBlobTagPart {
     val usage = record.getString("usageKind").getOrElse("")
     val sort = record.getString("sortOrder").getOrElse("")
     s"""<tr>
-       |  <td><div><code class="fw-semibold">${escape(path)}</code></div><div class="small text-body-secondary">${escape(id)}</div></td>
-       |  <td><code>${escape(record.getString("key").getOrElse(""))}</code></td>
-       |  <td><span class="badge text-bg-secondary">${escape(tagspace)}</span></td>
-       |  <td><span class="badge text-bg-light border">${escape(usage)}</span></td>
-       |  <td>${if (sort.isEmpty) "" else s"""<span class="badge text-bg-light border">${escape(sort)}</span>"""}</td>
-       |  <td>${escape(record.getString("title").getOrElse(""))}</td>
-       |  <td>${escape(record.getString("description").getOrElse(""))}</td>
+       |  <td><div><code class="fw-semibold">${escape_html(path)}</code></div><div class="small text-body-secondary">${escape_html(id)}</div></td>
+       |  <td><code>${escape_html(record.getString("key").getOrElse(""))}</code></td>
+       |  <td><span class="badge text-bg-secondary">${escape_html(tagspace)}</span></td>
+       |  <td><span class="badge text-bg-light border">${escape_html(usage)}</span></td>
+       |  <td>${if (sort.isEmpty) "" else s"""<span class="badge text-bg-light border">${escape_html(sort)}</span>"""}</td>
+       |  <td>${escape_html(record.getString("title").getOrElse(""))}</td>
+       |  <td>${escape_html(record.getString("description").getOrElse(""))}</td>
        |  <td>${admin_tag_update_form(record)}</td>
        |  <td>${admin_tag_move_form(record)}</td>
        |</tr>""".stripMargin
@@ -836,12 +836,12 @@ trait StaticFormAppRendererBlobTagPart {
       else
         ""
     s"""<tr>
-       |  <td><code class="fw-semibold">${escape(path)}</code></td>
-       |  <td><code>${escape(record.getString("key").getOrElse(""))}</code></td>
-       |  <td><span class="badge text-bg-light border">${escape(usage)}</span></td>
-       |  <td>${if (sort.isEmpty) "" else s"""<span class="badge text-bg-light border">${escape(sort)}</span>"""}</td>
-       |  <td>${escape(record.getString("title").getOrElse(""))}</td>
-       |  <td>${escape(record.getString("description").getOrElse(""))}</td>
+       |  <td><code class="fw-semibold">${escape_html(path)}</code></td>
+       |  <td><code>${escape_html(record.getString("key").getOrElse(""))}</code></td>
+       |  <td><span class="badge text-bg-light border">${escape_html(usage)}</span></td>
+       |  <td>${if (sort.isEmpty) "" else s"""<span class="badge text-bg-light border">${escape_html(sort)}</span>"""}</td>
+       |  <td>${escape_html(record.getString("title").getOrElse(""))}</td>
+       |  <td>${escape_html(record.getString("description").getOrElse(""))}</td>
        |  ${actions}
        |</tr>""".stripMargin
   }
@@ -850,7 +850,7 @@ trait StaticFormAppRendererBlobTagPart {
     params: Map[String, String]
   ): String =
     s"""<form method="get" action="/web/admin/tags" class="row g-2 align-items-end">
-       |  <div class="col-12 col-md-7"><label class="form-label" for="tagAdminTagSpace">TagSpace</label><input class="form-control" id="tagAdminTagSpace" name="tagSpace" value="${escape(params.getOrElse("tagSpace", ""))}" placeholder="default"><div class="form-text">Use blank to open the default TagSpace.</div></div>
+       |  <div class="col-12 col-md-7"><label class="form-label" for="tagAdminTagSpace">TagSpace</label><input class="form-control" id="tagAdminTagSpace" name="tagSpace" value="${escape_html(params.getOrElse("tagSpace", ""))}" placeholder="default"><div class="form-text">Use blank to open the default TagSpace.</div></div>
        |  <div class="col-6 col-md-2"><button class="btn btn-primary w-100" type="submit">Open</button></div>
        |  <div class="col-6 col-md-2"><a class="btn btn-outline-secondary w-100" href="/web/admin/tags">Default</a></div>
        |</form>""".stripMargin
@@ -859,7 +859,7 @@ trait StaticFormAppRendererBlobTagPart {
     params: Map[String, String]
   ): String =
     s"""<form method="get" action="/web/tag/tags" class="row g-2 align-items-end">
-       |  <div class="col-12 col-md-7"><label class="form-label" for="appTagSpace">TagSpace</label><input class="form-control" id="appTagSpace" name="tagSpace" value="${escape(params.getOrElse("tagSpace", ""))}" placeholder="default"></div>
+       |  <div class="col-12 col-md-7"><label class="form-label" for="appTagSpace">TagSpace</label><input class="form-control" id="appTagSpace" name="tagSpace" value="${escape_html(params.getOrElse("tagSpace", ""))}" placeholder="default"></div>
        |  <div class="col-6 col-md-2"><button class="btn btn-primary w-100" type="submit">Open</button></div>
        |  <div class="col-6 col-md-2"><a class="btn btn-outline-secondary w-100" href="/web/tag/tags">Default</a></div>
        |</form>""".stripMargin
@@ -868,7 +868,7 @@ trait StaticFormAppRendererBlobTagPart {
     params: Map[String, String]
   ): String =
     s"""<form method="post" action="/web/admin/tags/create" class="row g-2 align-items-end">
-       |  <div class="col-12 col-md-4"><label class="form-label" for="tagCreateSpace">TagSpace</label><input class="form-control" id="tagCreateSpace" name="tagSpace" value="${escape(params.getOrElse("tagSpace", ""))}" placeholder="default"></div>
+       |  <div class="col-12 col-md-4"><label class="form-label" for="tagCreateSpace">TagSpace</label><input class="form-control" id="tagCreateSpace" name="tagSpace" value="${escape_html(params.getOrElse("tagSpace", ""))}" placeholder="default"></div>
        |  <div class="col-12 col-md-4"><label class="form-label" for="tagCreateKey">Key</label><input class="form-control" id="tagCreateKey" name="key" required></div>
        |  <div class="col-12 col-md-4"><label class="form-label" for="tagCreateParent">Parent tag id/ref</label><input class="form-control" id="tagCreateParent" name="parentTagRef"></div>
        |  <div class="col-12 col-md-4"><label class="form-label" for="tagCreateUsage">Usage</label><input class="form-control" id="tagCreateUsage" name="usageKind" list="tagUsageOptions" value="general"></div>
@@ -885,7 +885,7 @@ trait StaticFormAppRendererBlobTagPart {
   ): String = {
     val disabled = if (canedit) "" else " disabled"
     s"""<form method="post" action="/web/tag/tags/create" class="row g-2 align-items-end" data-textus-capability="tag:edit" data-textus-capability-mode="disable" data-textus-capability-policy="authenticated">
-       |  <div class="col-12 col-md-4"><label class="form-label" for="appTagCreateSpace">TagSpace</label><input class="form-control" id="appTagCreateSpace" name="tagSpace" value="${escape(params.getOrElse("tagSpace", ""))}" placeholder="default"${disabled}></div>
+       |  <div class="col-12 col-md-4"><label class="form-label" for="appTagCreateSpace">TagSpace</label><input class="form-control" id="appTagCreateSpace" name="tagSpace" value="${escape_html(params.getOrElse("tagSpace", ""))}" placeholder="default"${disabled}></div>
        |  <div class="col-12 col-md-4"><label class="form-label" for="appTagCreateKey">Key</label><input class="form-control" id="appTagCreateKey" name="key" required${disabled}></div>
        |  <div class="col-12 col-md-4"><label class="form-label" for="appTagCreateParent">Parent path/id</label><input class="form-control" id="appTagCreateParent" name="parentTagRef"${disabled}></div>
        |  <div class="col-12 col-md-4"><label class="form-label" for="appTagCreateUsage">Usage</label><input class="form-control" id="appTagCreateUsage" name="usageKind" list="appTagUsageOptions" value="general"${disabled}></div>
@@ -901,53 +901,53 @@ trait StaticFormAppRendererBlobTagPart {
     record: Record
   ): String =
     s"""<form method="post" action="/web/admin/tags/update" class="vstack gap-1">
-       |  <input type="hidden" name="tagRef" value="${escape(record.getString("id").getOrElse(""))}">
-       |  <input type="hidden" name="tagSpace" value="${escape(record.getString("tagSpace").getOrElse(""))}">
-       |  <div class="input-group input-group-sm"><span class="input-group-text">Title</span><input class="form-control form-control-sm" name="title" value="${escape(record.getString("title").getOrElse(""))}" placeholder="Title"></div>
-       |  <div class="input-group input-group-sm"><span class="input-group-text">Description</span><input class="form-control form-control-sm" name="description" value="${escape(record.getString("description").getOrElse(""))}" placeholder="Description"></div>
-       |  <div class="input-group input-group-sm"><span class="input-group-text">Usage</span><input class="form-control form-control-sm" name="usageKind" value="${escape(record.getString("usageKind").getOrElse("general"))}" list="tagUsageOptions"><span class="input-group-text">Sort</span><input class="form-control form-control-sm" name="sortOrder" value="${escape(record.getString("sortOrder").getOrElse(""))}" placeholder="Sort"><button class="btn btn-outline-primary btn-sm" type="submit">Save</button></div>
+       |  <input type="hidden" name="tagRef" value="${escape_html(record.getString("id").getOrElse(""))}">
+       |  <input type="hidden" name="tagSpace" value="${escape_html(record.getString("tagSpace").getOrElse(""))}">
+       |  <div class="input-group input-group-sm"><span class="input-group-text">Title</span><input class="form-control form-control-sm" name="title" value="${escape_html(record.getString("title").getOrElse(""))}" placeholder="Title"></div>
+       |  <div class="input-group input-group-sm"><span class="input-group-text">Description</span><input class="form-control form-control-sm" name="description" value="${escape_html(record.getString("description").getOrElse(""))}" placeholder="Description"></div>
+       |  <div class="input-group input-group-sm"><span class="input-group-text">Usage</span><input class="form-control form-control-sm" name="usageKind" value="${escape_html(record.getString("usageKind").getOrElse("general"))}" list="tagUsageOptions"><span class="input-group-text">Sort</span><input class="form-control form-control-sm" name="sortOrder" value="${escape_html(record.getString("sortOrder").getOrElse(""))}" placeholder="Sort"><button class="btn btn-outline-primary btn-sm" type="submit">Save</button></div>
        |</form>""".stripMargin
 
   protected def app_tag_update_form(
     record: Record
   ): String =
     s"""<form method="post" action="/web/tag/tags/update" class="vstack gap-1" data-textus-capability="tag:edit" data-textus-capability-mode="disable" data-textus-capability-policy="authenticated">
-       |  <input type="hidden" name="tagRef" value="${escape(record.getString("id").getOrElse(""))}">
-       |  <input type="hidden" name="tagSpace" value="${escape(record.getString("tagSpace").getOrElse(""))}">
-       |  <div class="input-group input-group-sm"><span class="input-group-text">Title</span><input class="form-control form-control-sm" name="title" value="${escape(record.getString("title").getOrElse(""))}" placeholder="Title"></div>
-       |  <div class="input-group input-group-sm"><span class="input-group-text">Description</span><input class="form-control form-control-sm" name="description" value="${escape(record.getString("description").getOrElse(""))}" placeholder="Description"></div>
-       |  <div class="input-group input-group-sm"><span class="input-group-text">Usage</span><input class="form-control form-control-sm" name="usageKind" value="${escape(record.getString("usageKind").getOrElse("general"))}" list="appTagUsageOptions"><span class="input-group-text">Sort</span><input class="form-control form-control-sm" name="sortOrder" value="${escape(record.getString("sortOrder").getOrElse(""))}" placeholder="Sort"><button class="btn btn-outline-primary btn-sm" type="submit">Save</button></div>
+       |  <input type="hidden" name="tagRef" value="${escape_html(record.getString("id").getOrElse(""))}">
+       |  <input type="hidden" name="tagSpace" value="${escape_html(record.getString("tagSpace").getOrElse(""))}">
+       |  <div class="input-group input-group-sm"><span class="input-group-text">Title</span><input class="form-control form-control-sm" name="title" value="${escape_html(record.getString("title").getOrElse(""))}" placeholder="Title"></div>
+       |  <div class="input-group input-group-sm"><span class="input-group-text">Description</span><input class="form-control form-control-sm" name="description" value="${escape_html(record.getString("description").getOrElse(""))}" placeholder="Description"></div>
+       |  <div class="input-group input-group-sm"><span class="input-group-text">Usage</span><input class="form-control form-control-sm" name="usageKind" value="${escape_html(record.getString("usageKind").getOrElse("general"))}" list="appTagUsageOptions"><span class="input-group-text">Sort</span><input class="form-control form-control-sm" name="sortOrder" value="${escape_html(record.getString("sortOrder").getOrElse(""))}" placeholder="Sort"><button class="btn btn-outline-primary btn-sm" type="submit">Save</button></div>
        |</form>""".stripMargin
 
   protected def admin_tag_move_form(
     record: Record
   ): String =
     s"""<form method="post" action="/web/admin/tags/move" class="vstack gap-1">
-       |  <input type="hidden" name="tagRef" value="${escape(record.getString("id").getOrElse(""))}">
-       |  <input type="hidden" name="tagSpace" value="${escape(record.getString("tagSpace").getOrElse(""))}">
-       |  <div class="input-group input-group-sm"><span class="input-group-text">Parent</span><input class="form-control form-control-sm" name="newParentTagRef" value="${escape(record.getString("parentTagId").getOrElse(""))}" placeholder="blank for root"></div>
-       |  <div class="input-group input-group-sm"><span class="input-group-text">Key</span><input class="form-control form-control-sm" name="newKey" value="${escape(record.getString("key").getOrElse(""))}" placeholder="New key"><button class="btn btn-outline-primary btn-sm" type="submit">Move</button></div>
+       |  <input type="hidden" name="tagRef" value="${escape_html(record.getString("id").getOrElse(""))}">
+       |  <input type="hidden" name="tagSpace" value="${escape_html(record.getString("tagSpace").getOrElse(""))}">
+       |  <div class="input-group input-group-sm"><span class="input-group-text">Parent</span><input class="form-control form-control-sm" name="newParentTagRef" value="${escape_html(record.getString("parentTagId").getOrElse(""))}" placeholder="blank for root"></div>
+       |  <div class="input-group input-group-sm"><span class="input-group-text">Key</span><input class="form-control form-control-sm" name="newKey" value="${escape_html(record.getString("key").getOrElse(""))}" placeholder="New key"><button class="btn btn-outline-primary btn-sm" type="submit">Move</button></div>
        |</form>""".stripMargin
 
   protected def app_tag_move_form(
     record: Record
   ): String =
     s"""<form method="post" action="/web/tag/tags/move" class="vstack gap-1" data-textus-capability="tag:edit" data-textus-capability-mode="disable" data-textus-capability-policy="authenticated">
-       |  <input type="hidden" name="tagRef" value="${escape(record.getString("id").getOrElse(""))}">
-       |  <input type="hidden" name="tagSpace" value="${escape(record.getString("tagSpace").getOrElse(""))}">
-       |  <div class="input-group input-group-sm"><span class="input-group-text">Parent</span><input class="form-control form-control-sm" name="newParentTagRef" value="${escape(record.getString("parentTagId").getOrElse(""))}" placeholder="blank for root"></div>
-       |  <div class="input-group input-group-sm"><span class="input-group-text">Key</span><input class="form-control form-control-sm" name="newKey" value="${escape(record.getString("key").getOrElse(""))}" placeholder="New key"><button class="btn btn-outline-primary btn-sm" type="submit">Move</button></div>
+       |  <input type="hidden" name="tagRef" value="${escape_html(record.getString("id").getOrElse(""))}">
+       |  <input type="hidden" name="tagSpace" value="${escape_html(record.getString("tagSpace").getOrElse(""))}">
+       |  <div class="input-group input-group-sm"><span class="input-group-text">Parent</span><input class="form-control form-control-sm" name="newParentTagRef" value="${escape_html(record.getString("parentTagId").getOrElse(""))}" placeholder="blank for root"></div>
+       |  <div class="input-group input-group-sm"><span class="input-group-text">Key</span><input class="form-control form-control-sm" name="newKey" value="${escape_html(record.getString("key").getOrElse(""))}" placeholder="New key"><button class="btn btn-outline-primary btn-sm" type="submit">Move</button></div>
        |</form>""".stripMargin
 
   protected def admin_tag_search_form(
     params: Map[String, String]
   ): String =
     s"""<form method="get" action="/web/admin/tags" class="row g-2 align-items-end">
-       |  <div class="col-md-2"><label class="form-label" for="tagSearchSpace">TagSpace</label><input class="form-control" id="tagSearchSpace" name="tagSpace" value="${escape(params.getOrElse("tagSpace", ""))}" placeholder="default"></div>
-       |  <div class="col-md-2"><label class="form-label" for="tagSearchComponent">Component</label><input class="form-control" id="tagSearchComponent" name="component" value="${escape(params.getOrElse("component", ""))}" required></div>
-       |  <div class="col-md-2"><label class="form-label" for="tagSearchEntity">Entity</label><input class="form-control" id="tagSearchEntity" name="entity" value="${escape(params.getOrElse("entity", ""))}" required></div>
-       |  <div class="col-md-3"><label class="form-label" for="tagSearchRef">Tag ref/path</label><input class="form-control" id="tagSearchRef" name="tagRef" value="${escape(params.getOrElse("tagRef", ""))}" required></div>
-       |  <div class="col-md-1"><label class="form-label" for="tagSearchRole">Role</label><input class="form-control" id="tagSearchRole" name="role" value="${escape(params.getOrElse("role", "tag"))}"></div>
+       |  <div class="col-md-2"><label class="form-label" for="tagSearchSpace">TagSpace</label><input class="form-control" id="tagSearchSpace" name="tagSpace" value="${escape_html(params.getOrElse("tagSpace", ""))}" placeholder="default"></div>
+       |  <div class="col-md-2"><label class="form-label" for="tagSearchComponent">Component</label><input class="form-control" id="tagSearchComponent" name="component" value="${escape_html(params.getOrElse("component", ""))}" required></div>
+       |  <div class="col-md-2"><label class="form-label" for="tagSearchEntity">Entity</label><input class="form-control" id="tagSearchEntity" name="entity" value="${escape_html(params.getOrElse("entity", ""))}" required></div>
+       |  <div class="col-md-3"><label class="form-label" for="tagSearchRef">Tag ref/path</label><input class="form-control" id="tagSearchRef" name="tagRef" value="${escape_html(params.getOrElse("tagRef", ""))}" required></div>
+       |  <div class="col-md-1"><label class="form-label" for="tagSearchRole">Role</label><input class="form-control" id="tagSearchRole" name="role" value="${escape_html(params.getOrElse("role", "tag"))}"></div>
        |  <div class="col-md-1"><label class="form-label" for="tagSearchDesc">Desc</label><select class="form-select" id="tagSearchDesc" name="includeDescendants"><option value="true"${if (params.get("includeDescendants").forall(_ != "false")) " selected" else ""}>yes</option><option value="false"${if (params.get("includeDescendants").contains("false")) " selected" else ""}>no</option></select></div>
        |  <div class="col-md-1"><button class="btn btn-primary w-100" type="submit">Search</button></div>
        |</form>""".stripMargin
@@ -956,11 +956,11 @@ trait StaticFormAppRendererBlobTagPart {
     params: Map[String, String]
   ): String =
     s"""<form method="get" action="/web/tag/tags" class="row g-2 align-items-end">
-       |  <div class="col-md-2"><label class="form-label" for="appTagSearchSpace">TagSpace</label><input class="form-control" id="appTagSearchSpace" name="tagSpace" value="${escape(params.getOrElse("tagSpace", ""))}" placeholder="default"></div>
-       |  <div class="col-md-2"><label class="form-label" for="appTagSearchComponent">Component</label><input class="form-control" id="appTagSearchComponent" name="component" value="${escape(params.getOrElse("component", ""))}" required></div>
-       |  <div class="col-md-2"><label class="form-label" for="appTagSearchEntity">Entity</label><input class="form-control" id="appTagSearchEntity" name="entity" value="${escape(params.getOrElse("entity", ""))}" required></div>
-       |  <div class="col-md-3"><label class="form-label" for="appTagSearchRef">Tag path</label><input class="form-control" id="appTagSearchRef" name="tagRef" value="${escape(params.getOrElse("tagRef", ""))}" required></div>
-       |  <div class="col-md-1"><label class="form-label" for="appTagSearchRole">Role</label><input class="form-control" id="appTagSearchRole" name="role" value="${escape(params.getOrElse("role", "tag"))}"></div>
+       |  <div class="col-md-2"><label class="form-label" for="appTagSearchSpace">TagSpace</label><input class="form-control" id="appTagSearchSpace" name="tagSpace" value="${escape_html(params.getOrElse("tagSpace", ""))}" placeholder="default"></div>
+       |  <div class="col-md-2"><label class="form-label" for="appTagSearchComponent">Component</label><input class="form-control" id="appTagSearchComponent" name="component" value="${escape_html(params.getOrElse("component", ""))}" required></div>
+       |  <div class="col-md-2"><label class="form-label" for="appTagSearchEntity">Entity</label><input class="form-control" id="appTagSearchEntity" name="entity" value="${escape_html(params.getOrElse("entity", ""))}" required></div>
+       |  <div class="col-md-3"><label class="form-label" for="appTagSearchRef">Tag path</label><input class="form-control" id="appTagSearchRef" name="tagRef" value="${escape_html(params.getOrElse("tagRef", ""))}" required></div>
+       |  <div class="col-md-1"><label class="form-label" for="appTagSearchRole">Role</label><input class="form-control" id="appTagSearchRole" name="role" value="${escape_html(params.getOrElse("role", "tag"))}"></div>
        |  <div class="col-md-1"><label class="form-label" for="appTagSearchDesc">Desc</label><select class="form-select" id="appTagSearchDesc" name="includeDescendants"><option value="true"${if (params.get("includeDescendants").forall(_ != "false")) " selected" else ""}>yes</option><option value="false"${if (params.get("includeDescendants").contains("false")) " selected" else ""}>no</option></select></div>
        |  <div class="col-md-1"><button class="btn btn-primary w-100" type="submit">Search</button></div>
        |</form>""".stripMargin
@@ -1009,7 +1009,7 @@ trait StaticFormAppRendererBlobTagPart {
        |    <div class="d-flex flex-column flex-md-row justify-content-between gap-2 mb-3">
        |      <div>
        |        <h2 class="card-title h5 mb-1">Tag search result</h2>
-       |        <p class="text-body-secondary mb-0">Tag <code>${escape(tagref)}</code> in <span class="badge text-bg-secondary">${escape(tagspace)}</span>, role <span class="badge text-bg-light border">${escape(role)}</span>.</p>
+       |        <p class="text-body-secondary mb-0">Tag <code>${escape_html(tagref)}</code> in <span class="badge text-bg-secondary">${escape_html(tagspace)}</span>, role <span class="badge text-bg-light border">${escape_html(role)}</span>.</p>
        |      </div>
        |      <span class="badge text-bg-light border align-self-start">${rows.size} entities</span>
        |    </div>
@@ -1027,7 +1027,7 @@ trait StaticFormAppRendererBlobTagPart {
   protected def admin_tag_empty_alert(
     message: String
   ): String =
-    s"""<div class="alert alert-secondary mb-3" role="status">${escape(message)}</div>"""
+    s"""<div class="alert alert-secondary mb-3" role="status">${escape_html(message)}</div>"""
 
   protected def admin_tag_search_result_row(
     component: String,
@@ -1039,9 +1039,9 @@ trait StaticFormAppRendererBlobTagPart {
     val componentpath = NamingConventions.toNormalizedSegment(component)
     val entitypath = NamingConventions.toNormalizedSegment(entity)
     s"""<tr>
-       |  <td><a href="/web/${escape_path_segment(componentpath)}/admin/entities/${escape_path_segment(entitypath)}/${escape_path_segment(id)}"><code>${escape(id)}</code></a></td>
-       |  <td>${escape(label)}</td>
-       |  <td><code>${escape(record.toString)}</code></td>
+       |  <td><a href="/web/${escape_path_segment(componentpath)}/admin/entities/${escape_path_segment(entitypath)}/${escape_path_segment(id)}"><code>${escape_html(id)}</code></a></td>
+       |  <td>${escape_html(label)}</td>
+       |  <td><code>${escape_html(record.toString)}</code></td>
        |</tr>""".stripMargin
   }
 
@@ -1070,17 +1070,17 @@ trait StaticFormAppRendererBlobTagPart {
       if (displayurl.isEmpty) ""
       else
         blob_admin_safe_display_url(displayurl) match {
-          case Some(url) => s"""<a href="${escape(url)}">display</a>"""
-          case None => s"""<code>${escape(displayurl)}</code>"""
+          case Some(url) => s"""<a href="${escape_html(url)}">display</a>"""
+          case None => s"""<code>${escape_html(displayurl)}</code>"""
         }
     s"""<tr>
-       |  <td><code>${escape(id)}</code></td>
-       |  <td>${escape(record.getString("kind").getOrElse(""))}</td>
-       |  <td>${escape(record.getString("sourceMode").getOrElse(""))}</td>
-       |  <td>${escape(record.getString("filename").getOrElse(""))}</td>
-       |  <td><code>${escape(record.getString("contentType").getOrElse(""))}</code></td>
-       |  <td>${escape(record.getString("byteSize").getOrElse(""))}</td>
-       |  <td><code>${escape(record.getString("digest").getOrElse(""))}</code></td>
+       |  <td><code>${escape_html(id)}</code></td>
+       |  <td>${escape_html(record.getString("kind").getOrElse(""))}</td>
+       |  <td>${escape_html(record.getString("sourceMode").getOrElse(""))}</td>
+       |  <td>${escape_html(record.getString("filename").getOrElse(""))}</td>
+       |  <td><code>${escape_html(record.getString("contentType").getOrElse(""))}</code></td>
+       |  <td>${escape_html(record.getString("byteSize").getOrElse(""))}</td>
+       |  <td><code>${escape_html(record.getString("digest").getOrElse(""))}</code></td>
        |  <td>${displaylink}</td>
        |  <td><a href="/web/blob/admin/blobs/${escape_path_segment(id)}">Open</a></td>
        |</tr>""".stripMargin
@@ -1101,13 +1101,13 @@ trait StaticFormAppRendererBlobTagPart {
   ): String = {
     val blobid = record.getString("targetEntityId").getOrElse("")
     s"""<tr>
-       |  <td><code>${escape(record.getString("associationId").getOrElse(""))}</code></td>
-       |  <td><code>${escape(record.getString("sourceEntityId").getOrElse(""))}</code></td>
-       |  <td><code>${escape(blobid)}</code></td>
-       |  <td>${escape(record.getString("role").getOrElse(""))}</td>
-       |  <td>${escape(record.getString("sortOrder").getOrElse(""))}</td>
-       |  <td>${escape(record.getString("associationDomain").getOrElse(""))}</td>
-       |  <td><code>${escape(record.getString("id").getOrElse(""))}</code></td>
+       |  <td><code>${escape_html(record.getString("associationId").getOrElse(""))}</code></td>
+       |  <td><code>${escape_html(record.getString("sourceEntityId").getOrElse(""))}</code></td>
+       |  <td><code>${escape_html(blobid)}</code></td>
+       |  <td>${escape_html(record.getString("role").getOrElse(""))}</td>
+       |  <td>${escape_html(record.getString("sortOrder").getOrElse(""))}</td>
+       |  <td>${escape_html(record.getString("associationDomain").getOrElse(""))}</td>
+       |  <td><code>${escape_html(record.getString("id").getOrElse(""))}</code></td>
        |  <td><a href="/web/blob/admin/blobs/${escape_path_segment(blobid)}">Blob</a>${blob_admin_detach_form(record)}</td>
        |</tr>""".stripMargin
   }
@@ -1134,13 +1134,13 @@ trait StaticFormAppRendererBlobTagPart {
   ): String = {
     val detach = if (includeDetach) admin_association_detach_form(record) else ""
     s"""<tr>
-       |  <td><code>${escape(record.getString("associationId").getOrElse(""))}</code></td>
-       |  <td><code>${escape(record.getString("sourceEntityId").getOrElse(""))}</code></td>
-       |  <td><code>${escape(record.getString("targetEntityId").getOrElse(""))}</code></td>
-       |  <td>${escape(record.getString("targetKind").getOrElse(""))}</td>
-       |  <td>${escape(record.getString("role").getOrElse(""))}</td>
-       |  <td>${escape(record.getString("sortOrder").getOrElse(""))}</td>
-       |  <td>${escape(record.getString("associationDomain").getOrElse(""))}</td>
+       |  <td><code>${escape_html(record.getString("associationId").getOrElse(""))}</code></td>
+       |  <td><code>${escape_html(record.getString("sourceEntityId").getOrElse(""))}</code></td>
+       |  <td><code>${escape_html(record.getString("targetEntityId").getOrElse(""))}</code></td>
+       |  <td>${escape_html(record.getString("targetKind").getOrElse(""))}</td>
+       |  <td>${escape_html(record.getString("role").getOrElse(""))}</td>
+       |  <td>${escape_html(record.getString("sortOrder").getOrElse(""))}</td>
+       |  <td>${escape_html(record.getString("associationDomain").getOrElse(""))}</td>
        |  <td>${detach}</td>
        |</tr>""".stripMargin
   }
@@ -1195,12 +1195,12 @@ trait StaticFormAppRendererBlobTagPart {
     params: Map[String, String]
   ): String = {
     def value(key: String): String =
-      escape(params.getOrElse(key, ""))
+      escape_html(params.getOrElse(key, ""))
     s"""<form method="get" action="/web/blob/admin/associations" class="row g-2 align-items-end">
        |  <div class="col-md-4"><label class="form-label" for="blobAdminSourceEntityId">Source entity</label><input class="form-control" id="blobAdminSourceEntityId" name="sourceEntityId" value="${value("sourceEntityId")}"></div>
        |  <div class="col-md-4"><label class="form-label" for="blobAdminId">Blob id</label><input class="form-control" id="blobAdminId" name="id" value="${value("id")}"></div>
        |  <div class="col-md-2"><label class="form-label" for="blobAdminRole">Role</label><input class="form-control" id="blobAdminRole" name="role" value="${value("role")}"></div>
-       |  <div class="col-md-2"><label class="form-label" for="blobAdminLimit">Limit</label><input class="form-control" id="blobAdminLimit" name="limit" value="${escape(params.getOrElse("limit", renderer_config.adminPageSize.toString))}"></div>
+       |  <div class="col-md-2"><label class="form-label" for="blobAdminLimit">Limit</label><input class="form-control" id="blobAdminLimit" name="limit" value="${escape_html(params.getOrElse("limit", renderer_config.adminPageSize.toString))}"></div>
        |  <div class="col-12"><button class="btn btn-primary" type="submit">Filter</button> <a class="btn btn-outline-secondary" href="/web/blob/admin/associations">Clear</a></div>
        |</form>""".stripMargin
   }
@@ -1209,7 +1209,7 @@ trait StaticFormAppRendererBlobTagPart {
     params: Map[String, String]
   ): String = {
     def value(key: String): String =
-      escape(params.getOrElse(key, ""))
+      escape_html(params.getOrElse(key, ""))
     s"""<form method="post" action="/web/blob/admin/associations/attach" class="row g-2 align-items-end">
        |  <div class="col-md-4"><label class="form-label" for="blobAdminAttachSourceEntityId">Source entity</label><input class="form-control" id="blobAdminAttachSourceEntityId" name="sourceEntityId" value="${value("sourceEntityId")}" required></div>
        |  <div class="col-md-4"><label class="form-label" for="blobAdminAttachId">Blob id</label><input class="form-control" id="blobAdminAttachId" name="id" value="${value("id")}" required></div>
@@ -1223,15 +1223,15 @@ trait StaticFormAppRendererBlobTagPart {
     params: Map[String, String]
   ): String = {
     def value(key: String): String =
-      escape(params.getOrElse(key, ""))
-    val domainvalue = escape(params.getOrElse("domain", "association"))
+      escape_html(params.getOrElse(key, ""))
+    val domainvalue = escape_html(params.getOrElse("domain", "association"))
     s"""<form method="get" action="/web/admin/associations" class="row g-2 align-items-end">
        |  <div class="col-md-2"><label class="form-label" for="associationAdminDomain">Domain</label><input class="form-control" id="associationAdminDomain" name="domain" value="${domainvalue}" required></div>
        |  <div class="col-md-3"><label class="form-label" for="associationAdminSourceEntityId">Source entity</label><input class="form-control" id="associationAdminSourceEntityId" name="sourceEntityId" value="${value("sourceEntityId")}"></div>
        |  <div class="col-md-3"><label class="form-label" for="associationAdminTargetEntityId">Target entity</label><input class="form-control" id="associationAdminTargetEntityId" name="targetEntityId" value="${value("targetEntityId")}"></div>
        |  <div class="col-md-2"><label class="form-label" for="associationAdminTargetKind">Target kind</label><input class="form-control" id="associationAdminTargetKind" name="targetKind" value="${value("targetKind")}"></div>
        |  <div class="col-md-1"><label class="form-label" for="associationAdminRole">Role</label><input class="form-control" id="associationAdminRole" name="role" value="${value("role")}"></div>
-       |  <div class="col-md-1"><label class="form-label" for="associationAdminPageSize">Page size</label><input class="form-control" id="associationAdminPageSize" name="pageSize" value="${escape(params.get("pageSize").orElse(params.get("limit")).getOrElse(renderer_config.adminPageSize.toString))}"></div>
+       |  <div class="col-md-1"><label class="form-label" for="associationAdminPageSize">Page size</label><input class="form-control" id="associationAdminPageSize" name="pageSize" value="${escape_html(params.get("pageSize").orElse(params.get("limit")).getOrElse(renderer_config.adminPageSize.toString))}"></div>
        |  <div class="col-12"><button class="btn btn-primary" type="submit">Filter</button> <a class="btn btn-outline-secondary" href="/web/admin/associations">Clear</a></div>
        |</form>""".stripMargin
   }
@@ -1240,8 +1240,8 @@ trait StaticFormAppRendererBlobTagPart {
     params: Map[String, String]
   ): String = {
     def value(key: String): String =
-      escape(params.getOrElse(key, ""))
-    val domainvalue = escape(params.getOrElse("domain", "association"))
+      escape_html(params.getOrElse(key, ""))
+    val domainvalue = escape_html(params.getOrElse("domain", "association"))
     s"""<form method="post" action="/web/admin/associations/attach" class="row g-2 align-items-end">
        |  <div class="col-md-2"><label class="form-label" for="associationAttachDomain">Domain</label><input class="form-control" id="associationAttachDomain" name="domain" value="${domainvalue}" required></div>
        |  <div class="col-md-3"><label class="form-label" for="associationAttachSourceEntityId">Source entity</label><input class="form-control" id="associationAttachSourceEntityId" name="sourceEntityId" value="${value("sourceEntityId")}" required></div>
@@ -1303,13 +1303,13 @@ trait StaticFormAppRendererBlobTagPart {
     val media =
       url.flatMap(blob_admin_safe_display_url) match {
         case Some(safe) =>
-          s"""<img src="${escape(safe)}" alt="${escape(filename)}" class="img-thumbnail" style="max-width: 12rem; max-height: 8rem;">"""
+          s"""<img src="${escape_html(safe)}" alt="${escape_html(filename)}" class="img-thumbnail" style="max-width: 12rem; max-height: 8rem;">"""
         case None =>
-          s"""<code>${escape(url.getOrElse(""))}</code>"""
+          s"""<code>${escape_html(url.getOrElse(""))}</code>"""
       }
     s"""<div class="d-flex flex-wrap gap-3 align-items-center">
        |  ${media}
-       |  <div><div><strong>${escape(role)}</strong></div><code>${escape(id)}</code></div>
+       |  <div><div><strong>${escape_html(role)}</strong></div><code>${escape_html(id)}</code></div>
        |</div>""".stripMargin
   }
 
@@ -1319,15 +1319,15 @@ trait StaticFormAppRendererBlobTagPart {
   ): String = {
     val id = record.getString("id").getOrElse("")
     val display = admin_entity_image_display_url(record).flatMap(blob_admin_safe_display_url) match {
-      case Some(url) => s"""<a href="${escape(url)}">display</a>"""
-      case None => admin_entity_image_display_url(record).map(x => s"""<code>${escape(x)}</code>""").getOrElse("")
+      case Some(url) => s"""<a href="${escape_html(url)}">display</a>"""
+      case None => admin_entity_image_display_url(record).map(x => s"""<code>${escape_html(x)}</code>""").getOrElse("")
     }
     s"""<tr>
-       |  <td>${escape(record.getString("role").getOrElse(""))}</td>
-       |  <td>${escape(record.getString("sortOrder").getOrElse(""))}</td>
-       |  <td><code>${escape(id)}</code></td>
-       |  <td>${escape(record.getString("kind").getOrElse(""))}</td>
-       |  <td>${escape(record.getString("filename").getOrElse(""))}</td>
+       |  <td>${escape_html(record.getString("role").getOrElse(""))}</td>
+       |  <td>${escape_html(record.getString("sortOrder").getOrElse(""))}</td>
+       |  <td><code>${escape_html(id)}</code></td>
+       |  <td>${escape_html(record.getString("kind").getOrElse(""))}</td>
+       |  <td>${escape_html(record.getString("filename").getOrElse(""))}</td>
        |  <td>${display}</td>
        |  <td><a href="/web/blob/admin/blobs/${escape_path_segment(id)}">Blob</a>${admin_entity_image_detach_form(sourceId, record)}</td>
        |</tr>""".stripMargin
@@ -1342,7 +1342,7 @@ trait StaticFormAppRendererBlobTagPart {
     sourceId: String
   ): String =
     s"""<form method="post" action="/web/blob/admin/associations/attach" class="row g-2 align-items-end">
-       |  <input type="hidden" name="sourceEntityId" value="${escape(sourceId)}">
+       |  <input type="hidden" name="sourceEntityId" value="${escape_html(sourceId)}">
        |  <div class="col-md-5"><label class="form-label" for="entityImageAttachId">Blob id</label><input class="form-control" id="entityImageAttachId" name="id" required></div>
        |  <div class="col-md-3"><label class="form-label" for="entityImageAttachRole">Role</label><input class="form-control" id="entityImageAttachRole" name="role" list="entityImageRoleOptions" required></div>
        |  <div class="col-md-2"><label class="form-label" for="entityImageAttachSortOrder">Sort</label><input class="form-control" id="entityImageAttachSortOrder" name="sortOrder"></div>
@@ -1427,13 +1427,13 @@ trait StaticFormAppRendererBlobTagPart {
     val role = association.flatMap(_.getString("role")).getOrElse("tag")
     val sortorder = association.flatMap(_.getString("sortOrder")).getOrElse("")
     s"""<tr>
-       |  <td><code>${escape(path)}</code></td>
-       |  <td>${escape(record.getString("tagSpace").getOrElse(tagspace))}</td>
-       |  <td>${escape(role)}</td>
-       |  <td>${escape(sortorder)}</td>
-       |  <td>${escape(record.getString("usageKind").getOrElse(""))}</td>
-       |  <td>${escape(record.getString("title").getOrElse(""))}</td>
-       |  <td>${escape(record.getString("description").getOrElse(""))}</td>
+       |  <td><code>${escape_html(path)}</code></td>
+       |  <td>${escape_html(record.getString("tagSpace").getOrElse(tagspace))}</td>
+       |  <td>${escape_html(role)}</td>
+       |  <td>${escape_html(sortorder)}</td>
+       |  <td>${escape_html(record.getString("usageKind").getOrElse(""))}</td>
+       |  <td>${escape_html(record.getString("title").getOrElse(""))}</td>
+       |  <td>${escape_html(record.getString("description").getOrElse(""))}</td>
        |  <td>${admin_entity_tag_detach_form(sourceid, tagspace, path, role)}</td>
        |</tr>""".stripMargin
   }
@@ -1443,8 +1443,8 @@ trait StaticFormAppRendererBlobTagPart {
     tagspace: String
   ): String =
     s"""<form method="post" action="/web/admin/tags/attach" class="row g-2 align-items-end">
-       |  <input type="hidden" name="sourceEntityId" value="${escape(sourceid)}">
-       |  <div class="col-md-3"><label class="form-label" for="entityTagAttachSpace">TagSpace</label><input class="form-control" id="entityTagAttachSpace" name="tagSpace" value="${escape(tagspace)}" placeholder="default"></div>
+       |  <input type="hidden" name="sourceEntityId" value="${escape_html(sourceid)}">
+       |  <div class="col-md-3"><label class="form-label" for="entityTagAttachSpace">TagSpace</label><input class="form-control" id="entityTagAttachSpace" name="tagSpace" value="${escape_html(tagspace)}" placeholder="default"></div>
        |  <div class="col-md-4"><label class="form-label" for="entityTagAttachRef">Tag ref/path</label><input class="form-control" id="entityTagAttachRef" name="tagRef" required></div>
        |  <div class="col-md-2"><label class="form-label" for="entityTagAttachRole">Role</label><input class="form-control" id="entityTagAttachRole" name="role" value="tag" required></div>
        |  <div class="col-md-1"><label class="form-label" for="entityTagAttachSort">Sort</label><input class="form-control" id="entityTagAttachSort" name="sortOrder"></div>
@@ -1502,7 +1502,7 @@ trait StaticFormAppRendererBlobTagPart {
         }.getOrElse("")
         s"""<section class="mb-3">
            |  <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between">
-           |    <h3 class="h6 mb-0">${escape(relationship.name)}</h3>
+           |    <h3 class="h6 mb-0">${escape_html(relationship.name)}</h3>
            |    ${openlink}
            |  </div>
            |  ${attach}
@@ -1576,12 +1576,12 @@ trait StaticFormAppRendererBlobTagPart {
       case (Some(domain), Some(targetKind)) if domain.nonEmpty && targetKind.nonEmpty =>
         val role = relationship.targetRole.orElse(relationship.sourceRole).getOrElse(relationship.name.split("\\.").lastOption.getOrElse("related"))
         s"""<form method="post" action="/web/admin/associations/attach" class="row g-2 align-items-end mt-2">
-           |  <input type="hidden" name="domain" value="${escape(domain)}">
-           |  <input type="hidden" name="sourceEntityId" value="${escape(sourceId)}">
-           |  <input type="hidden" name="targetKind" value="${escape(targetKind)}">
-           |  <div class="col-md-5"><label class="form-label" for="associationTarget-${escape(NamingConventions.toNormalizedSegment(relationship.name))}">Target entity</label><input class="form-control" id="associationTarget-${escape(NamingConventions.toNormalizedSegment(relationship.name))}" name="targetEntityId" required></div>
-           |  <div class="col-md-3"><label class="form-label" for="associationRole-${escape(NamingConventions.toNormalizedSegment(relationship.name))}">Role</label><input class="form-control" id="associationRole-${escape(NamingConventions.toNormalizedSegment(relationship.name))}" name="role" value="${escape(role)}" required></div>
-           |  <div class="col-md-2"><label class="form-label" for="associationSort-${escape(NamingConventions.toNormalizedSegment(relationship.name))}">Sort</label><input class="form-control" id="associationSort-${escape(NamingConventions.toNormalizedSegment(relationship.name))}" name="sortOrder"></div>
+           |  <input type="hidden" name="domain" value="${escape_html(domain)}">
+           |  <input type="hidden" name="sourceEntityId" value="${escape_html(sourceId)}">
+           |  <input type="hidden" name="targetKind" value="${escape_html(targetKind)}">
+           |  <div class="col-md-5"><label class="form-label" for="associationTarget-${escape_html(NamingConventions.toNormalizedSegment(relationship.name))}">Target entity</label><input class="form-control" id="associationTarget-${escape_html(NamingConventions.toNormalizedSegment(relationship.name))}" name="targetEntityId" required></div>
+           |  <div class="col-md-3"><label class="form-label" for="associationRole-${escape_html(NamingConventions.toNormalizedSegment(relationship.name))}">Role</label><input class="form-control" id="associationRole-${escape_html(NamingConventions.toNormalizedSegment(relationship.name))}" name="role" value="${escape_html(role)}" required></div>
+           |  <div class="col-md-2"><label class="form-label" for="associationSort-${escape_html(NamingConventions.toNormalizedSegment(relationship.name))}">Sort</label><input class="form-control" id="associationSort-${escape_html(NamingConventions.toNormalizedSegment(relationship.name))}" name="sortOrder"></div>
            |  <div class="col-md-2"><button class="btn btn-primary w-100" type="submit">Attach</button></div>
            |</form>""".stripMargin
       case _ =>

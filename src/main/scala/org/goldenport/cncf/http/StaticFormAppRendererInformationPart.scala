@@ -52,7 +52,7 @@ trait StaticFormAppRendererInformationPart {
           val path = escape_path_segment(selector)
           val counts = projection.counts
           s"""<tr>
-             |  <td><a href="/web/system/admin/information/${path}">${escape(displayname)}</a></td>
+             |  <td><a href="/web/system/admin/information/${path}">${escape_html(displayname)}</a></td>
              |  <td>${counts.informationCount}</td>
              |  <td>${counts.validationIssueCount}</td>
              |  <td>${counts.resolutionCandidateCount}</td>
@@ -114,7 +114,7 @@ trait StaticFormAppRendererInformationPart {
     val informationrows = snapshot.information.sortBy(_.id.print).take(previewlimit).map { information =>
       val title =
         if (workingdata.nonEmpty)
-          escape(InformationProjectionContract
+          escape_html(InformationProjectionContract
             .projectOutputApplicationData(information.workingData)
             .getString("title")
             .getOrElse(""))
@@ -122,32 +122,32 @@ trait StaticFormAppRendererInformationPart {
           ""
       val revisionvalue = revision.map(_ => s"<td><code>${information.revision.value}</code></td>").getOrElse("")
       s"""<tr>
-         |  <td><code>${escape(information.id.print)}</code></td>
-         |  <td>${escape(information.domain)}</td>
-         |  <td><span class="badge text-bg-secondary">${escape(information.state.label)}</span></td>
+         |  <td><code>${escape_html(information.id.print)}</code></td>
+         |  <td>${escape_html(information.domain)}</td>
+         |  <td><span class="badge text-bg-secondary">${escape_html(information.state.label)}</span></td>
          |  <td>${title}</td>
          |  <td>${information.validationIssues.size}</td>
          |  <td>${information.resolutionCandidates.size}</td>
-         |  <td>${information.publicationStatuses.headOption.map(x => s"<code>${escape(x.publicationKey)}</code>").getOrElse("")}</td>
+         |  <td>${information.publicationStatuses.headOption.map(x => s"<code>${escape_html(x.publicationKey)}</code>").getOrElse("")}</td>
          |  ${revisionvalue}
          |</tr>""".stripMargin
     }.mkString("\n")
     val issues = snapshot.information.flatMap(information =>
       information.validationIssues.map(issue => information -> issue)
     ).sortBy(_._1.id.print).take(previewlimit).map { case (information, issue) =>
-      s"""<tr><td><code>${escape(information.id.print)}</code></td><td>${escape(issue.fieldPath)}</td><td>${escape(issue.severity)}</td><td>${escape(issue.message)}</td></tr>"""
+      s"""<tr><td><code>${escape_html(information.id.print)}</code></td><td>${escape_html(issue.fieldPath)}</td><td>${escape_html(issue.severity)}</td><td>${escape_html(issue.message)}</td></tr>"""
     }.mkString("\n")
     val publications = snapshot.information.flatMap(information =>
       information.publicationStatuses.map(publication => information -> publication)
     ).sortBy(x => (x._1.id.print, x._2.publicationKey)).take(previewlimit).map { case (information, publication) =>
-      s"""<tr><td><code>${escape(information.id.print)}</code></td><td><code>${escape(publication.publicationKey)}</code></td><td>${escape(publication.target)}</td><td>${escape(publication.state.label)}</td><td>${escape(publication.message.getOrElse(""))}</td></tr>"""
+      s"""<tr><td><code>${escape_html(information.id.print)}</code></td><td><code>${escape_html(publication.publicationKey)}</code></td><td>${escape_html(publication.target)}</td><td>${escape_html(publication.state.label)}</td><td>${escape_html(publication.message.getOrElse(""))}</td></tr>"""
     }.mkString("\n")
     val conflicts =
       if (conflictsdescriptor.nonEmpty)
         snapshot.information.flatMap(information =>
           information.conflicts.map(conflict => information -> conflict)
         ).sortBy(x => (x._1.id.print, x._2.conflictKey)).take(previewlimit).map { case (information, conflict) =>
-          s"""<tr><td><code>${escape(information.id.print)}</code></td><td><code>${escape(conflict.conflictKey)}</code></td><td>${escape(conflict.fieldPath)}</td><td>${escape(conflict.state.label)}</td><td>${escape(conflict.resolution.getOrElse(""))}</td></tr>"""
+          s"""<tr><td><code>${escape_html(information.id.print)}</code></td><td><code>${escape_html(conflict.conflictKey)}</code></td><td>${escape_html(conflict.fieldPath)}</td><td>${escape_html(conflict.state.label)}</td><td>${escape_html(conflict.resolution.getOrElse(""))}</td></tr>"""
         }.mkString("\n")
       else
         ""
@@ -190,7 +190,7 @@ trait StaticFormAppRendererInformationPart {
     empty: String,
     headers: String*
   ): String = {
-    val header = headers.map(x => s"<th>${escape(x)}</th>").mkString
+    val header = headers.map(x => s"<th>${escape_html(x)}</th>").mkString
     val body = if (rows.isEmpty) admin_empty_table_cell(colspan, empty) else rows
     s"""<div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0">
        |  <thead><tr>${header}</tr></thead>
@@ -205,6 +205,6 @@ trait StaticFormAppRendererInformationPart {
     simple_page(
       title = title,
       subtitle = "InformationSpace persistence projection is unavailable",
-      body = admin_card("Information unavailable", s"<p class=\"mb-0\">${escape(message)}</p>")
+      body = admin_card("Information unavailable", s"<p class=\"mb-0\">${escape_html(message)}</p>")
     )
 }

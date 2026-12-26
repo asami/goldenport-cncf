@@ -64,7 +64,7 @@ class FixtureProvider extends DisplayV2Provider {
   private final case class Detail(summary: Summary, lines: Vector[Line])
   private final case class Line(number: Int, quantity: BigDecimal)
   private val _jpy = Currency.getInstance("JPY")
-  protected def summaryOutputType: String = "Order"
+  protected def summary_output_Type: String = "Order"
 
   def bindings(component: Component): Consequence[Vector[DisplayV2Provider.Binding]] = {
     val id = "single-global-entity-ec1_6_textus_8_artscene_8_facility-0-stable"
@@ -96,7 +96,7 @@ class FixtureProvider extends DisplayV2Provider {
       }, 10, 1000000000L)
     val fields = Set("id", "number", "revision", "total").map("Order" -> _)
     val detailfields = fields ++ Set("Order" -> "lines", "OrderLine" -> "number", "OrderLine" -> "quantity")
-    val summary = DisplayV2Provider.Query("summary", summaryOutputType, fields, _summary_c)
+    val summary = DisplayV2Provider.Query("summary", summary_output_Type, fields, _summary_c)
     val detail = DisplayV2Provider.Query("detail", "Order", detailfields, _detail_c)
     val label = Label("order", "Order", Map("ja" -> "受注"))
     val number = FieldBinding[Summary]("number", label, ValueKind.Text, value => Value.Text(value.number))
@@ -139,7 +139,7 @@ class FixtureProvider extends DisplayV2Provider {
 }
 
 final class WrongTypeFixtureProvider extends FixtureProvider {
-  override protected def summaryOutputType: String = "OrderLine"
+  override protected def summary_output_Type: String = "OrderLine"
 }
 
 final class DuplicateFixtureProvider extends FixtureProvider {

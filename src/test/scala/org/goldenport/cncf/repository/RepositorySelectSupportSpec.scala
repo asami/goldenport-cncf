@@ -44,7 +44,7 @@ class RepositorySelectSupportSpec
     val executionContext: ExecutionContext
   ) extends RepositorySupport {
     def listForView(directive: QueryDirective) =
-      searchForView(DataStore.CollectionId("record"), directive)
+      search_for_view(DataStore.CollectionId("record"), directive)
   }
 
   private def _context_(): (ExecutionContext, DataStore) = {

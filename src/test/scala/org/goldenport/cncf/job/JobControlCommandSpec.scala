@@ -30,7 +30,7 @@ final class JobControlCommandSpec
   "Job control commands" should {
     "preserve cancellation after an admitted task completes" in {
       Given("a running job whose task is held after admission")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val entered = new CountDownLatch(1)
       val release = new CountDownLatch(1)
       val task = new JobTask {
@@ -54,7 +54,7 @@ final class JobControlCommandSpec
         release.countDown()
 
         Then("the terminal cancellation is not overwritten by successful task settlement")
-        awaitStatus(engine, jobid, Set(JobStatus.Cancelled)) shouldBe Some(JobStatus.Cancelled)
+        await_status(engine, jobid, Set(JobStatus.Cancelled)) shouldBe Some(JobStatus.Cancelled)
         engine.query(jobid).map(_.status) shouldBe Some(JobStatus.Cancelled)
       } finally {
         release.countDown()
@@ -63,12 +63,12 @@ final class JobControlCommandSpec
 
     "return async acknowledgment by default" in {
       Given("a running job and content-manager privilege")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val entered = new CountDownLatch(1)
       val release = new CountDownLatch(1)
       val task = BlockingTask(ActionId.generate(), entered, release)
       val jobid = _jobid(engine.submit(List(task), ExecutionContext.test()))
-      entered.await(DefaultAwaitTimeoutMillis, TimeUnit.MILLISECONDS) shouldBe true
+      entered.await(default_await_timeout_millis, TimeUnit.MILLISECONDS) shouldBe true
 
       given ExecutionContext = ExecutionContext.test(SecurityContext.Privilege.ApplicationContentManager)
 
@@ -89,10 +89,10 @@ final class JobControlCommandSpec
 
     "reject invalid state transitions deterministically" in {
       Given("a succeeded job")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val task = ActionTask(ActionId.generate(), _success_action("done", "ok"), ActionEngine.create(), None)
       val jobid = _jobid(engine.submit(List(task), ExecutionContext.test()))
-      awaitStatus(engine, jobid, Set(JobStatus.Succeeded))
+      await_status(engine, jobid, Set(JobStatus.Succeeded))
 
       given ExecutionContext = ExecutionContext.test(SecurityContext.Privilege.ApplicationContentManager)
 
@@ -112,12 +112,12 @@ final class JobControlCommandSpec
 
     "map sync timeout deterministically for retry" in {
       Given("a failed job whose retry attempt remains in progress")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val retryEntered = new CountDownLatch(1)
       val retryRelease = new CountDownLatch(1)
       val task = FailThenBlockTask(ActionId.generate(), retryEntered, retryRelease)
       val jobid = _jobid(engine.submit(List(task), ExecutionContext.test()))
-      awaitStatus(engine, jobid, Set(JobStatus.Failed)) shouldBe Some(JobStatus.Failed)
+      await_status(engine, jobid, Set(JobStatus.Failed)) shouldBe Some(JobStatus.Failed)
 
       given ExecutionContext = ExecutionContext.test(SecurityContext.Privilege.ApplicationContentManager)
       try {
@@ -132,7 +132,7 @@ final class JobControlCommandSpec
 
         Then("timeout failure is returned with deterministic taxonomy")
         result shouldBe a[Consequence.Failure[_]]
-        retryEntered.await(DefaultAwaitTimeoutMillis, TimeUnit.MILLISECONDS) shouldBe true
+        retryEntered.await(default_await_timeout_millis, TimeUnit.MILLISECONDS) shouldBe true
         result match {
           case Consequence.Failure(c) =>
             c.observation.taxonomy.category shouldBe Taxonomy.Category.Operation
@@ -147,7 +147,7 @@ final class JobControlCommandSpec
 
     "deny control command for user privilege" in {
       Given("a job and user privilege")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val task = ActionTask(ActionId.generate(), _success_action("cmd", "ok"), ActionEngine.create(), None)
       val jobid = _jobid(engine.submit(List(task), ExecutionContext.test()))
 
@@ -171,13 +171,13 @@ final class JobControlCommandSpec
       import JobEntity.given
 
       Given("a running persistent job and content-manager privilege")
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val entered = new CountDownLatch(1)
       val release = new CountDownLatch(1)
       val task = BlockingTask(ActionId.generate(), entered, release)
-      val submittedctx = createJobEntityContext()
+      val submittedctx = create_job_entity_context()
       val jobid = _jobid(engine.submit(List(task), submittedctx))
-      entered.await(DefaultAwaitTimeoutMillis, TimeUnit.MILLISECONDS) shouldBe true
+      entered.await(default_await_timeout_millis, TimeUnit.MILLISECONDS) shouldBe true
 
       given ExecutionContext = ExecutionContext.test(SecurityContext.Privilege.ApplicationContentManager)
 
@@ -186,7 +186,7 @@ final class JobControlCommandSpec
         val result = engine.control(jobid, JobControlRequest(JobControlCommand.Cancel))
         result shouldBe a[Consequence.Success[_]]
         release.countDown()
-        awaitStatus(engine, jobid, Set(JobStatus.Cancelled)) shouldBe Some(JobStatus.Cancelled)
+        await_status(engine, jobid, Set(JobStatus.Cancelled)) shouldBe Some(JobStatus.Cancelled)
 
         Then("the Job Entity status is updated")
         val loaded = EntityStore.standard().load[JobEntity](JobEntity.entityId(jobid))(using JobEntity.entityPersistent, submittedctx).toOption.flatten

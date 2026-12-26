@@ -56,7 +56,7 @@ final class DurableJobTerminalProjectionSpec
           _candidate(1L, failed.body.identity.jobId),
           _candidate(2L, cancelled.body.identity.jobId)
         ))
-        val enginefixture = createManualJobEngine(state = InMemoryJobEngine.State())
+        val enginefixture = create_manual_job_engine(state = InMemoryJobEngine.State())
         val engine = enginefixture.engine
 
         When("the distinct engine admits, classifies, projects, and registers only terminal facts")
@@ -152,7 +152,7 @@ final class DurableJobTerminalProjectionSpec
           tasks = _deep_tasks(_deep_task_count)
         )
         _create(fixture.store, deep)
-        val engine = createManualJobEngine(state = InMemoryJobEngine.State()).engine
+        val engine = create_manual_job_engine(state = InMemoryJobEngine.State()).engine
 
         When("the terminal projection constructs the existing trace-tree facade")
         val report = _success(engine.recoverDurableTerminalFacts(
@@ -231,7 +231,7 @@ final class DurableJobTerminalProjectionSpec
           Some(corruptsnapshot.providerrevision),
           _observed_policy(corruptsnapshot.providerrevision)
         ))
-        val enginefixture = createManualJobEngine(state = InMemoryJobEngine.State())
+        val enginefixture = create_manual_job_engine(state = InMemoryJobEngine.State())
         val engine = enginefixture.engine
         val collisioncandidate = _candidate(0L, collision.body.identity.jobId)
         _success(engine.recoverDurableTerminalFacts(_source(Vector(collisioncandidate)), fixture.store, 1))
@@ -289,7 +289,7 @@ final class DurableJobTerminalProjectionSpec
           fixture.store,
           _record(runtimefirstid, DurableJobLifecycleStatus.Submitted)
         )
-        val engine = createManualJobEngine(state = InMemoryJobEngine.State()).engine
+        val engine = create_manual_job_engine(state = InMemoryJobEngine.State()).engine
         _success(engine.recoverDurableTerminalFacts(
           _source(Vector(_candidate(0L, terminalfirstid))),
           fixture.store,
@@ -353,7 +353,7 @@ final class DurableJobTerminalProjectionSpec
     "E3 expose no terminal fact from a fresh ephemeral engine" must _e3 {
       "when no terminal-only recovery has completed in that process" in {
         Given("docs/spec/durable-job-terminal-projection-contract.md; R4-R5; E3; a newly created in-memory engine with no durable recovery result")
-        val enginefixture = createManualJobEngine(state = InMemoryJobEngine.State())
+        val enginefixture = create_manual_job_engine(state = InMemoryJobEngine.State())
         val engine = enginefixture.engine
         val absent = JobId("cncf", "terminal", Some(_instant), Some("ABSENT"))
 

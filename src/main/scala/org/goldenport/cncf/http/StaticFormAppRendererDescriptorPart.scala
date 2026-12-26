@@ -45,7 +45,7 @@ private[http] trait StaticFormAppRendererDescriptorPart { self: StaticFormAppRen
     s"""<div class="table-responsive"><table class="table table-sm">
        |  <tbody>
        |    <tr><th>Status</th><td>${if (descriptor.hasControls) "configured" else "default"}</td></tr>
-       |    <tr><th>Auth mode</th><td>${escape(descriptor.auth.mode)}</td></tr>
+       |    <tr><th>Auth mode</th><td>${escape_html(descriptor.auth.mode)}</td></tr>
        |    <tr><th>Exposure entries</th><td>${descriptor.expose.size}</td></tr>
        |    <tr><th>Authorization entries</th><td>${descriptor.authorization.size}</td></tr>
        |    <tr><th>Form entries</th><td>${descriptor.form.size}</td></tr>
@@ -71,7 +71,7 @@ private[http] trait StaticFormAppRendererDescriptorPart { self: StaticFormAppRen
           val fields = admin.fields.map(_.name).mkString(", ")
           val kind = admin_surface_kind(selector).getOrElse("deferred")
           val destination = web_descriptor_admin_surface_destination(selector, None)
-          s"""<tr><td>${destination}</td><td>${escape(kind)}</td><td>${escape(admin.totalCount.name)}</td><td>${escape(fields)}</td><td><code>${escape(selector)}</code></td></tr>"""
+          s"""<tr><td>${destination}</td><td>${escape_html(kind)}</td><td>${escape_html(admin.totalCount.name)}</td><td>${escape_html(fields)}</td><td><code>${escape_html(selector)}</code></td></tr>"""
       }.mkString("\n")
       s"""<h3>Management Console Controls</h3>
          |<div class="table-responsive"><table class="table table-sm">
@@ -288,8 +288,8 @@ private[http] trait StaticFormAppRendererDescriptorPart { self: StaticFormAppRen
     admin_card(
       title,
       s"""<details class="descriptor-json-details">
-         |  <summary class="h5 mb-3">${escape(title)}</summary>
-         |  <p>${escape(description)}</p>
+         |  <summary class="h5 mb-3">${escape_html(title)}</summary>
+         |  <p>${escape_html(description)}</p>
          |  ${raw_format_tabs(json, json_to_yaml(json), "descriptor")}
          |</details>""".stripMargin,
       Some(id)
@@ -330,11 +330,11 @@ private[http] trait StaticFormAppRendererDescriptorPart { self: StaticFormAppRen
     val rows = apps.map { app =>
       val completed = app.completedFor(componentSegment)
       s"""<tr data-descriptor-row>
-         |  <td><code>${escape(completed.name)}</code></td>
+         |  <td><code>${escape_html(completed.name)}</code></td>
          |  <td>${web_descriptor_path_link(completed.effectivePath)}</td>
-         |  <td><code>${escape(completed.effectiveRoot)}</code></td>
+         |  <td><code>${escape_html(completed.effectiveRoot)}</code></td>
          |  <td>${web_descriptor_route_link(completed.effectiveRoute)}</td>
-         |  <td>${escape(completed.effectiveKind)}</td>
+         |  <td>${escape_html(completed.effectiveKind)}</td>
          |</tr>""".stripMargin
     }
     val body =
@@ -375,9 +375,9 @@ private[http] trait StaticFormAppRendererDescriptorPart { self: StaticFormAppRen
     val rows = filtered.map { route =>
       s"""<tr data-descriptor-row>
          |  <td>${web_descriptor_path_link(route.path)}</td>
-         |  <td>${escape(route.kind.name)}</td>
-         |  <td><code>${escape(route.target.component)}</code></td>
-         |  <td><code>${escape(route.target.app)}</code></td>
+         |  <td>${escape_html(route.kind.name)}</td>
+         |  <td><code>${escape_html(route.target.component)}</code></td>
+         |  <td><code>${escape_html(route.target.app)}</code></td>
          |</tr>""".stripMargin
     }
     val body =
@@ -406,14 +406,14 @@ private[http] trait StaticFormAppRendererDescriptorPart { self: StaticFormAppRen
       val authorization = descriptor.authorization.get(selector)
       s"""<tr data-descriptor-row>
          |  <td>${web_descriptor_form_link(selector)}</td>
-         |  <td>${escape(exposure)}</td>
+         |  <td>${escape_html(exposure)}</td>
          |  <td>${form.flatMap(_.enabled).map(_.toString).getOrElse("default")}</td>
-         |  <td>${escape(web_descriptor_csv(authorization.map(_.roles).getOrElse(Vector.empty)))}</td>
-         |  <td>${escape(web_descriptor_csv(authorization.map(_.scopes).getOrElse(Vector.empty)))}</td>
-         |  <td>${escape(web_descriptor_csv(authorization.map(_.capabilities).getOrElse(Vector.empty)))}</td>
+         |  <td>${escape_html(web_descriptor_csv(authorization.map(_.roles).getOrElse(Vector.empty)))}</td>
+         |  <td>${escape_html(web_descriptor_csv(authorization.map(_.scopes).getOrElse(Vector.empty)))}</td>
+         |  <td>${escape_html(web_descriptor_csv(authorization.map(_.capabilities).getOrElse(Vector.empty)))}</td>
          |  <td>${authorization.exists(_.allowAnonymous)}</td>
-         |  <td>${escape(web_descriptor_csv(authorization.map(_.operationModes.map(_.name)).getOrElse(Vector.empty)))}</td>
-         |  <td>${escape(web_descriptor_csv(authorization.map(_.anonymousOperationModes.map(_.name)).getOrElse(Vector.empty)))}</td>
+         |  <td>${escape_html(web_descriptor_csv(authorization.map(_.operationModes.map(_.name)).getOrElse(Vector.empty)))}</td>
+         |  <td>${escape_html(web_descriptor_csv(authorization.map(_.anonymousOperationModes.map(_.name)).getOrElse(Vector.empty)))}</td>
          |</tr>""".stripMargin
     }
     val body =
@@ -448,11 +448,11 @@ private[http] trait StaticFormAppRendererDescriptorPart { self: StaticFormAppRen
           else "deferred"
         s"""<tr data-descriptor-row>
            |  <td>${destination}</td>
-           |  <td>${escape(kind)}</td>
-           |  <td>${escape(admin.totalCount.name)}</td>
-           |  <td>${escape(web_descriptor_csv(fields))}</td>
-           |  <td>${escape(support)}</td>
-           |  <td><code>${escape(selector)}</code></td>
+           |  <td>${escape_html(kind)}</td>
+           |  <td>${escape_html(admin.totalCount.name)}</td>
+           |  <td>${escape_html(web_descriptor_csv(fields))}</td>
+           |  <td>${escape_html(support)}</td>
+           |  <td><code>${escape_html(selector)}</code></td>
            |</tr>""".stripMargin
     }
     val body =
@@ -504,17 +504,17 @@ private[http] trait StaticFormAppRendererDescriptorPart { self: StaticFormAppRen
     path: String
   ): String =
     if (path.startsWith("/web"))
-      s"""<a href="${escape(path)}"><code>${escape(path)}</code></a>"""
+      s"""<a href="${escape_html(path)}"><code>${escape_html(path)}</code></a>"""
     else
-      s"""<code>${escape(path)}</code>"""
+      s"""<code>${escape_html(path)}</code>"""
 
   protected def web_descriptor_route_link(
     route: String
   ): String =
     if (route.startsWith("/web") && !route.contains("{"))
-      s"""<a href="${escape(route)}"><code>${escape(route)}</code></a>"""
+      s"""<a href="${escape_html(route)}"><code>${escape_html(route)}</code></a>"""
     else
-      s"""<code>${escape(route)}</code>"""
+      s"""<code>${escape_html(route)}</code>"""
 
   protected def web_descriptor_form_link(
     selector: String
@@ -522,9 +522,9 @@ private[http] trait StaticFormAppRendererDescriptorPart { self: StaticFormAppRen
     selector.split("\\.", 3).toVector match {
       case Vector(component, service, operation) =>
         val path = s"/form/${component}/${service}/${operation}"
-        s"""<a href="${escape(path)}"><code>${escape(selector)}</code></a>"""
+        s"""<a href="${escape_html(path)}"><code>${escape_html(selector)}</code></a>"""
       case _ =>
-        s"""<code>${escape(selector)}</code>"""
+        s"""<code>${escape_html(selector)}</code>"""
     }
 
   protected def web_descriptor_admin_surface_path(
@@ -552,7 +552,7 @@ private[http] trait StaticFormAppRendererDescriptorPart { self: StaticFormAppRen
     val maybepath =
       web_descriptor_admin_surface_path(selector, componentSegment)
     maybepath match {
-      case Some(path) => s"""<a href="${escape(path)}"><code>${escape(path)}</code></a>"""
+      case Some(path) => s"""<a href="${escape_html(path)}"><code>${escape_html(path)}</code></a>"""
       case None => """<span class="text-secondary">Deferred or unsupported</span>"""
     }
   }
@@ -564,8 +564,8 @@ private[http] trait StaticFormAppRendererDescriptorPart { self: StaticFormAppRen
     val maybepath =
       web_descriptor_admin_surface_path(selector, componentSegment)
     maybepath match {
-      case Some(path) => s"""<a href="${escape(path)}"><code>${escape(selector)}</code></a>"""
-      case None => s"""<code>${escape(selector)}</code>"""
+      case Some(path) => s"""<a href="${escape_html(path)}"><code>${escape_html(selector)}</code></a>"""
+      case None => s"""<code>${escape_html(selector)}</code>"""
     }
   }
 
@@ -597,7 +597,7 @@ private[http] trait StaticFormAppRendererDescriptorPart { self: StaticFormAppRen
       admin_surface_kind(selector).contains(kind)
     )
 
-  protected def pluralize(
+  protected def pluralize_count(
     n: Int,
     singular: String,
     plural: String
@@ -614,11 +614,11 @@ private[http] trait StaticFormAppRendererDescriptorPart { self: StaticFormAppRen
        |  <article class="card h-100 shadow-sm admin-card">
        |    <div class="card-body">
        |      <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
-       |        <h3 class="h5 card-title mb-0">${escape(title)}</h3>
-       |        ${badge.map(v => s"""<span class="badge text-bg-secondary">${escape(v)}</span>""").getOrElse("")}
+       |        <h3 class="h5 card-title mb-0">${escape_html(title)}</h3>
+       |        ${badge.map(v => s"""<span class="badge text-bg-secondary">${escape_html(v)}</span>""").getOrElse("")}
        |      </div>
-       |      <p class="card-text text-body-secondary">${escape(description)}</p>
-       |      <a class="btn btn-primary btn-sm" href="${escape(href)}">Open ${escape(title)}</a>
+       |      <p class="card-text text-body-secondary">${escape_html(description)}</p>
+       |      <a class="btn btn-primary btn-sm" href="${escape_html(href)}">Open ${escape_html(title)}</a>
        |    </div>
        |  </article>
        |</div>""".stripMargin
@@ -634,7 +634,7 @@ private[http] trait StaticFormAppRendererDescriptorPart { self: StaticFormAppRen
     val rows = components.sortBy(_.name).map { component =>
       val componentpath = NamingConventions.toNormalizedSegment(component.name)
       s"""<tr>
-         |  <td>${escape(component.name)}</td>
+         |  <td>${escape_html(component.name)}</td>
          |  <td><a href="/web/${componentpath}/admin">Component admin</a></td>
          |  <td><a href="/web/${componentpath}/admin/descriptor">Descriptor</a></td>
          |  <td><a href="/form/${componentpath}">Forms</a></td>
@@ -741,8 +741,8 @@ private[http] trait StaticFormAppRendererDescriptorPart { self: StaticFormAppRen
     assets: WebDescriptor.Assets
   ): String =
     s"""<tr>
-       |  <td>${escape(scope)}</td>
-       |  <td><code>${escape(selector)}</code></td>
+       |  <td>${escape_html(scope)}</td>
+       |  <td><code>${escape_html(selector)}</code></td>
        |  <td>${assets.autoComplete}</td>
        |  <td>${web_descriptor_asset_url_list(assets.css)}</td>
        |  <td>${web_descriptor_asset_url_list(assets.js)}</td>
@@ -754,8 +754,8 @@ private[http] trait StaticFormAppRendererDescriptorPart { self: StaticFormAppRen
     theme: WebDescriptor.Theme
   ): String =
     s"""<tr>
-       |  <td>${escape(scope)}</td>
-       |  <td><code>${escape(selector)}</code></td>
+       |  <td>${escape_html(scope)}</td>
+       |  <td><code>${escape_html(selector)}</code></td>
        |  <td>true</td>
        |  <td>${web_descriptor_asset_url_list(theme.css)}${web_descriptor_theme_variables(theme)}</td>
        |  <td><span class="text-secondary">none</span></td>
@@ -770,7 +770,7 @@ private[http] trait StaticFormAppRendererDescriptorPart { self: StaticFormAppRen
       val vars = theme.variables.toVector.sortBy(_._1).map {
         case (key, value) => s"${key}=${value}"
       }.mkString(", ")
-      s"""<div><small class="text-secondary">variables: ${escape(vars)}</small></div>"""
+      s"""<div><small class="text-secondary">variables: ${escape_html(vars)}</small></div>"""
     }
 
   protected def web_descriptor_resolved_asset_row(
@@ -779,8 +779,8 @@ private[http] trait StaticFormAppRendererDescriptorPart { self: StaticFormAppRen
     assets: WebDescriptor.Assets
   ): String =
     s"""<tr>
-       |  <td><code>${escape(selector)}</code></td>
-       |  <td>${escape(page)}</td>
+       |  <td><code>${escape_html(selector)}</code></td>
+       |  <td>${escape_html(page)}</td>
        |  <td>${assets.autoComplete}</td>
        |  <td>${web_descriptor_asset_url_list(assets.css)}</td>
        |  <td>${web_descriptor_asset_url_list(assets.js)}</td>
@@ -792,7 +792,7 @@ private[http] trait StaticFormAppRendererDescriptorPart { self: StaticFormAppRen
     if (urls.isEmpty)
       """<span class="text-secondary">none</span>"""
     else
-      urls.map(url => s"""<div><code>${escape(url)}</code></div>""").mkString
+      urls.map(url => s"""<div><code>${escape_html(url)}</code></div>""").mkString
 
   protected def web_descriptor_app_json(
     app: WebDescriptor.App
@@ -822,7 +822,7 @@ private[http] trait StaticFormAppRendererDescriptorPart { self: StaticFormAppRen
     } else {
       val rows = descriptor.apps.map { app =>
         val completed = app.completed
-        s"""<tr><td>${escape(completed.name)}</td><td><code>${escape(completed.effectivePath)}</code></td><td><code>${escape(completed.effectiveRoot)}</code></td><td><code>${escape(completed.effectiveRoute)}</code></td><td>${escape(completed.effectiveKind)}</td></tr>"""
+        s"""<tr><td>${escape_html(completed.name)}</td><td><code>${escape_html(completed.effectivePath)}</code></td><td><code>${escape_html(completed.effectiveRoot)}</code></td><td><code>${escape_html(completed.effectiveRoute)}</code></td><td>${escape_html(completed.effectiveKind)}</td></tr>"""
       }.mkString("\n")
       s"""<h3>Apps</h3><div class="table-responsive"><table class="table table-sm">
          |  <thead><tr><th>Name</th><th>Path</th><th>Root</th><th>Route</th><th>Kind</th></tr></thead>
@@ -849,7 +849,7 @@ private[http] trait StaticFormAppRendererDescriptorPart { self: StaticFormAppRen
       "<p>No subsystem Web route aliases are configured.</p>"
     } else {
       val rows = descriptor.routes.map { route =>
-        s"""<tr><td><code>${escape(route.path)}</code></td><td>${escape(route.kind.name)}</td><td><code>${escape(route.target.component)}</code></td><td><code>${escape(route.target.app)}</code></td></tr>"""
+        s"""<tr><td><code>${escape_html(route.path)}</code></td><td>${escape_html(route.kind.name)}</td><td><code>${escape_html(route.target.component)}</code></td><td><code>${escape_html(route.target.app)}</code></td></tr>"""
       }.mkString("\n")
       s"""<h3>Routes</h3><div class="table-responsive"><table class="table table-sm">
          |  <thead><tr><th>Path</th><th>Kind</th><th>Target component</th><th>Target app</th></tr></thead>
@@ -867,7 +867,7 @@ private[http] trait StaticFormAppRendererDescriptorPart { self: StaticFormAppRen
         case (selector, exposure) =>
           val auth = descriptor.authorization.get(selector).map(_ => "yes").getOrElse("no")
           val form = descriptor.form.get(selector).flatMap(_.enabled).map(_.toString).getOrElse("default")
-          s"""<tr><td><code>${escape(selector)}</code></td><td>${escape(exposure.name)}</td><td>${auth}</td><td>${form}</td></tr>"""
+          s"""<tr><td><code>${escape_html(selector)}</code></td><td>${escape_html(exposure.name)}</td><td>${auth}</td><td>${form}</td></tr>"""
       }.mkString("\n")
       s"""<h3>Operation Exposure</h3><div class="table-responsive"><table class="table table-sm">
          |  <thead><tr><th>Selector</th><th>Exposure</th><th>Authorization</th><th>Form</th></tr></thead>

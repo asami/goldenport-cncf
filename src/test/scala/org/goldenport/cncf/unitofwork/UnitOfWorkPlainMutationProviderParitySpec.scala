@@ -51,10 +51,10 @@ abstract class PlainMutationProviderParitySpecification
     with GivenWhenThen {
   import PlainMutationProviderParitySpecification.*
 
-  protected final def verifyProvider(providerName: String, store: DataStore): Unit =
+  protected final def verify_provider(providerName: String, store: DataStore): Unit =
     _exercise_provider(providerName, store) shouldBe _expected_evidence
 
-  protected final def verifyMysqlProvider(): Unit = {
+  protected final def verify_mysql_provider(): Unit = {
       _with_live_mysql { database =>
         Given("one None-concurrency SimpleEntity on the live MySQL provider")
         val datasource = new MysqlDataSource()
@@ -488,7 +488,7 @@ final class UnitOfWorkPlainMutationProviderParitySpec extends PlainMutationProvi
       val store = DataStore.inMemorySearchable()
 
       When("ordinary direct and explicit observed mutations run through UnitOfWork")
-      verifyProvider("memory", store)
+      verify_provider("memory", store)
 
       Then("provider state and the resident Entity projection remain coherent")
     }
@@ -502,7 +502,7 @@ final class UnitOfWorkPlainMutationProviderParitySpec extends PlainMutationProvi
       val store = SqlDataStore.sqlite(path.toString)
 
       When("ordinary direct and explicit observed mutations run through UnitOfWork")
-      verifyProvider("sqlite", store)
+      verify_provider("sqlite", store)
 
       Then("provider state and the resident Entity projection remain coherent")
     }
@@ -518,7 +518,7 @@ final class UnitOfWorkPlainMutationProviderParitySpec extends PlainMutationProvi
 final class MysqlUnitOfWorkPlainMutationProviderParitySpec extends PlainMutationProviderParitySpecification {
   "UnitOfWork plain mutation provider parity" should {
     "preserve revision stale-writer and cache coherence with MySQL storage" in {
-      verifyMysqlProvider()
+      verify_mysql_provider()
     }
   }
 }

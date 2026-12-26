@@ -49,7 +49,7 @@ object DocumentProvider {
   final class Handle private[DocumentProvider] (private[DocumentProvider] val provider: Provider)
 
   trait Owner { self: Component =>
-    protected final def documentProvider(descriptor: Descriptor, source: String,
+    protected final def document_provider(descriptor: Descriptor, source: String,
         operations: Map[String, Operation], storage: ImmutableDocument.Storage,
         requiredReferences: Set[String], policy: Policy,
         freeze: (Record, EntityRevision, Set[(String, String)]) => Consequence[Frozen],

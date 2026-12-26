@@ -28,7 +28,7 @@ final class JobRetryTimingSpec
 
   "OPS-01 retry scheduler timing integration" should {
     "run delayed retry after real scheduler delay" taggedAs TimingTag in {
-      val engine = createInMemoryJobEngine(
+      val engine = create_in_memory_job_engine(
         retrySchedule = InMemoryJobEngine.RetrySchedule(Vector(Duration.ofMillis(60L)))
       )
       val attempts = new AtomicInteger(0)
@@ -40,7 +40,7 @@ final class JobRetryTimingSpec
 
       try {
         val jobId = _jobid(engine.submit(List(task), ExecutionContext.test()))
-        val model = awaitQuery(
+        val model = await_query(
           engine,
           jobId,
           Set(JobStatus.Succeeded, JobStatus.Failed),
@@ -57,7 +57,7 @@ final class JobRetryTimingSpec
     }
 
     "enqueue delayed retries into the shared scheduler under worker saturation" taggedAs TimingTag in {
-      val engine = createInMemoryJobEngine(
+      val engine = create_in_memory_job_engine(
         retrySchedule = InMemoryJobEngine.RetrySchedule(Vector(Duration.ofMillis(200L))),
         schedulerConfig = InMemoryJobEngine.SchedulerConfig(workerCount = 1)
       )
@@ -72,13 +72,13 @@ final class JobRetryTimingSpec
 
       try {
         val jobId = _jobid(engine.submit(List(task), ExecutionContext.test()))
-        awaitCondition({
+        await_condition({
           engine.query(jobId).exists(_.retry.nextRetryDueAt.nonEmpty)
         }, timeoutMillis = 5000L) shouldBe true
         val blockerId = _jobid(engine.submit(List(_BlockingTask(blockerEntered, blockerRelease, "blocker")), ExecutionContext.test()))
         blockerEntered.await(5, TimeUnit.SECONDS) shouldBe true
 
-        awaitCondition({
+        await_condition({
           engine.query(jobId).exists { model =>
             model.retry.nextRetryDueAt.isEmpty &&
             model.retry.kind == JobRetryKind.Delayed
@@ -87,13 +87,13 @@ final class JobRetryTimingSpec
         attempts.get() shouldBe 1
 
         blockerRelease.countDown()
-        awaitQuery(
+        await_query(
           engine,
           blockerId,
           Set(JobStatus.Succeeded, JobStatus.Failed),
           timeoutMillis = 10000L
         ).getOrElse(fail(s"job query timeout: ${blockerId.value}"))
-        val model = awaitQuery(
+        val model = await_query(
           engine,
           jobId,
           Set(JobStatus.Succeeded, JobStatus.Failed),
@@ -117,18 +117,18 @@ final class JobRetryTimingSpec
         attempts = attempts,
         succeedAt = 2
       )
-      var engine1 = Option(createInMemoryJobEngine(runtimeState = state, retrySchedule = schedule))
+      var engine1 = Option(create_in_memory_job_engine(runtimeState = state, retrySchedule = schedule))
       val jobId = _jobid(engine1.get.submit(List(task), ExecutionContext.test()))
       try {
-        awaitCondition({
+        await_condition({
           engine1.get.query(jobId).exists(_.retry.nextRetryDueAt.nonEmpty)
         }, timeoutMillis = 5000L) shouldBe true
 
         engine1.get.shutdown()
         engine1 = None
-        val engine2 = createInMemoryJobEngine(runtimeState = state, retrySchedule = schedule)
+        val engine2 = create_in_memory_job_engine(runtimeState = state, retrySchedule = schedule)
         try {
-          val model = awaitQuery(
+          val model = await_query(
             engine2,
             jobId,
             Set(JobStatus.Succeeded, JobStatus.Failed),
@@ -148,7 +148,7 @@ final class JobRetryTimingSpec
     }
 
     "run delayed start after real scheduler delay" taggedAs TimingTag in {
-      val engine = createJobEngine()
+      val engine = create_job_engine()
       val scheduledAt = Instant.now().plusMillis(150L)
       val jobId = _jobid(engine.submit(
         List(_ValueTask("delayed")),
@@ -162,7 +162,7 @@ final class JobRetryTimingSpec
         beforeDue.scheduledStartAt shouldBe Some(scheduledAt)
         beforeDue.timeline.events.exists(_.kind == "job.delayed.scheduled") shouldBe true
 
-        awaitResult(engine, jobId, timeoutMillis = 10000L) shouldBe a[Some[_]]
+        await_result(engine, jobId, timeoutMillis = 10000L) shouldBe a[Some[_]]
         engine.query(jobId).get.timeline.events.exists(_.kind == "job.delayed.enqueued") shouldBe true
       } finally {
         engine.shutdown()
@@ -170,7 +170,7 @@ final class JobRetryTimingSpec
     }
 
     "enqueue due delayed start into the shared scheduler under worker saturation" taggedAs TimingTag in {
-      val engine = createJobEngine(
+      val engine = create_job_engine(
         InMemoryJobEngine.SchedulerConfig(workerCount = 1)
       )
       val blockerEntered = new CountDownLatch(1)
@@ -186,14 +186,14 @@ final class JobRetryTimingSpec
           JobSubmitOption(scheduledStartAt = Some(scheduledAt))
         ))
 
-        awaitCondition({
+        await_condition({
           engine.query(delayedId).exists(_.timeline.events.exists(_.kind == "job.delayed.enqueued"))
         }, timeoutMillis = 10000L) shouldBe true
 
         engine.getStatus(delayedId) shouldBe Some(JobStatus.Submitted)
         blockerRelease.countDown()
-        awaitResult(engine, blockerId, timeoutMillis = 10000L)
-        awaitResult(engine, delayedId, timeoutMillis = 10000L) shouldBe a[Some[_]]
+        await_result(engine, blockerId, timeoutMillis = 10000L)
+        await_result(engine, delayedId, timeoutMillis = 10000L) shouldBe a[Some[_]]
       } finally {
         blockerRelease.countDown()
         engine.shutdown()
@@ -201,7 +201,7 @@ final class JobRetryTimingSpec
     }
 
     "keep single-worker execution serialized over an observation window" taggedAs TimingTag in {
-      val engine = createJobEngine(
+      val engine = create_job_engine(
         InMemoryJobEngine.SchedulerConfig(workerCount = 1)
       )
       val running = new AtomicInteger(0)
@@ -226,8 +226,8 @@ final class JobRetryTimingSpec
         engine.getStatus(secondId) shouldBe Some(JobStatus.Submitted)
 
         release.countDown()
-        awaitResult(engine, firstId, timeoutMillis = 10000L)
-        awaitResult(engine, secondId, timeoutMillis = 10000L) shouldBe a[Some[_]]
+        await_result(engine, firstId, timeoutMillis = 10000L)
+        await_result(engine, secondId, timeoutMillis = 10000L) shouldBe a[Some[_]]
       } finally {
         release.countDown()
         engine.shutdown()

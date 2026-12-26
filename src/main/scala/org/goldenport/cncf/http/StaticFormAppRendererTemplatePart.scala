@@ -81,7 +81,7 @@ trait StaticFormAppRendererTemplatePart {
   ): String =
     """\$\{([A-Za-z0-9_.-]+)\}""".r.replaceAllIn(template, m =>
       java.util.regex.Matcher.quoteReplacement(
-        escape(
+        escape_html(
           property_value(properties, m.group(1))
             .orElse(source_json(m.group(1), properties).map(json_cell))
             .getOrElse("")
@@ -502,10 +502,10 @@ trait StaticFormAppRendererTemplatePart {
       val loginhref = attrs.get("login-href").orElse(attrs.get("href")).getOrElse("/web/textus-user-account/signin")
       val action =
         if (login)
-          s"""<div class="mt-2"><a class="btn btn-sm btn-outline-${escape(variant)}" href="${escape(loginhref)}">Log in</a></div>"""
+          s"""<div class="mt-2"><a class="btn btn-sm btn-outline-${escape_html(variant)}" href="${escape_html(loginhref)}">Log in</a></div>"""
         else
           ""
-      s"""<div class="alert alert-${escape(variant)} textus-capability-message" role="status" data-textus-widget="textus:capability-message" data-textus-capability-message="denied" data-textus-capability-required="${escape(capability)}" data-textus-capability-policy="${escape(policy)}">${inner}${action}</div>"""
+      s"""<div class="alert alert-${escape_html(variant)} textus-capability-message" role="status" data-textus-widget="textus:capability-message" data-textus-capability-message="denied" data-textus-capability-required="${escape_html(capability)}" data-textus-capability-policy="${escape_html(policy)}">${inner}${action}</div>"""
     }
   }
 
@@ -683,7 +683,7 @@ trait StaticFormAppRendererTemplatePart {
       property_value(properties, key).filter(_.nonEmpty).map(key -> _)
     }.filterNot { case (key, _) => standardKeys.contains(key) }
     (standard ++ explicit).map { case (key, value) =>
-      s"""<input type="hidden" name="${escape(key)}" value="${escape(value)}">"""
+      s"""<input type="hidden" name="${escape_html(key)}" value="${escape_html(value)}">"""
     }.mkString("\n")
   }
 
@@ -697,7 +697,7 @@ trait StaticFormAppRendererTemplatePart {
     val status = property_non_empty(properties, "result.status").getOrElse("")
     val ok = property_non_empty(properties, "result.ok").getOrElse("")
     val subtitlehtml = subtitle.filter(_.nonEmpty).map { x =>
-      s"""<p class="text-secondary mb-0">${escape(x)}</p>"""
+      s"""<p class="text-secondary mb-0">${escape_html(x)}</p>"""
     }.getOrElse("")
     val badge =
       if (status.isEmpty)
@@ -707,9 +707,9 @@ trait StaticFormAppRendererTemplatePart {
           if (ok == "true") "success"
           else if (ok == "false") "danger"
           else "secondary"
-        s"""<span class="badge text-bg-${escape(variant)}">HTTP ${escape(status)}</span>"""
+        s"""<span class="badge text-bg-${escape_html(variant)}">HTTP ${escape_html(status)}</span>"""
       }
-    s"""<section class="card textus-operation-panel"><div class="card-body"><div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3"><div><h3 class="h5 mb-1">${escape(title)}</h3>${subtitlehtml}</div>${badge}</div>${inner}</div></section>"""
+    s"""<section class="card textus-operation-panel"><div class="card-body"><div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3"><div><h3 class="h5 mb-1">${escape_html(title)}</h3>${subtitlehtml}</div>${badge}</div>${inner}</div></section>"""
   }
 
   protected def render_field_list(
@@ -738,31 +738,31 @@ trait StaticFormAppRendererTemplatePart {
           if (requiredness.isEmpty)
             ""
           else
-            s"""<span class="badge text-bg-light border">${escape(requiredness)}</span>"""
+            s"""<span class="badge text-bg-light border">${escape_html(requiredness)}</span>"""
         val candidatehtml =
           if (candidates == 0)
             ""
           else
             s"""<span class="badge text-bg-info">${candidates} candidates</span>"""
-        val statehtml = fieldstate.fold("")(x => s"""<span class="badge text-bg-secondary">${escape(x)}</span>""")
+        val statehtml = fieldstate.fold("")(x => s"""<span class="badge text-bg-secondary">${escape_html(x)}</span>""")
         val eventhtml =
           if (eventcount == 0)
             ""
           else {
-            val summary = eventsummary.filter(_.nonEmpty).map(x => s" ${escape(x)}").getOrElse("")
+            val summary = eventsummary.filter(_.nonEmpty).map(x => s" ${escape_html(x)}").getOrElse("")
             s"""<p class="small text-secondary mb-0">Event:${summary}</p>"""
           }
         val descriptionhtml =
           if (description.isEmpty)
             ""
           else
-            s"""<p class="text-secondary mb-1">${escape(description)}</p>"""
+            s"""<p class="text-secondary mb-1">${escape_html(description)}</p>"""
         val hinthtml =
           if (hint.isEmpty)
             ""
           else
-            s"""<p class="small text-secondary mb-0">${escape(hint)}</p>"""
-        s"""<article class="textus-field-list-item border rounded p-3"><div class="d-flex flex-wrap justify-content-between gap-2"><div><h4 class="h6 mb-1">${escape(label)}</h4><p class="small text-secondary mb-2">${escape(path)}</p></div><div class="d-flex flex-wrap gap-1">${requiredhtml}${candidatehtml}${statehtml}</div></div>${descriptionhtml}<p class="mb-1"><strong>${escape(value)}</strong></p>${hinthtml}${eventhtml}</article>"""
+            s"""<p class="small text-secondary mb-0">${escape_html(hint)}</p>"""
+        s"""<article class="textus-field-list-item border rounded p-3"><div class="d-flex flex-wrap justify-content-between gap-2"><div><h4 class="h6 mb-1">${escape_html(label)}</h4><p class="small text-secondary mb-2">${escape_html(path)}</p></div><div class="d-flex flex-wrap gap-1">${requiredhtml}${candidatehtml}${statehtml}</div></div>${descriptionhtml}<p class="mb-1"><strong>${escape_html(value)}</strong></p>${hinthtml}${eventhtml}</article>"""
       }
       s"""<div class="textus-field-list d-grid gap-2">${items.mkString("\n")}</div>"""
     }
@@ -799,8 +799,8 @@ trait StaticFormAppRendererTemplatePart {
           if (evidence.isEmpty)
             ""
           else
-            s"""<p class="small text-secondary mb-0">${escape(evidence)}</p>"""
-        s"""<article class="textus-candidate-list-item border rounded p-3"><div class="d-flex flex-wrap justify-content-between gap-2"><div><h4 class="h6 mb-1">${escape(label)}</h4><p class="small text-secondary mb-2">${escape(meta)}</p></div>${selectedhtml}</div>${evidencehtml}</article>"""
+            s"""<p class="small text-secondary mb-0">${escape_html(evidence)}</p>"""
+        s"""<article class="textus-candidate-list-item border rounded p-3"><div class="d-flex flex-wrap justify-content-between gap-2"><div><h4 class="h6 mb-1">${escape_html(label)}</h4><p class="small text-secondary mb-2">${escape_html(meta)}</p></div>${selectedhtml}</div>${evidencehtml}</article>"""
       }
       s"""<div class="textus-candidate-list d-grid gap-2">${items.mkString("\n")}</div>"""
     }
@@ -829,9 +829,9 @@ trait StaticFormAppRendererTemplatePart {
       "provenance_count" -> "Provenance"
     ).map { case (key, label) =>
       val value = counts.get(key).orElse(counts.get(key.stripSuffix("_count") + "s")).map(json_cell).getOrElse("0")
-      s"""<div class="col"><article class="border rounded p-3 h-100"><p class="text-secondary mb-1">${escape(label)}</p><strong class="h4 mb-0">${escape(value)}</strong></article></div>"""
+      s"""<div class="col"><article class="border rounded p-3 h-100"><p class="text-secondary mb-1">${escape_html(label)}</p><strong class="h4 mb-0">${escape_html(value)}</strong></article></div>"""
     }.mkString("\n")
-    s"""<section class="textus-knowledge-summary"><div class="d-flex flex-wrap justify-content-between align-items-center mb-2"><h3 class="h6 mb-0">KnowledgeSpace</h3><span class="badge text-bg-light border">${escape(state)}</span></div><div class="row row-cols-2 row-cols-md-3 g-2">${rows}</div></section>"""
+    s"""<section class="textus-knowledge-summary"><div class="d-flex flex-wrap justify-content-between align-items-center mb-2"><h3 class="h6 mb-0">KnowledgeSpace</h3><span class="badge text-bg-light border">${escape_html(state)}</span></div><div class="row row-cols-2 row-cols-md-3 g-2">${rows}</div></section>"""
   }
 
   protected def json_string(
@@ -856,7 +856,7 @@ trait StaticFormAppRendererTemplatePart {
     val action = resolve_action(attrs, properties)
     action.map {
       case ActionWidgetValue(href, label, css, method) if method.equalsIgnoreCase("GET") =>
-        s"""<a class="${escape(css)}" href="${escape(href)}">${escape(label)}</a>"""
+        s"""<a class="${escape_html(css)}" href="${escape_html(href)}">${escape_html(label)}</a>"""
       case ActionWidgetValue(href, label, css, method) =>
         action_form_html(method, href, css, label, render_hidden_context(Map.empty, properties))
     }.getOrElse("")
@@ -908,7 +908,7 @@ trait StaticFormAppRendererTemplatePart {
       ""
     else {
       val css = attrs.getOrElse("class", "d-flex flex-wrap gap-2 mt-3 textus-action-group")
-      s"""<div class="${escape(css)}">${buttons.mkString}</div>"""
+      s"""<div class="${escape_html(css)}">${buttons.mkString}</div>"""
     }
   }
 
@@ -939,7 +939,7 @@ trait StaticFormAppRendererTemplatePart {
             ""
         val confirm = action_html(ActionWidgetValue(href, confirmLabel, css, method), context)
         val fallback = confirm
-        s"""<span class="textus-confirm-action"><button type="button" class="${escape(css)}" data-bs-toggle="modal" data-bs-target="#${escape(modalId)}">${escape(label)}</button></span><div class="modal fade" id="${escape(modalId)}" tabindex="-1" aria-labelledby="${escape(modalId)}-label" aria-hidden="true"><div class="modal-dialog"><div class="modal-content"><div class="modal-header border-${escape(variant)}"><h2 class="modal-title h5" id="${escape(modalId)}-label">${escape(title)}</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="${escape(cancelLabel)}"></button></div><div class="modal-body">${escape(message)}</div><div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">${escape(cancelLabel)}</button>${confirm}</div></div></div></div><noscript>${fallback}</noscript>"""
+        s"""<span class="textus-confirm-action"><button type="button" class="${escape_html(css)}" data-bs-toggle="modal" data-bs-target="#${escape_html(modalId)}">${escape_html(label)}</button></span><div class="modal fade" id="${escape_html(modalId)}" tabindex="-1" aria-labelledby="${escape_html(modalId)}-label" aria-hidden="true"><div class="modal-dialog"><div class="modal-content"><div class="modal-header border-${escape_html(variant)}"><h2 class="modal-title h5" id="${escape_html(modalId)}-label">${escape_html(title)}</h2><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="${escape_html(cancelLabel)}"></button></div><div class="modal-body">${escape_html(message)}</div><div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">${escape_html(cancelLabel)}</button>${confirm}</div></div></div></div><noscript>${fallback}</noscript>"""
     }.getOrElse("")
   }
 
@@ -968,7 +968,7 @@ trait StaticFormAppRendererTemplatePart {
   ): String =
     action match {
       case ActionWidgetValue(href, label, css, method) if method.equalsIgnoreCase("GET") =>
-        s"""<a class="${escape(css)}" href="${escape(href)}">${escape(label)}</a>"""
+        s"""<a class="${escape_html(css)}" href="${escape_html(href)}">${escape_html(label)}</a>"""
       case ActionWidgetValue(href, label, css, method) =>
         action_form_html(method, href, css, label, hiddenContext)
     }
@@ -1019,7 +1019,7 @@ trait StaticFormAppRendererTemplatePart {
         ""
       else
         s"${hiddenContext}\n"
-    s"""<form method="${escape(method.toLowerCase(java.util.Locale.ROOT))}" action="${escape(href)}" class="d-inline">${inputs}<button type="submit" class="${escape(css)}">${escape(label)}</button></form>"""
+    s"""<form method="${escape_html(method.toLowerCase(java.util.Locale.ROOT))}" action="${escape_html(href)}" class="d-inline">${inputs}<button type="submit" class="${escape_html(css)}">${escape_html(label)}</button></form>"""
   }
 
   protected def widget_bool(
@@ -1047,7 +1047,7 @@ trait StaticFormAppRendererTemplatePart {
   ): String =
     property_value(properties, hrefPath).filter(_.nonEmpty) match {
       case Some(href) =>
-        s"""<p><a class="btn btn-outline-primary" href="${escape(href)}">${escape(label)}</a></p>"""
+        s"""<p><a class="btn btn-outline-primary" href="${escape_html(href)}">${escape_html(label)}</a></p>"""
       case None =>
         ""
     }
@@ -1057,7 +1057,7 @@ trait StaticFormAppRendererTemplatePart {
     properties: FormPageProperties
   ): String = {
     val value = source_text(source, properties).getOrElse("")
-    s"""<pre class="mt-3 p-3 bg-light border rounded">${escape(value)}</pre>"""
+    s"""<pre class="mt-3 p-3 bg-light border rounded">${escape_html(value)}</pre>"""
   }
 
   protected def render_table(
@@ -1098,11 +1098,11 @@ trait StaticFormAppRendererTemplatePart {
       val label = attrs.getOrElse("download-label", "Download")
       val links = formats.map { format =>
         val href = table_download_href(properties, source, format, name)
-        s"""<li><a class="dropdown-item" href="${escape(href)}">${escape(format.toUpperCase(java.util.Locale.ROOT))}</a></li>"""
+        s"""<li><a class="dropdown-item" href="${escape_html(href)}">${escape_html(format.toUpperCase(java.util.Locale.ROOT))}</a></li>"""
       }.mkString
       s"""<div class="d-flex justify-content-end mb-2 textus-table-download">
          |  <div class="dropdown">
-         |    <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">${escape(label)}</button>
+         |    <button class="btn btn-sm btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">${escape_html(label)}</button>
          |    <ul class="dropdown-menu dropdown-menu-end">${links}</ul>
          |  </div>
          |</div>""".stripMargin
@@ -1169,15 +1169,15 @@ trait StaticFormAppRendererTemplatePart {
     val title = attr_value(attrs, "title", properties)
     val subtitle = attr_value(attrs, "subtitle", properties)
     val footer = attr_value(attrs, "footer", properties)
-    val extraClass = attrs.get("class").map(x => s" ${escape(x)}").getOrElse("")
+    val extraClass = attrs.get("class").map(x => s" ${escape_html(x)}").getOrElse("")
     val titlehtml = title.filter(_.nonEmpty).map { x =>
-      s"""<h3 class="h5 card-title">${escape(x)}</h3>"""
+      s"""<h3 class="h5 card-title">${escape_html(x)}</h3>"""
     }.getOrElse("")
     val subtitlehtml = subtitle.filter(_.nonEmpty).map { x =>
-      s"""<p class="card-subtitle text-secondary mb-2">${escape(x)}</p>"""
+      s"""<p class="card-subtitle text-secondary mb-2">${escape_html(x)}</p>"""
     }.getOrElse("")
     val footerhtml = footer.filter(_.nonEmpty).map { x =>
-      s"""<div class="card-footer text-secondary">${escape(x)}</div>"""
+      s"""<div class="card-footer text-secondary">${escape_html(x)}</div>"""
     }.getOrElse("")
     s"""<article class="card textus-card${extraClass}"><div class="card-body">${titlehtml}${subtitlehtml}${inner}</div>${footerhtml}</article>"""
   }
@@ -1300,7 +1300,7 @@ trait StaticFormAppRendererTemplatePart {
   ): String = {
     val colspan = attrs.getOrElse("colspan", "1")
     val empty = attrs.getOrElse("empty", "No rows")
-    s"""<tr data-textus-widget="textus:editable-line-list" data-textus-empty-state="true" data-textus-empty="true"><td colspan="${escape(colspan)}" class="text-secondary">${escape(empty)}</td></tr>"""
+    s"""<tr data-textus-widget="textus:editable-line-list" data-textus-empty-state="true" data-textus-empty="true"><td colspan="${escape_html(colspan)}" class="text-secondary">${escape_html(empty)}</td></tr>"""
   }
 
   protected def editable_line_list_template_html(
@@ -1313,11 +1313,11 @@ trait StaticFormAppRendererTemplatePart {
       name,
       "__new_index__"
     )
-    val replacement = s"""<tr hidden data-textus-template="${escape(name)}" data-textus-action="add-row""""
+    val replacement = s"""<tr hidden data-textus-template="${escape_html(name)}" data-textus-action="add-row""""
     val template = row.replaceFirst("<tr\\b", java.util.regex.Matcher.quoteReplacement(replacement))
     val colspan = attrs.getOrElse("colspan", "1")
     val label = attrs.getOrElse("add-label", "Add row")
-    val button = s"""<tr data-textus-add-row-controls="${escape(name)}"><td colspan="${escape(colspan)}"><button type="button" class="btn btn-sm btn-outline-primary" data-textus-add-row="${escape(name)}">${escape(label)}</button></td></tr>"""
+    val button = s"""<tr data-textus-add-row-controls="${escape_html(name)}"><td colspan="${escape_html(colspan)}"><button type="button" class="btn btn-sm btn-outline-primary" data-textus-add-row="${escape_html(name)}">${escape_html(label)}</button></td></tr>"""
     s"${template}\n${button}"
   }
 
@@ -1345,7 +1345,7 @@ trait StaticFormAppRendererTemplatePart {
     name: String,
     key: String
   ): String = {
-    val attrs = s""" data-textus-widget="textus:editable-line-list" data-textus-list="${escape(name)}" data-textus-row="${escape(key)}""""
+    val attrs = s""" data-textus-widget="textus:editable-line-list" data-textus-list="${escape_html(name)}" data-textus-row="${escape_html(key)}""""
     if (html.trim.startsWith("<tr"))
       html.replaceFirst("<tr\\b", java.util.regex.Matcher.quoteReplacement(s"<tr$attrs"))
     else
@@ -1372,7 +1372,7 @@ trait StaticFormAppRendererTemplatePart {
     val label = option.get("label").map(json_cell).filter(_.nonEmpty).getOrElse(value)
     val selected = option.get("selected").flatMap(_.asBoolean).getOrElse(false)
     val selectedattr = if (selected) """ selected""" else ""
-    s"""<option value="${escape(value)}"$selectedattr>${escape(label)}</option>"""
+    s"""<option value="${escape_html(value)}"$selectedattr>${escape_html(label)}</option>"""
   }
 
   protected def editable_line_list_interpolate(
@@ -1383,7 +1383,7 @@ trait StaticFormAppRendererTemplatePart {
       if (row.get(m.group(1)).flatMap(_.asBoolean).getOrElse(false)) " checked" else ""
     )
     """\$\{row\.([A-Za-z0-9_.-]+)\}""".r.replaceAllIn(checked, m =>
-      java.util.regex.Matcher.quoteReplacement(escape(row.get(m.group(1)).map(json_cell).getOrElse("")))
+      java.util.regex.Matcher.quoteReplacement(escape_html(row.get(m.group(1)).map(json_cell).getOrElse("")))
     )
   }
 
@@ -1402,11 +1402,11 @@ trait StaticFormAppRendererTemplatePart {
     val excluded = (titlefield.toSet ++ subtitlefield.toSet ++ badgefield.toSet)
     val details = fields.filterNot(column => excluded.contains(column.name)).map { column =>
       val value = obj.get(column.name).map(json_cell).getOrElse("")
-      s"""<dt class="col-sm-3">${escape(column.label)}</dt><dd class="col-sm-9">${escape(value)}</dd>"""
+      s"""<dt class="col-sm-3">${escape_html(column.label)}</dt><dd class="col-sm-9">${escape_html(value)}</dd>"""
     }.mkString
-    val subtitlehtml = subtitle.map(x => s"""<p class="text-secondary mb-1">${escape(x)}</p>""").getOrElse("")
+    val subtitlehtml = subtitle.map(x => s"""<p class="text-secondary mb-1">${escape_html(x)}</p>""").getOrElse("")
     val badgehtml = badge.map { x =>
-      s"""<span class="badge text-bg-${escape(status_variant(x))}">${escape(x)}</span>"""
+      s"""<span class="badge text-bg-${escape_html(status_variant(x))}">${escape_html(x)}</span>"""
     }.getOrElse("")
     val detailhtml =
       if (details.isEmpty)
@@ -1416,9 +1416,9 @@ trait StaticFormAppRendererTemplatePart {
     val actionhtml = record_action_html(obj, attrs)
     val href = attrs.get("detail-href").flatMap(record_href(_, obj, attrs))
     val rowhref = href.filter(_ => widget_bool(attrs, "click-row", default = false)).
-      map(x => s""" data-textus-row-href="${escape(x)}" tabindex="0" role="link"""").
+      map(x => s""" data-textus-row-href="${escape_html(x)}" tabindex="0" role="link"""").
       getOrElse("")
-    s"""<li class="list-group-item textus-line-list-item"$rowhref><div class="d-flex align-items-start justify-content-between gap-3"><div><strong>${escape(title)}</strong>${subtitlehtml}</div>${badgehtml}</div>${detailhtml}${actionhtml}</li>"""
+    s"""<li class="list-group-item textus-line-list-item"$rowhref><div class="d-flex align-items-start justify-content-between gap-3"><div><strong>${escape_html(title)}</strong>${subtitlehtml}</div>${badgehtml}</div>${detailhtml}${actionhtml}</li>"""
   }
 
   protected def card_list_row_class(
@@ -1460,11 +1460,11 @@ trait StaticFormAppRendererTemplatePart {
     val subtitle = subtitleField.flatMap(obj.get).map(json_cell).filter(_.nonEmpty)
     val rows = fields.map { column =>
       val value = obj.get(column.name).map(json_cell).getOrElse("")
-      s"""<dt class="col-sm-4">${escape(column.label)}</dt><dd class="col-sm-8">${escape(value)}</dd>"""
+      s"""<dt class="col-sm-4">${escape_html(column.label)}</dt><dd class="col-sm-8">${escape_html(value)}</dd>"""
     }.mkString
-    val subtitlehtml = subtitle.map(x => s"""<p class="card-subtitle text-secondary mb-2">${escape(x)}</p>""").getOrElse("")
+    val subtitlehtml = subtitle.map(x => s"""<p class="card-subtitle text-secondary mb-2">${escape_html(x)}</p>""").getOrElse("")
     val actionhtml = record_action_html(obj, attrs)
-    s"""<article class="card h-100 textus-record-card"><div class="card-body"><h3 class="h5 card-title">${escape(title)}</h3>${subtitlehtml}<dl class="row mb-0">${rows}</dl>${actionhtml}</div></article>"""
+    s"""<article class="card h-100 textus-record-card"><div class="card-body"><h3 class="h5 card-title">${escape_html(title)}</h3>${subtitlehtml}<dl class="row mb-0">${rows}</dl>${actionhtml}</div></article>"""
   }
 
   protected def record_action_html(
@@ -1473,7 +1473,7 @@ trait StaticFormAppRendererTemplatePart {
   ): String =
     attrs.get("detail-href").flatMap(record_href(_, obj, attrs)).map { href =>
       val label = attrs.getOrElse("detail-label", "Open detail")
-      s"""<div class="mt-3"><a class="btn btn-sm btn-outline-primary" href="${escape(href)}">${escape(label)}</a></div>"""
+      s"""<div class="mt-3"><a class="btn btn-sm btn-outline-primary" href="${escape_html(href)}">${escape_html(label)}</a></div>"""
     }.getOrElse("")
 
   protected def record_href(
@@ -1548,10 +1548,10 @@ trait StaticFormAppRendererTemplatePart {
     widget: Option[String] = None
   ): String = {
     val actionhtml = action.map { case (label, href) =>
-      s"""<div class="mt-2"><a class="btn btn-sm btn-primary" href="${escape(href)}">${escape(label)}</a></div>"""
+      s"""<div class="mt-2"><a class="btn btn-sm btn-primary" href="${escape_html(href)}">${escape_html(label)}</a></div>"""
     }.getOrElse("")
-    val widgetattr = widget.map(x => s""" data-textus-widget="${escape(x)}"""").getOrElse("")
-    s"""<div class="alert alert-secondary textus-empty-state" role="status"${widgetattr} data-textus-empty-state="true">${escape(message)}${actionhtml}</div>"""
+    val widgetattr = widget.map(x => s""" data-textus-widget="${escape_html(x)}"""").getOrElse("")
+    s"""<div class="alert alert-secondary textus-empty-state" role="status"${widgetattr} data-textus-empty-state="true">${escape_html(message)}${actionhtml}</div>"""
   }
 
   protected def render_summary_card(
@@ -1565,9 +1565,9 @@ trait StaticFormAppRendererTemplatePart {
     val subtitle = attr_value(attrs, "subtitle", properties)
     val variant = bootstrap_variant(attrs.getOrElse("variant", "primary"))
     val subtitlehtml = subtitle.filter(_.nonEmpty).map { x =>
-      s"""<p class="text-secondary mb-0">${escape(x)}</p>"""
+      s"""<p class="text-secondary mb-0">${escape_html(x)}</p>"""
     }.getOrElse("")
-    s"""<article class="card h-100 textus-summary-card border-${escape(variant)}" data-textus-widget="textus:summary-card"><div class="card-body"><p class="text-secondary mb-1">${escape(title)}</p><strong class="display-6 text-${escape(variant)}">${escape(value)}</strong>${subtitlehtml}</div></article>"""
+    s"""<article class="card h-100 textus-summary-card border-${escape_html(variant)}" data-textus-widget="textus:summary-card"><div class="card-body"><p class="text-secondary mb-1">${escape_html(title)}</p><strong class="display-6 text-${escape_html(variant)}">${escape_html(value)}</strong>${subtitlehtml}</div></article>"""
   }
 
   protected def render_action_card(
@@ -1580,10 +1580,10 @@ trait StaticFormAppRendererTemplatePart {
         val description = attr_value(attrs, "description", properties)
           .orElse(attr_value(attrs, "subtitle", properties))
         val body = description.filter(_.nonEmpty).map { x =>
-          s"""<p class="card-text text-secondary">${escape(x)}</p>"""
+          s"""<p class="card-text text-secondary">${escape_html(x)}</p>"""
         }.getOrElse("")
         val action = action_html(ActionWidgetValue(href, label, css, method), render_hidden_context(Map.empty, properties))
-        s"""<article class="card h-100 textus-action-card"><div class="card-body"><h3 class="h5 card-title">${escape(title)}</h3>${body}<div class="mt-3">${action}</div></div></article>"""
+        s"""<article class="card h-100 textus-action-card"><div class="card-body"><h3 class="h5 card-title">${escape_html(title)}</h3>${body}<div class="mt-3">${action}</div></div></article>"""
     }.getOrElse("")
 
   protected def render_job_ticket(
@@ -1606,7 +1606,7 @@ trait StaticFormAppRendererTemplatePart {
           render_job_actions(attrs, properties)
         else
           ""
-      s"""<article class="card textus-job-ticket border-${escape(variant)} mb-3"><div class="card-body"><div class="d-flex flex-wrap align-items-start justify-content-between gap-2"><div><h3 class="h5 card-title mb-1">${escape(title)}</h3><p class="text-secondary mb-2">${escape(message)}</p></div><span class="badge text-bg-${escape(variant)}">${escape(status)}</span></div><dl class="row mb-3"><dt class="col-sm-3">Job ID</dt><dd class="col-sm-9"><code>${escape(jobid)}</code></dd></dl>${actions}</div></article>"""
+      s"""<article class="card textus-job-ticket border-${escape_html(variant)} mb-3"><div class="card-body"><div class="d-flex flex-wrap align-items-start justify-content-between gap-2"><div><h3 class="h5 card-title mb-1">${escape_html(title)}</h3><p class="text-secondary mb-2">${escape_html(message)}</p></div><span class="badge text-bg-${escape_html(variant)}">${escape_html(status)}</span></div><dl class="row mb-3"><dt class="col-sm-3">Job ID</dt><dd class="col-sm-9"><code>${escape_html(jobid)}</code></dd></dl>${actions}</div></article>"""
     }
   }
 
@@ -1632,10 +1632,10 @@ trait StaticFormAppRendererTemplatePart {
       val systemhref = s"/web/system/jobs/${escape_path_segment(jobid)}"
       val adminhref = s"/web/system/admin/jobs/${escape_path_segment(jobid)}"
       val applinks = Vector(
-        Option.when(apphref.nonEmpty)(s"""<a class="btn btn-outline-primary btn-sm" href="${escape(apphref)}">Open job result</a>"""),
-        Option.when(appjobshref.nonEmpty)(s"""<a class="btn btn-outline-secondary btn-sm" href="${escape(appjobshref)}">My jobs</a>""")
+        Option.when(apphref.nonEmpty)(s"""<a class="btn btn-outline-primary btn-sm" href="${escape_html(apphref)}">Open job result</a>"""),
+        Option.when(appjobshref.nonEmpty)(s"""<a class="btn btn-outline-secondary btn-sm" href="${escape_html(appjobshref)}">My jobs</a>""")
       ).flatten.mkString
-      s"""<section class="textus-job-panel border rounded p-3 mb-3 bg-light"><div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3"><div><h3 class="h5 mb-1">${escape(title)}</h3><p class="text-secondary mb-0">${escape(description)}</p></div><div class="d-flex flex-wrap gap-2">${applinks}<a class="btn btn-outline-secondary btn-sm" href="${escape(systemhref)}">System job page</a><a class="btn btn-outline-secondary btn-sm" href="${escape(adminhref)}">Debug detail</a></div></div>${ticket}${actions}</section>"""
+      s"""<section class="textus-job-panel border rounded p-3 mb-3 bg-light"><div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3"><div><h3 class="h5 mb-1">${escape_html(title)}</h3><p class="text-secondary mb-0">${escape_html(description)}</p></div><div class="d-flex flex-wrap gap-2">${applinks}<a class="btn btn-outline-secondary btn-sm" href="${escape_html(systemhref)}">System job page</a><a class="btn btn-outline-secondary btn-sm" href="${escape_html(adminhref)}">Debug detail</a></div></div>${ticket}${actions}</section>"""
     }
   }
 
@@ -1689,8 +1689,8 @@ trait StaticFormAppRendererTemplatePart {
       .orElse(property_non_empty(properties, "result.message"))
       .getOrElse("")
     if (title.exists(_.nonEmpty) || message.nonEmpty) {
-      val titlehtml = title.filter(_.nonEmpty).map(x => s"""<p class="alert-heading fw-semibold mb-1">${escape(x)}</p>""").getOrElse("")
-      s"""<div class="alert alert-${escape(variant)} textus-alert" role="alert" data-textus-widget="textus:alert">${titlehtml}${escape(message)}</div>"""
+      val titlehtml = title.filter(_.nonEmpty).map(x => s"""<p class="alert-heading fw-semibold mb-1">${escape_html(x)}</p>""").getOrElse("")
+      s"""<div class="alert alert-${escape_html(variant)} textus-alert" role="alert" data-textus-widget="textus:alert">${titlehtml}${escape_html(message)}</div>"""
     } else {
       ""
     }
@@ -1745,7 +1745,7 @@ trait StaticFormAppRendererTemplatePart {
     else {
       val variant = attrs.get("variant").map(bootstrap_variant).getOrElse(status_variant(value))
       val label = attrs.get("label").map(resolve_attr_value(_, properties)).filter(_.nonEmpty).getOrElse(value)
-      s"""<span class="badge text-bg-${escape(variant)} textus-status-badge" data-textus-widget="textus:status-badge">${escape(label)}</span>"""
+      s"""<span class="badge text-bg-${escape_html(variant)} textus-status-badge" data-textus-widget="textus:status-badge">${escape_html(label)}</span>"""
     }
   }
 
@@ -1886,7 +1886,7 @@ trait StaticFormAppRendererTemplatePart {
           s"list-group-item list-group-item-action ${item.css}"
         else
           item.css
-      s"""<a class="${escape(css)}" href="${escape(item.href)}">${escape(item.label)}</a>"""
+      s"""<a class="${escape_html(css)}" href="${escape_html(item.href)}">${escape_html(item.label)}</a>"""
     } else {
       val css =
         if (listStyle)
@@ -1926,7 +1926,7 @@ trait StaticFormAppRendererTemplatePart {
       val fields = columns.getOrElse(obj.keys.toVector.map(name => TableColumn(name, name)))
       val rows = fields.flatMap { column =>
         obj(column.name).map { json =>
-          s"""<dt class="col-sm-4">${escape(column.label)}</dt><dd class="col-sm-8">${escape(json_cell(json))}</dd>"""
+          s"""<dt class="col-sm-4">${escape_html(column.label)}</dt><dd class="col-sm-8">${escape_html(json_cell(json))}</dd>"""
         }
       }.mkString
       if (rows.isEmpty)
@@ -1951,7 +1951,7 @@ trait StaticFormAppRendererTemplatePart {
     if (html.isEmpty)
       ""
     else
-      s"""<div class="${escape(css)}">${html}</div>"""
+      s"""<div class="${escape_html(css)}">${html}</div>"""
   }
 
   protected def render_error_panel(
@@ -2128,22 +2128,22 @@ trait StaticFormAppRendererTemplatePart {
     } else {
       val headers = columns.getOrElse(objects.flatMap(_.keys).distinct.map(name => TableColumn(name, name)))
       val actionHeader = attrs.get("detail-href").map(_ => "<th>Actions</th>").getOrElse("")
-      val head = headers.map(h => s"<th>${escape(h.label)}</th>").mkString + actionHeader
+      val head = headers.map(h => s"<th>${escape_html(h.label)}</th>").mkString + actionHeader
       val body = objects.map { obj =>
         val cells = headers.map { h =>
           val value = obj(h.name).map(json_cell).getOrElse("")
-          s"<td>${escape(value)}</td>"
+          s"<td>${escape_html(value)}</td>"
         }.mkString
         val detailhref = attrs.get("detail-href").flatMap(record_href(_, obj.toMap, attrs))
         val rowattrs = if (widget_bool(attrs, "row-link", default = false))
           detailhref.map(href =>
-            s""" class="textus-clickable-row" data-textus-row-href="${escape(href)}" tabindex="0" role="link""""
+            s""" class="textus-clickable-row" data-textus-row-href="${escape_html(href)}" tabindex="0" role="link""""
           ).getOrElse("")
         else
           ""
         val actioncell = detailhref.map { href =>
           val label = attrs.getOrElse("detail-label", "Open detail")
-          s"""<td><a class="btn btn-sm btn-outline-primary" href="${escape(href)}">${escape(label)}</a></td>"""
+          s"""<td><a class="btn btn-sm btn-outline-primary" href="${escape_html(href)}">${escape_html(label)}</a></td>"""
         }.getOrElse(attrs.get("detail-href").map(_ => "<td></td>").getOrElse(""))
         s"<tr${rowattrs}>${cells}${actioncell}</tr>"
       }.mkString("\n")
@@ -2172,15 +2172,15 @@ trait StaticFormAppRendererTemplatePart {
     val pages = last.map(l => (1 to math.min(l, 5)).toVector).getOrElse(Vector.empty)
     val pageItems = pages.map { p =>
       val active = if (p == page) " active" else ""
-      s"""<li class="page-item${active}"><a class="page-link" href="${escape(paging_href(href, p, pageSize))}">${p}</a></li>"""
+      s"""<li class="page-item${active}"><a class="page-link" href="${escape_html(paging_href(href, p, pageSize))}">${p}</a></li>"""
     }.mkString
     val current =
       if (last.isDefined) ""
       else s"""<li class="page-item active"><span class="page-link">Page ${page}</span></li>"""
     s"""<nav aria-label="Result pages"><ul class="pagination">
-       |<li class="page-item${if (prevDisabled) " disabled" else ""}"><a class="page-link" href="${escape(paging_href(href, prev, pageSize))}">Previous</a></li>
+       |<li class="page-item${if (prevDisabled) " disabled" else ""}"><a class="page-link" href="${escape_html(paging_href(href, prev, pageSize))}">Previous</a></li>
        |${pageItems}${current}
-       |<li class="page-item${if (nextDisabled) " disabled" else ""}"><a class="page-link" href="${escape(paging_href(href, next, pageSize))}">Next</a></li>
+       |<li class="page-item${if (nextDisabled) " disabled" else ""}"><a class="page-link" href="${escape_html(paging_href(href, next, pageSize))}">Next</a></li>
        |</ul></nav>""".stripMargin
   }
 
@@ -2248,7 +2248,7 @@ trait StaticFormAppRendererTemplatePart {
     val manualPath =
       if (scope == "component") s"/man/${NamingConventions.toNormalizedSegment(name)}"
       else "/man/system"
-    s"""{"scope":"${json(scope)}","name":"${json(name)}","version":${version.map(v => "\"" + json(v) + "\"").getOrElse("null")},"observedAt":"${java.time.Instant.now.toString}","status":"UP","cncf":{"version":"${json(CncfVersion.current)}"},"subsystem":{"name":"${json(subsystemName)}","version":${subsystemVersion.map(v => "\"" + json(v) + "\"").getOrElse("null")}},"componentCount":${components.size},"serviceCount":${serviceCount},"operationCount":${operationCount},"actions":{"actionCalls":${snapshot_json(actionCalls, includeRecent = false)},"jobs":${jobs_json(running, queued, completed, failed)}},"dsl":{"chokepoints":${snapshot_json(dslChokepoints, includeRecent = false)},"validation":${snapshot_json(validation, includeRecent = false)},"validationDiagnostics":${string_long_map_json(validationDiagnostics)},"operationRequestValidation":${snapshot_json(operationRequestValidation, includeRecent = false)},"operationRequestValidationDiagnostics":${string_long_map_json(operationRequestValidationDiagnostics)}},"authorization":{"decisions":${snapshot_json(authorizationDecisions, includeRecent = false)},"diagnostics":${string_long_map_json(authorizationDiagnostics)}},"blob":{"operations":${snapshot_json(blobOperations, includeRecent = false)},"diagnostics":${string_long_map_json(blobDiagnostics)}},"assembly":{"warnings":{"count":${assemblyWarningCount}}},"html":{"requests":${snapshot_json(htmlRequests, includeRecent = true, Some(avgMillis))}},"links":{"admin":"${json(adminPath)}","performance":"/web/system/performance","manual":"${json(manualPath)}","console":"/web/console","assemblyWarnings":"/web/system/admin/assembly/warnings"},"components":${componentJson}}"""
+    s"""{"scope":"${escape_json_string(scope)}","name":"${escape_json_string(name)}","version":${version.map(v => "\"" + escape_json_string(v) + "\"").getOrElse("null")},"observedAt":"${java.time.Instant.now.toString}","status":"UP","cncf":{"version":"${escape_json_string(CncfVersion.current)}"},"subsystem":{"name":"${escape_json_string(subsystemName)}","version":${subsystemVersion.map(v => "\"" + escape_json_string(v) + "\"").getOrElse("null")}},"componentCount":${components.size},"serviceCount":${serviceCount},"operationCount":${operationCount},"actions":{"actionCalls":${snapshot_json(actionCalls, includeRecent = false)},"jobs":${jobs_json(running, queued, completed, failed)}},"dsl":{"chokepoints":${snapshot_json(dslChokepoints, includeRecent = false)},"validation":${snapshot_json(validation, includeRecent = false)},"validationDiagnostics":${string_long_map_json(validationDiagnostics)},"operationRequestValidation":${snapshot_json(operationRequestValidation, includeRecent = false)},"operationRequestValidationDiagnostics":${string_long_map_json(operationRequestValidationDiagnostics)}},"authorization":{"decisions":${snapshot_json(authorizationDecisions, includeRecent = false)},"diagnostics":${string_long_map_json(authorizationDiagnostics)}},"blob":{"operations":${snapshot_json(blobOperations, includeRecent = false)},"diagnostics":${string_long_map_json(blobDiagnostics)}},"assembly":{"warnings":{"count":${assemblyWarningCount}}},"html":{"requests":${snapshot_json(htmlRequests, includeRecent = true, Some(avgMillis))}},"links":{"admin":"${escape_json_string(adminPath)}","performance":"/web/system/performance","manual":"${escape_json_string(manualPath)}","console":"/web/console","assemblyWarnings":"/web/system/admin/assembly/warnings"},"components":${componentJson}}"""
   }
 
   protected def snapshot_json(
@@ -2259,7 +2259,7 @@ trait StaticFormAppRendererTemplatePart {
     val recent =
       if (includeRecent) {
         val xs = snapshot.recent.map { x =>
-          s"""{"observedAt":${x.observedAt},"method":"${json(x.method)}","path":"${json(x.path)}","status":${x.status},"elapsedMillis":${x.elapsedMillis}}"""
+          s"""{"observedAt":${x.observedAt},"method":"${escape_json_string(x.method)}","path":"${escape_json_string(x.path)}","status":${x.status},"elapsedMillis":${x.elapsedMillis}}"""
         }.mkString("[", ",", "]")
         s""","recent":${xs}"""
       } else {
@@ -2281,7 +2281,7 @@ trait StaticFormAppRendererTemplatePart {
   protected def string_long_map_json(values: Map[String, Long]): String =
     values.toVector
       .sortBy(_._1)
-      .map { case (k, v) => s""""${json(k)}":${v}""" }
+      .map { case (k, v) => s""""${escape_json_string(k)}":${v}""" }
       .mkString("{", ",", "}")
 
 }

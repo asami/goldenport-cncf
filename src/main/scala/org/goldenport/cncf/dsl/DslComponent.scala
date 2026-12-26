@@ -40,12 +40,18 @@ abstract class DslComponent(componentName: String)
     Component.Core.create(componentName, componentId, instanceId, protocol)
   }
 
-  protected final def buildProtocol(
+  protected final def build_protocol(
     serviceName: String,
     operations: NonEmptyVector[spec.OperationDefinition]
   ): Protocol = {
     OperationDsl.buildProtocol(serviceName, operations)
   }
+
+  // Retain the existing entry point for DSL component subclasses.
+  protected final def buildProtocol(
+    serviceName: String,
+    operations: NonEmptyVector[spec.OperationDefinition]
+  ): Protocol = build_protocol(serviceName, operations)
 
   private def _build_protocol_(): Protocol = {
     val grouped = _operations.groupBy(_._1)

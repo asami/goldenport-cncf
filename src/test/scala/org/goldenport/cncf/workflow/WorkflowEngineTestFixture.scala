@@ -9,7 +9,7 @@ import org.goldenport.cncf.testutil.TestComponentFactory
  * @author  ASAMI, Tomoharu
  */
 trait WorkflowEngineTestFixture {
-  protected def withWorkflowSubsystem[A](
+  protected final def with_workflow_subsystem[A](
     name: String
   )(body: Subsystem => A): A =
     TestComponentFactory.withAdmittedEmptySubsystem(name)(body)

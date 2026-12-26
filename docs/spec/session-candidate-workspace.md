@@ -17,7 +17,7 @@ or resets a directory. The runtime owns the association and effect history.
 
 The result supplies a candidate-scoped execution context and opaque reference.
 The returned candidate and observation contexts are self-bound to their native
-Action/UnitOfWork interpreter for ordinary `ProcedureActionCall.executeProgram`
+Action/UnitOfWork interpreter for ordinary `ProcedureActionCall.execute_program`
 usage. They use the existing synchronous framework Action binding, retaining
 lifecycle facilities and sharing execution metadata with the owning context.
 The caller uses the returned context directly and must not construct an

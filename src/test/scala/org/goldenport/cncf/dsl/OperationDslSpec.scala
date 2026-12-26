@@ -27,6 +27,44 @@ final class OperationDslSpec extends AnyWordSpec with Matchers with GivenWhenThe
     }
   }
 
+  "Operation DSL hooks" should {
+    "use the configured domain and registration hook for both entry points" in {
+      Given("a DSL component implementing the canonical hooks")
+      val fixture = new CanonicalDsl
+
+      When("the component defines one operation through each name")
+      fixture.defineOperations()
+
+      Then("both calls reach the canonical hook with the configured domain")
+      fixture.registrations shouldBe Vector(
+        ("configured", "service", "current"),
+        ("configured", "service", "legacy")
+      )
+    }
+  }
+
+  private final class CanonicalDsl extends OperationDsl {
+    private val _registrations = ListBuffer.empty[(String, String, String)]
+
+    override protected def dsl_Domain: String = "configured"
+
+    override protected def register_Operation(
+      domain: String,
+      service: String,
+      op: spec.OperationDefinition
+    ): Unit = {
+      _registrations += ((domain, service, op.name))
+    }
+
+    def registrations: Vector[(String, String, String)] = _registrations.toVector
+
+    def defineOperations(): Unit = {
+      define_operation("service", "current")(_ => Consequence.success(OperationResponse.void))
+      operation("service", "legacy")(_ => Consequence.success(OperationResponse.void))
+      ()
+    }
+  }
+
   private final class RecordingDsl extends OperationDsl {
     private val _registrations = ListBuffer.empty[(String, String, String)]
 

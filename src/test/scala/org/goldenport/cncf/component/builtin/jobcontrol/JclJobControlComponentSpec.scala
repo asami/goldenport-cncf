@@ -1676,7 +1676,7 @@ final class JclJobControlComponentSpec
           record.getBoolean("success") shouldBe Some(true)
           val submittedids = _strings(record, "submitted-job-ids")
           submittedids.size shouldBe 1
-          awaitCondition {
+          await_condition {
             fixture.trace.contains("workflow.advanceOrder")
           } shouldBe true
           fixture.trace should contain ("workflow.advanceOrder")
@@ -1772,7 +1772,7 @@ final class JclJobControlComponentSpec
           record.getString("failure-hook-job-id").exists(_.nonEmpty) shouldBe true
 
           And("the failure hook runs and later jobs are not executed")
-          awaitCondition {
+          await_condition {
             fixture.trace.toVector == Vector(
               "ok:orderId=direct-1",
               "workflow.advanceOrder",

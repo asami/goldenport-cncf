@@ -209,7 +209,7 @@ final class JobControlComponentSpec extends AnyWordSpec with Matchers with JobEn
     jobid: org.goldenport.cncf.job.JobId,
     timeoutmillis: Long = 3000L
   )(using ExecutionContext): Unit = {
-    val done = awaitCondition({
+    val done = await_condition({
       service.getJobStatus(jobid) match {
         case Consequence.Success(model) if Set("Succeeded", "Failed", "Cancelled").contains(model.status.toString) =>
           true

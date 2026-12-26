@@ -133,7 +133,7 @@ final class JobManagementProtocolSpec
           JobSubmitOption(persistence = JobPersistencePolicy.Persistent)
         ).toOption.get
         given ExecutionContext = ExecutionContext.test(SecurityContext.Privilege.ApplicationContentManager)
-        awaitCondition(
+        await_condition(
           service.getJobStatus(completed).toOption.exists(_.status.toString == "Succeeded") &&
             service.getJobStatus(failed).toOption.exists(_.status.toString == "Failed"),
           timeoutMillis = 3000L
