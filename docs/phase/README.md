@@ -1,6 +1,8 @@
 # docs/phase — Engineering Work Management
 
-Information and rule evidence planned 2026-12-23: [Phase 114.2](phase-114.2.md) / [checklist](phase-114.2-checklist.md). KnowledgeHub design drafts precede implementation after [Phase 114.1](phase-114.1.md).
+Rules and inference replanned 2026-12-24: [Phase 114](phase-114.md) / [checklist](phase-114-checklist.md) now has three Stages: typed evaluation, rule definition (functions, tables, external definitions, Guideline, CML Rules) and the IdeaSpace SPI. [Phase 114.1](phase-114.1.md) and [Phase 114.2](phase-114.2.md) remain demonstrators with a wider scope. SIE manages the IdeaSpace, and the planned `textus-fact-lens` holds the FactSpace and provides FactScenes from it. Specification precedes implementation; no Session or implementation starts.
+
+Idea-based FactScene and rule evidence planned 2026-12-23: [Phase 114.2](phase-114.2.md) / [checklist](phase-114.2-checklist.md). Implementation follows [Phase 114.1](phase-114.1.md); KnowledgeHub design drafts are a reference, not a prerequisite.
 
 Component data integration foundation planned 2026-12-19: [Phase 126](phase-126.md) / [checklist](phase-126-checklist.md). Components publish Document (OLTP: reports, printing) and Data Product (OLAP/BI) projections derived from CML/SimpleObject, alongside Display; data supply moved from Phase 119. Deferred; no Session or implementation starts.
 

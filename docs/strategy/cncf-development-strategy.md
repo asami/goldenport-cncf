@@ -5452,6 +5452,25 @@ declarations, migrate ManualSpec, TimingSpec and ForkSpec, and preserve the
 ordinary test selection. CNCF delivered the bounded TCM-05 ADMISSION work in
 `9c6d86d6`. Phase 103 stays closed and label-based invocation remains separate.
 
+### 9.72 Rules and inference
+
+Three kinds of inference are to work together: RDF inference over Ideas
+(terms, Entities and Information),
+Fact inference by the Rule Engine, and generative AI. The Phases below are
+PLANNED, and each settles its specification before implementation starts.
+
+- [Phase 114](../phase/phase-114.md) delivers typed evaluation (Stage 1), rule
+  definition in CML with external functions and tables (Stage 2), and the
+  IdeaSpace SPI (Stage 3). Only Stage 1 is needed by sm-workflow Phase 25.5, Textus
+  AI Phase 10 and Phase 114.1.
+- [Phase 114.1](../phase/phase-114.1.md) demonstrates hybrid evidence.
+- [Phase 114.2](../phase/phase-114.2.md) demonstrates a FactScene generated from
+  an Idea snapshot.
+
+SIE manages the IdeaSpace and connects through the CNCF SPI. The planned
+`textus-fact-lens` holds the FactSpace and provides FactScenes for a user context. Cozy owns
+the CML grammar and Scala generation. Phase 32 stays closed.
+
 ## Status Navigation Erratum — 2026-09-28
 
 The `Process Status Pointers` and `Current Phase Status Snapshot` sections

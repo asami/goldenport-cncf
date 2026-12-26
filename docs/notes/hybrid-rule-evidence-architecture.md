@@ -150,7 +150,8 @@ decision.
 - Phase 32 RuleEngine remains the deterministic rule-evaluation foundation.
 - Phase 32 InferenceEngine remains the current deterministic derivation
   foundation.
-- WorkingMemory is the current Fact-space mechanism.
+- WorkingMemory is the current Fact-space mechanism. It is not the
+  [FactSpace](idea-and-fact-space-architecture.md) that `textus-fact-lens` builds.
 - JudgmentAction is the natural provider-neutral execution boundary for
   semantic judgment work.
 - Candidate-Admission provides the acceptance boundary for candidate evidence
@@ -273,6 +274,9 @@ runtime evaluation use the CNCF Rule Engine.
 
 
 ## Phase 114 Demonstrator Implementation Plan
+
+Since the 2026-11-26 split, the demonstrator described here is
+[Phase 114.1](../phase/phase-114.1.md). "Phase 114" below refers to it.
 
 Phase 114 is the first implementation proving ground for this note. It should
 prefer thin adapters and one vertical scenario over framework generalization.

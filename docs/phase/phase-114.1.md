@@ -3,6 +3,7 @@
 Status: PLANNED
 Owner: CNCF Rule / Domain Decision Architecture
 Created: 2026-10-17
+Replanned: 2026-12-24
 
 ## Goal
 
@@ -15,6 +16,11 @@ Rule model.
 
 This is a demonstrator phase. Its purpose is architectural proof and feedback
 for a later public ABI, not production completeness.
+
+The slice also shows how three kinds of inference work together. RDF inference
+and rules derive Facts, and those Facts are given to generative AI as input.
+The [planning journal](../journal/2026/12/2026-12-24-rule-and-inference-plan.md)
+records this direction and what is still open.
 
 ## Foundation
 
@@ -61,8 +67,9 @@ Architectural input:
 ```
 
 The provisional provider names are not an ABI commitment. Implementation must
-first reuse or adapt the existing Phase 32 RuleEngine/InferenceEngine SPI where
-that remains semantically correct.
+first reuse or adapt the rule evaluation SPI that is current when it starts: the
+Phase 32 RuleEngine/InferenceEngine pair, or the single RuleEngine SPI proposed
+for Phase 114 Stage 2.
 
 ## Evidence Prototype
 
@@ -92,6 +99,28 @@ Evidence
 ```
 
 Evidence kind and provenance are independent dimensions.
+
+### Correspondence to the fact classes
+
+The Facts of the FactSpace, described in
+[Phase 114](phase-114.md) Stage 3, separate data and derived content. A conclusion of generative AI is not a Fact. The Evidence kinds stay as the finer distinction.
+
+| Evidence kind | Fact class | Treatment |
+| --- | --- | --- |
+| DefinedFact, StateFact, ObservedFact, DeclaredFact | Data | Keep the kind as detail |
+| DerivedFact | Derived | Keep the rule or RDF version and its premises |
+| AIJudgment | None | Unconfirmed AI explicit knowledge, stored apart from the FactSpace. It enters the Ideas after a person confirms it and it is registered as Information |
+| HumanJudgment | None | Becomes data when registered in the Textus Component that owns the source |
+| Measure, Estimate | None (OPEN) | Never converted into a Fact |
+
+Whether a person has confirmed a value is a separate item, not a class.
+
+### Use of AI judgments
+
+The proposal, not yet confirmed by the owner, is as follows. An AIJudgment is
+not a premise of a DerivedFact. A Domain Decision may use it as declared
+Evidence, and that decision is not returned to the FactSpace as derived.
+HDR-07 follows this proposal unless the owner decides otherwise.
 
 ## Required Vertical Slice
 
@@ -128,6 +157,8 @@ test suite nondeterministic.
   evidence graph.
 - Record the mapping to Candidate-Admission Evidence and avoid a second
   competing generic Evidence authority.
+- Record the correspondence between Evidence kinds and the two fact classes,
+  including where the fixture shows that it does not fit.
 
 ### HDR-02 Entity Space StateFact adapter
 
@@ -140,8 +171,8 @@ test suite nondeterministic.
 
 - First prove the path with the existing Phase 32 built-in deterministic
   inference.
-- Prioritize a real Drools demonstrator behind the Phase 32 InferenceEngine
-  SPI. Isolate its dependencies, sessions and trusted rules in the provider.
+- Prioritize a real Drools demonstrator behind the current rule
+  evaluation SPI. Isolate its dependencies, sessions and trusted rules in the provider.
   Keep the built-in provider usable without Drools on the classpath.
 - Compare the same derivation on immutable inputs. Normalize each conclusion
   to a DerivedFact with stable source Fact IDs, rule ID/version and provider
@@ -178,6 +209,8 @@ test suite nondeterministic.
 - Invoke Codex through the existing provider-neutral JudgmentAction /
   Continuation direction where practical; do not introduce Codex-specific Rule
   types.
+- Supply the relevant data and DerivedFacts, with their classes and sources, as
+  input to the judgment.
 - Normalize the semantic result to AIJudgment with rationale/evidence
   references.
 - Do not treat model self-confidence as a calibrated Estimate.
@@ -190,6 +223,8 @@ test suite nondeterministic.
 - Project an Evidence graph / explanation sufficient to answer why the
   decision was produced.
 - Keep evaluation separate from optional Action/Event/Job firing.
+- Show in the explanation whether the decision depends on an AIJudgment, and
+  keep such a decision out of the derived facts.
 
 ### HDR-08 Integration demonstration and design feedback
 
@@ -222,7 +257,7 @@ Phase 114.1 closes only when:
 - explanation/provenance identifies contributing Evidence and producer/input
   relationships;
 - external provider details do not leak into the Domain Rule public model;
-- existing Phase 32 focused regression remains green;
+- the focused rule evaluation regression remains green;
 - the implementation review records an explicit recommendation for the next
   ABI/productization phase.
 
@@ -265,10 +300,10 @@ See [Phase 114.1 checklist](phase-114.1-checklist.md).
 
 ## Split decision (2026-11-26)
 
-Depends on Phase 114. Retains the original full hybrid vertical slice and acceptance obligations. Reuse the typed evaluation SPI and Textus AI adapter from Phase 114; Codex remains an optional provider route, not a core dependency. This phase is independent of sm-workflow Phase 25.5 closure.
+Depends on Stage 1 of [Phase 114](phase-114.md). Stages 2 and 3 are not prerequisites. Retains the original full hybrid vertical slice and acceptance obligations. Reuse the typed evaluation SPI and Textus AI adapter from Phase 114; Codex remains an optional provider route, not a core dependency. This phase is independent of sm-workflow Phase 25.5 closure.
 
 ## Follow-up
 
 [Engine selection rationale](../journal/2026/12/2026-12-23-inference-provider-selection.md). Pass the HDR-03 fixture and findings to the Jena and common Rule Model study.
 
-[Phase 114.2](phase-114.2.md) compares Information and RDF Fact projections and explores governed rule descriptions and candidate return. Its work is outside this phase’s closure gate.
+[Phase 114.2](phase-114.2.md) compares Information and RDF Fact projections and explores governed rule descriptions and candidate return. Its work is outside this phase’s closure gate. The findings are an input to the Phase 114 Stage 3 SPI where they are available in time.
