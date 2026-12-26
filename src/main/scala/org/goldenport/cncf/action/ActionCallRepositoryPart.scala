@@ -156,8 +156,11 @@ import org.goldenport.cncf.processexecution.{
  * @author  ASAMI, Tomoharu
  */
 trait ActionCallRepositoryPart extends ActionCallFeaturePart { self: ActionCall.Core.Holder =>
-  protected final def repo =
+  protected final def aggregate_space =
     component.map(_.aggregateSpace).getOrElse(Consequence.uninitializedState.RAISE)
+
+  // Retain the existing entry point for downstream ActionCalls.
+  protected final def repo = aggregate_space
 
   protected final def aggregate_load[A](id: EntityId): ExecUowM[A] =
     exec_from_calltree(

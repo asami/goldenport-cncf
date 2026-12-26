@@ -19,7 +19,10 @@ trait RepositorySupport {
 
   protected final def unitOfWork = executionContext.runtime.unitOfWork
 
-  protected final def datastore: DataStoreSpace = executionContext.dataStoreSpace
+  protected final def data_store: DataStoreSpace = executionContext.dataStoreSpace
+
+  // Retain the existing entry point for repository subclasses.
+  protected final def datastore: DataStoreSpace = data_store
 
   // protected final def searchableDatastore: SearchableDataStore =
   //   unitOfWork.searchableDatastore.getOrElse(
@@ -31,7 +34,7 @@ trait RepositorySupport {
     directive: QueryDirective
   ): Consequence[SearchResult] = {
     given ExecutionContext = executionContext
-    datastore.search(collection, directive)
+    data_store.search(collection, directive)
   }
 
   protected final def searchForView(

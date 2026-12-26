@@ -15,7 +15,7 @@ import org.goldenport.schema.DataType
  * Stage 5 DSL (Level 1 / Level 2 ready).
  *
  * Level 1:
- *   operation(domain, service, name) { req => Consequence[OperationResponse] }
+ *   define_operation(domain, service, name) { req => Consequence[OperationResponse] }
  *
  * Level 2 will be added later as an overload:
  *   operation_call(domain, service, name) { core => ActionCall }
@@ -31,7 +31,7 @@ trait OperationDsl {
   protected def dslDefaultServiceName: String = "default"
   protected def dslDomain: String = "default"
 
-  protected final def operation(
+  protected final def define_operation(
     domain: String,
     service: String,
     name: String
@@ -43,14 +43,30 @@ trait OperationDsl {
     op
   }
 
-  protected final def operation(
+  protected final def define_operation(
     service: String,
     name: String
   )(
     handler: Request => Consequence[OperationResponse]
   ): spec.OperationDefinition = {
-    operation(dslDomain, service, name)(handler)
+    define_operation(dslDomain, service, name)(handler)
   }
+
+  // Retain both entry points for existing DSL components.
+  protected final def operation(
+    domain: String,
+    service: String,
+    name: String
+  )(
+    handler: Request => Consequence[OperationResponse]
+  ): spec.OperationDefinition = define_operation(domain, service, name)(handler)
+
+  protected final def operation(
+    service: String,
+    name: String
+  )(
+    handler: Request => Consequence[OperationResponse]
+  ): spec.OperationDefinition = define_operation(service, name)(handler)
 
   protected def register_operation(
     domain: String,

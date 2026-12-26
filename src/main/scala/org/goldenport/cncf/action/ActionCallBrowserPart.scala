@@ -146,8 +146,11 @@ import org.goldenport.cncf.processexecution.{
  * @author  ASAMI, Tomoharu
  */
 trait ActionCallBrowserPart extends ActionCallFeaturePart { self: ActionCall.Core.Holder =>
-  protected final def browser =
+  protected final def view_space =
     component.map(_.viewSpace).getOrElse(Consequence.uninitializedState.RAISE)
+
+  // Retain the existing entry point for downstream ActionCalls.
+  protected final def browser = view_space
 
   protected final def view_load[A](
       collectionName: String,
@@ -163,7 +166,7 @@ trait ActionCallBrowserPart extends ActionCallFeaturePart { self: ActionCall.Cor
       "uow:view:load",
       _view_calltree_attributes("load", collectionName) + ("entity_id" -> id.print)
     ) {
-      browser.browser[A](collectionName).find_with_context(id)(using execution_context)
+      view_space.browser[A](collectionName).find_with_context(id)(using execution_context)
     }
 
   protected final def view_load_or_throw[A](
@@ -188,7 +191,7 @@ trait ActionCallBrowserPart extends ActionCallFeaturePart { self: ActionCall.Cor
       "uow:view:load",
       _view_calltree_attributes("load", collectionName, Some(viewName)) + ("entity_id" -> id.print)
     ) {
-      browser.browser[A](collectionName, viewName).find_with_context(id)(using execution_context)
+      view_space.browser[A](collectionName, viewName).find_with_context(id)(using execution_context)
     }
 
   protected final def view_load_or_throw[A](
@@ -212,7 +215,7 @@ trait ActionCallBrowserPart extends ActionCallFeaturePart { self: ActionCall.Cor
       "uow:view:search",
       _view_calltree_attributes("search", collectionName)
     ) {
-      browser.browser[A](collectionName).query_with_context(q)(using execution_context).map(
+      view_space.browser[A](collectionName).query_with_context(q)(using execution_context).map(
         _to_search_result(q, _)
       )
     }
@@ -239,7 +242,7 @@ trait ActionCallBrowserPart extends ActionCallFeaturePart { self: ActionCall.Cor
       "uow:view:search",
       _view_calltree_attributes("search", collectionName, Some(viewName))
     ) {
-      browser.browser[A](collectionName, viewName).query_with_context(q)(using execution_context)
+      view_space.browser[A](collectionName, viewName).query_with_context(q)(using execution_context)
         .map(_to_search_result(q, _))
     }
 
