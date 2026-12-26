@@ -46,17 +46,54 @@ object DocumentFixtureDescriptor {
   private def _column(name: String, datatype: DataType, multiplicity: Multiplicity = Multiplicity.One): Column =
     Column(BaseContent.simple(name), ValueDomain(datatype, multiplicity))
   def descriptor(component: Component): Descriptor = {
-    val order = ShapeDeclaration("Order", Schema(Vector(_column("id", XString), _column("number", XString),
-      _column("revision", DataType.Named("Integer")), _column("total", DataType.Named("Money")),
-      _column("lineCount", DataType.Named("Integer")), _column("lines", DataType.Named("OrderLine"), Multiplicity.Range(1, 5)))),
+    val source = SnapshotFixtureDescriptor.model
+    val order = ShapeDeclaration("Order", source.entities.find(_.name == "Order").get.schema,
       Vector("id", "number", "revision", "total", "lineCount", "lines").map(x => FieldSelection(x, x)), key = Vector("id"))
-    val line = ShapeDeclaration("OrderLine", Schema(Vector(_column("number", DataType.Named("Integer")),
-      _column("quantity", DataType.Named("Quantity")))), Vector("number", "quantity").map(x => FieldSelection(x, x)), key = Vector("number"))
+    val line = ShapeDeclaration("OrderLine", source.entities.find(_.name == "OrderLine").get.schema,
+      Vector("number", "quantity").map(x => FieldSelection(x, x)), key = Vector("number"))
     val declaration = Declaration(component.componentId, "sales-document", 1, "Order", "tenant",
       SourceSchema("Order", "managed-sqlite-fixture", Vector(order, line)),
       Vector(OperationBinding("invoice", Role.Document, Direction.Output, "sales", "preview", "Order")))
     ExchangeDescriptorResolver.resolve(component, Vector(declaration)).TAKE.head
   }
+}
+
+object SnapshotFixtureDescriptor {
+  import ExchangeDescriptor.*
+  // The ordinary source model describes composition and field meaning, not a product projection.
+  def model: DefaultLineProduct.Model = {
+    import DefaultLineProduct.*
+    import org.goldenport.cncf.operation.CmlEntityRelationshipDefinition
+    def column(name: String, data: DataType, multiplicity: Multiplicity = Multiplicity.One) =
+      Column(BaseContent.simple(name), ValueDomain(data, multiplicity))
+    def secret(name: String) = Column(BaseContent.simple(name), ValueDomain(XString, Multiplicity.One),
+      web = org.goldenport.schema.WebColumn(confidentiality = org.goldenport.schema.DataConfidentiality.Secret))
+    val root = Entity("Order", Schema(Vector(column("orderId", XString), column("id", XString), column("number", XString),
+      column("revision", DataType.Named("Integer")), column("lineCount", DataType.Named("Integer")), column("total", DataType.Named("Money")),
+      secret("customerSecret"), column("lines", DataType.Named("OrderLine"), Multiplicity.Range(1, 5)))),
+      Map("orderId" -> FieldSemantics(identity = Some(Identity.Root))))
+    val line = Entity("OrderLine", Schema(Vector(column("lineId", XString), column("number", DataType.Named("Integer")), column("quantity", DataType.Named("Quantity")),
+      column("subtotal", DataType.Named("Money")), column("unitPrice", DataType.Named("Money")), secret("lineSecret"))),
+      Map("lineId" -> FieldSemantics(identity = Some(Identity.ParentLocal)),
+        "quantity" -> FieldSemantics(aggregation = Some(Aggregation.Additive)),
+        "subtotal" -> FieldSemantics(aggregation = Some(Aggregation.Additive)),
+        "unitPrice" -> FieldSemantics(aggregation = Some(Aggregation.NonAdditive))))
+    val relationship = CmlEntityRelationshipDefinition("order-lines", CmlEntityRelationshipDefinition.KindComposition,
+      "Order", "OrderLine", targetModelKind = CmlEntityRelationshipDefinition.TargetModelKindValue,
+      multiplicity = Some("1..5"), storageMode = CmlEntityRelationshipDefinition.StorageEmbeddedValueObject,
+      valueField = Some("lines"))
+    Model(Vector(root, line), Vector(relationship), "managed-sqlite-fixture")
+  }
+  def derived(component: Component): DefaultLineProduct.Derived = {
+    DefaultLineProduct.derive(component, "sales-facts", 1, "SalesFact", "tenant", model,
+      OperationBinding("lines", Role.DataProduct, Direction.Output, "sales", "snapshot", "SalesFact")).TAKE
+  }
+  def descriptor(component: Component): Descriptor = derived(component).descriptor
+}
+
+object SnapshotFixtureBoundary {
+  def valid(handle: DataProductSnapshot.Handle, token: String, context: ExecutionContext): Boolean =
+    DataProductSnapshot.resolveBoundary(handle, token)(using context).isSuccess
 }
 
 @ValidationSpecification(declaration = classOf[SalesOrderExchangeAdmission])
@@ -172,6 +209,321 @@ final class DocumentProviderSqliteSpec extends AnyWordSpec with Matchers {
   }
 
   "The document provider on managed SQLite" should {
+    "keep the root and cursor on one SQLite cut when a writer commits during capture" in _fixture { (car, db, id, settings) =>
+      Using.resource(DriverManager.getConnection(s"jdbc:sqlite:$db")) { connection =>
+        Using.resource(connection.createStatement())(_.execute("PRAGMA journal_mode=WAL"))
+      }
+      val system = _start(car, settings)
+      val executor = Executors.newSingleThreadExecutor()
+      try {
+        val component = system.components.find(_.componentId == _component).get
+        val p = _provider(component, new AtomicBoolean(true), new AtomicBoolean(true),
+          new AtomicReference[Option[Instant]](None), new AtomicInteger())
+        val ctx = _context(component)
+        val cut = _managed(p, ctx) { scoped =>
+          system.withComponentCollectionSnapshotC(component, _root) { (admission, domain, store) =>
+            store.captureComponentCollectionC(admission, domain, _root, 4, 65536,
+              System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(15)) { (key, row, revision) =>
+              val change = Request.of(component = _component.name, service = "sales", operation = "changeQuantityWithEvent",
+                properties = List(Property("orderId", id.value, None), Property("quantity", 3, None),
+                  Property("observedRevision", "7", None), Property("requestKey", "snapshot-race", None)))
+              val committed = executor.submit(new Callable[Unit] {
+                def call(): Unit = { system.executeOperationResponseInContext(change, _context(component, role = "writer")).TAKE; () }
+              })
+              committed.get(10, java.util.concurrent.TimeUnit.SECONDS)
+              Consequence.success((key, row.getAny("first_qty").get.toString, revision.value))
+            }
+          }(using scoped)
+        }.TAKE
+        cut.lastSequence shouldBe 0L
+        cut.rows shouldBe Vector((id.value, "2", 7L))
+        val fresh = _managed(p, ctx) { scoped =>
+          system.withComponentCollectionSnapshotC(component, _root) { (a, d, s) =>
+            s.captureComponentCollectionC(a, d, _root, 4, 65536,
+              System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)) {
+              (key, row, revision) => Consequence.success((key, row.getAny("first_qty").get.toString, revision.value))
+            }
+          }(using scoped)
+        }.TAKE
+        fresh.lastSequence shouldBe 1L
+        fresh.rows shouldBe Vector((id.value, "3", 8L))
+      } finally { executor.shutdownNow(); system.shutdown() }
+    }
+
+    "reject a CAR missing its generated source-model carrier" in _fixtureWithCarrier(false) { (car, db, id, settings) =>
+      val system = _start(car, settings)
+      try {
+        val component = system.components.find(_.componentId == _component).get
+        val binding = ExchangeDescriptor.OperationBinding("lines", ExchangeDescriptor.Role.DataProduct,
+          ExchangeDescriptor.Direction.Output, "sales", "snapshot", "SalesFact")
+        CarSourceLineModel.derive(component, "SalesOrder", "generated-sales-facts", 1, "SalesFact", "tenant", binding).isSuccess shouldBe false
+      } finally system.shutdown()
+    }
+
+    "retain authorized line pages through the normal packaged operation" in _fixture { (car, db, id, settings) =>
+      val system = _start(car, settings)
+      try {
+        val component = system.components.find(_.componentId == _component).get
+        val alice = _context(component)
+        val generatedBinding = ExchangeDescriptor.OperationBinding("lines", ExchangeDescriptor.Role.DataProduct,
+          ExchangeDescriptor.Direction.Output, "sales", "snapshot", "SalesFact")
+        val generated = CarSourceLineModel.derive(component, "SalesOrder", "generated-sales-facts", 1, "SalesFact", "tenant", generatedBinding).TAKE
+        generated.grain shouldBe "SalesOrder.lines"
+        generated.measures.toSet shouldBe Set("quantity", "subtotal")
+        generated.units shouldBe Map("quantity" -> "EA", "subtotal" -> "JPY")
+        generated.descriptor.shape("SalesFact").key shouldBe Vector("id", "lineNo")
+        generated.lineExcluded.toSet shouldBe Set("sku", "unitPrice")
+        generated.rootExcluded.toSet should contain ("total")
+        CarSourceLineModel.derive(component, "Missing", "generated-sales-facts", 1, "SalesFact", "tenant", generatedBinding).isSuccess shouldBe false
+        val generatedBytes = scala.io.Source.fromResource("component-data-integration/generated-sales-order-model-v1.json").mkString
+        val rel = component.relationshipDefinitions
+        intercept[IllegalArgumentException] { CarSourceLineModel.decode("{", "DisplayQueryFixture", "SalesOrder", rel) }
+        intercept[IllegalArgumentException] { CarSourceLineModel.decode(generatedBytes.replace("\"version\":1", "\"version\":2"), "DisplayQueryFixture", "SalesOrder", rel) }
+        intercept[IllegalArgumentException] { CarSourceLineModel.decode(generatedBytes, "DisplayQueryFixture", "SalesOrder", rel ++ rel) }
+        intercept[IllegalArgumentException] { CarSourceLineModel.decode(generatedBytes, "DisplayQueryFixture", "SalesOrder", Vector.empty) }
+        intercept[IllegalArgumentException] { CarSourceLineModel.decode(generatedBytes.replace("SalesOrderItem", "WrongItem"), "DisplayQueryFixture", "SalesOrder", rel) }
+        val fact = Json.obj("quantity" -> Json.obj("amount" -> Json.fromInt(2), "unit" -> Json.fromString("EA")),
+          "subtotal" -> Json.obj("amount" -> Json.fromInt(2400), "currency" -> Json.fromString("JPY")))
+        DataProductSnapshot.unitsMatch(generated.descriptor, "SalesFact", fact, generated.units) shouldBe true
+        val wrongUnit = fact.deepMerge(Json.obj("subtotal" -> Json.obj("currency" -> Json.fromString("USD"))))
+        DataProductSnapshot.unitsMatch(generated.descriptor, "SalesFact", wrongUnit, generated.units) shouldBe false
+        component.getClass.getClassLoader.loadClass("fixture.documentquery.DisplayQueryFixtureDataIntegrationModel")
+          .getDeclaredConstructor().newInstance().asInstanceOf[java.util.function.Supplier[String]].get() shouldBe generatedBytes
+        val derived = SnapshotFixtureDescriptor.derived(component)
+        derived.grain shouldBe "Order.lines"
+        derived.measures.toSet shouldBe Set("quantity", "subtotal")
+        derived.rootExcluded.toSet shouldBe Set("id", "number", "revision", "lineCount", "total", "customerSecret", "lines")
+        derived.lineExcluded.toSet shouldBe Set("number", "unitPrice", "lineSecret")
+        derived.descriptor.shape("SalesFact").key shouldBe Vector("orderId", "lineId")
+        derived.descriptor.shape("SalesFact").fields.map(_.name).toSet shouldBe Set("orderId", "lineId", "quantity", "subtotal")
+        derived.descriptor.shape("SalesFact").fields.find(_.name == "quantity").get.valueType shouldBe ValueType.Quantity
+        derived.descriptor.shape("SalesFact").fields.find(_.name == "subtotal").get.valueType shouldBe ValueType.Money
+        val binding = ExchangeDescriptor.OperationBinding("lines", ExchangeDescriptor.Role.DataProduct,
+          ExchangeDescriptor.Direction.Output, "sales", "snapshot", "SalesFact")
+        val model = SnapshotFixtureDescriptor.model
+        def derive(m: DefaultLineProduct.Model) = DefaultLineProduct.derive(component, "sales-facts", 1, "SalesFact", "tenant", m, binding)
+        derive(model.copy(relationships = Vector.empty)).isSuccess shouldBe false
+        derive(model.copy(entities = model.entities.map(e => e.copy(fields = Map.empty)))).isSuccess shouldBe false
+        val child = model.entities.last
+        val unknownPrice = model.copy(entities = model.entities.updated(1, child.copy(fields = child.fields - "unitPrice")))
+        derive(unknownPrice).TAKE.lineExcluded should contain("unitPrice")
+        val ambiguous = child.copy(fields = child.fields.updated("unitPrice",
+          DefaultLineProduct.FieldSemantics(identity = Some(DefaultLineProduct.Identity.ParentLocal))))
+        derive(model.copy(entities = model.entities.updated(1, ambiguous))).isSuccess shouldBe false
+        def invoke(token: String, context: ExecutionContext): Consequence[org.goldenport.protocol.operation.OperationResponse] =
+          system.executeOperationResponseInContext(Request.of(component = _component.name, service = "sales", operation = "snapshot",
+            properties = List(Property("token", token, None))), context)
+        def json(token: String): Json = invoke(token, alice).TAKE match {
+          case org.goldenport.protocol.operation.OperationResponse.Json(value) => value
+          case _ => fail("snapshot route returned an unexpected response")
+        }
+        val before = _snapshot(db)
+        val rootShape = derived.descriptor.shape("SalesFact")
+        val aliased = rootShape.copy(fields = rootShape.fields.map(f =>
+          if (f.identity == "lineId") f.copy(name = "publicLine") else f))
+        val aliasedDescriptor = new Descriptor(derived.descriptor.provider, derived.descriptor.identity,
+          derived.descriptor.schemaVersion, derived.descriptor.subject, derived.descriptor.tenantScope,
+          derived.descriptor.sourceIdentity, derived.descriptor.sourceProvenance,
+          derived.descriptor.operations, Vector(aliased))
+        def publicKey(line: Json) = DataProductSnapshot.publicKey(aliasedDescriptor, "SalesFact",
+          Json.obj("orderId" -> Json.fromString(id.value), "publicLine" -> line))
+        publicKey(Json.fromString("line-1")) shouldBe Some(Vector(id.value, "line-1"))
+        publicKey(Json.fromBigInt(BigInt("123456789012345678901234567890"))) shouldBe
+          Some(Vector(id.value, "123456789012345678901234567890"))
+        publicKey(io.circe.parser.parse("1e1000000").toOption.get) shouldBe None
+        publicKey(Json.fromBigDecimal(BigDecimal("1.5"))) shouldBe None
+        publicKey(Json.True) shouldBe None
+        json("key-root") shouldBe Json.True
+        invoke("open", alice).isSuccess shouldBe false
+        json("key-duplicate") shouldBe Json.True
+        invoke("open", alice).isSuccess shouldBe false
+        json("key-valid") shouldBe Json.True
+        _snapshot(db) shouldBe before
+        val historicalExecutor = Executors.newSingleThreadExecutor()
+        try {
+          val handle = component.getClass.getMethod("snapshotHandle", classOf[java.util.concurrent.ExecutorService],
+            classOf[AtomicBoolean], classOf[AtomicBoolean], java.lang.Boolean.TYPE, java.lang.Boolean.TYPE)
+            .invoke(component, historicalExecutor, new AtomicBoolean(true), new AtomicBoolean(true),
+              java.lang.Boolean.FALSE, java.lang.Boolean.FALSE).asInstanceOf[DataProductSnapshot.Handle]
+          val fields = Set("orderId", "lineId", "quantity", "subtotal").map(x => ("SalesFact", x))
+          val historical = DataProductSnapshot.Request("lines", 1, fields, Map.empty, 1, Some("2026-01-01T00:00:00Z"))
+          def message(result: Consequence[DataProductSnapshot.Page]): String = result match {
+            case Consequence.Failure(c) => c.observation.getEffectiveMessage.getOrElse("")
+            case _ => fail("historical snapshot unexpectedly succeeded")
+          }
+          message(DataProductSnapshot.open(handle, historical)(using alice)) should include("unsupported")
+          message(DataProductSnapshot.open(handle, historical)(using _context(component, grant = false))) shouldBe
+            "Data Product snapshot unavailable"
+          def setDomainEpoch(epoch: String): Unit =
+            Using.resource(DriverManager.getConnection(s"jdbc:sqlite:$db")) { connection =>
+              Using.resource(connection.prepareStatement(
+                s"""UPDATE "${_domain.receiptCollection.collectionName}" SET epoch = ? WHERE id = ?""")) { statement =>
+                statement.setString(1, epoch)
+                statement.setString(2, "__cncf_domain_metadata_v1")
+                statement.executeUpdate() shouldBe 1
+              }
+            }
+          setDomainEpoch("revoked:" + _domain.epoch)
+          try {
+            message(DataProductSnapshot.open(handle, historical)(using alice)) shouldBe
+              "Data Product snapshot unavailable"
+          } finally setDomainEpoch(_domain.epoch)
+          _snapshot(db) shouldBe before
+        } finally historicalExecutor.shutdownNow()
+        val first = json("open")
+        first.hcursor.get[Boolean]("complete").toOption shouldBe Some(false)
+        val firstFact = first.hcursor.downField("facts").downN(0)
+        firstFact.get[Long]("revision").toOption shouldBe Some(7L)
+        firstFact.downField("value").downField("subtotal").get[Long]("amount").toOption shouldBe Some(2400L)
+        val next = first.hcursor.get[String]("next").toOption.get
+        _snapshot(db) shouldBe before
+        json("revoke") shouldBe Json.True
+        invoke(next, alice).isSuccess shouldBe false
+        _snapshot(db) shouldBe before
+        json("restore") shouldBe Json.True
+        val short = json("short")
+        val shortPage = short.hcursor.get[String]("next").toOption.get
+        val shortBoundary = short.hcursor.get[String]("boundary").toOption.get
+        Thread.sleep(2200)
+        invoke("short:" + shortPage, alice).isSuccess shouldBe false
+        json("boundary:" + shortBoundary) shouldBe Json.True
+        Using.resource(DriverManager.getConnection(s"jdbc:sqlite:$db")) { connection =>
+          Using.resource(connection.createStatement())(_.executeUpdate(s"""UPDATE "${_root.collectionName}" SET second_line_id=first_line_id""")) shouldBe 1
+        }
+        invoke("open", alice).isSuccess shouldBe false
+        Using.resource(DriverManager.getConnection(s"jdbc:sqlite:$db")) { connection =>
+          Using.resource(connection.createStatement())(_.executeUpdate(s"""UPDATE "${_root.collectionName}" SET second_line_id='line-2'""")) shouldBe 1
+        }
+        _snapshot(db) shouldBe before
+        invoke("slow", alice).isSuccess shouldBe false
+        _snapshot(db) shouldBe before
+        val change = Request.of(component = _component.name, service = "sales", operation = "changeQuantityWithEvent",
+          properties = List(Property("orderId", id.value, None), Property("quantity", 3, None),
+            Property("observedRevision", "7", None), Property("requestKey", "snapshot-api-change", None)))
+        system.executeOperationResponseInContext(change, _context(component, role = "writer")).TAKE
+        val replacement = EntityIdFixtureBridge.fromParts("single", "global", fixture.documentquery.QueryFixtureEntity.collection, entropy = "so002")
+        Using.resource(DriverManager.getConnection(s"jdbc:sqlite:$db")) { connection =>
+          Using.resource(connection.prepareStatement(s"""INSERT INTO "${_root.collectionName}"
+            (id,number,first_qty,second_qty,first_line_id,second_line_id,first_price,second_price,revision,aliveness,owner_id,permission,created_by,post_status)
+            SELECT ?,number,first_qty,second_qty,first_line_id,second_line_id,first_price,second_price,revision,aliveness,owner_id,permission,created_by,post_status
+            FROM "${_root.collectionName}" WHERE id=?""")) { statement =>
+            statement.setString(1, replacement.value); statement.setString(2, id.value); statement.executeUpdate() shouldBe 1
+          }
+          Using.resource(connection.prepareStatement(s"""DELETE FROM "${_root.collectionName}" WHERE id=?""")) { statement =>
+            statement.setString(1, id.value); statement.executeUpdate() shouldBe 1
+          }
+          Using.resource(connection.prepareStatement(s"""UPDATE "${_root.collectionName}" SET
+            first_line_id=second_line_id, second_line_id=first_line_id, first_qty=second_qty, second_qty=first_qty,
+            first_price=second_price, second_price=first_price WHERE id=?""")) { statement =>
+            statement.setString(1, replacement.value); statement.executeUpdate() shouldBe 1
+          }
+        }
+        val second = json(next)
+        second.hcursor.get[Boolean]("complete").toOption shouldBe Some(true)
+        second.hcursor.downField("next").focus shouldBe Some(Json.Null)
+        second.hcursor.get[String]("boundary").toOption shouldBe first.hcursor.get[String]("boundary").toOption
+        second.hcursor.downField("facts").downN(0).downField("value").downField("subtotal").get[Long]("amount").toOption shouldBe Some(500L)
+        json(next) shouldBe second
+        val fresh = json("open")
+        fresh.hcursor.downField("facts").downN(0).get[Long]("revision").toOption shouldBe Some(8L)
+        fresh.hcursor.downField("facts").downN(0).downField("value").get[String]("lineId").toOption shouldBe Some("line-1")
+        fresh.hcursor.downField("facts").downN(0).downField("value").downField("subtotal").get[Long]("amount").toOption shouldBe Some(3600L)
+        invoke(next, _context(component, name = "bob")).isSuccess shouldBe false
+        invoke(next, _context(component, grant = false)).isSuccess shouldBe false
+        invoke("forged", alice).isSuccess shouldBe false
+        Using.resource(DriverManager.getConnection(s"jdbc:sqlite:$db")) { connection =>
+          Using.resource(connection.prepareStatement(s"""DELETE FROM "${_root.collectionName}" WHERE id=?""")) { statement =>
+            statement.setString(1, replacement.value); statement.executeUpdate() shouldBe 1
+          }
+        }
+        val empty = json("open")
+        empty.hcursor.get[Boolean]("complete").toOption shouldBe Some(true)
+        empty.hcursor.get[Vector[Json]]("facts").toOption shouldBe Some(Vector.empty)
+        empty.hcursor.get[String]("boundary").toOption should not be empty
+        json(next) shouldBe second
+      } finally system.shutdown()
+    }
+
+    "capture a root collection and stream position in one read-only managed cut" in _fixture { (car, db, id, settings) =>
+      val system = _start(car, settings)
+      try {
+        val component = system.components.find(_.componentId == _component).get
+        val p = _provider(component, new AtomicBoolean(true), new AtomicBoolean(true),
+          new AtomicReference[Option[Instant]](None), new AtomicInteger())
+        val context = _context(component)
+        val before = _snapshot(db)
+        var expired: Option[(Subsystem.ComponentCollectionSnapshotAdmission, ComponentEventDomain, SqlDataStore)] = None
+        val cut = _managed(p, context) { scoped =>
+          system.withComponentCollectionSnapshotC(component, _root) { (admission, domain, store) =>
+            expired = Some((admission, domain, store))
+            val otherThread = Executors.newSingleThreadExecutor()
+            try {
+              val checked = otherThread.submit(new Callable[Boolean] {
+                def call(): Boolean = admission.verifyC(store, domain, _root).isSuccess
+              })
+              checked.get(5, java.util.concurrent.TimeUnit.SECONDS) shouldBe false
+            } finally otherThread.shutdownNow()
+            store.captureComponentCollectionC(admission, domain, _root, 4, 65536,
+              System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)) {
+              (key, row, revision) => Consequence.success((key, row.getString("number"), revision.value))
+            }
+          }(using scoped)
+        }.TAKE
+        cut.owner shouldBe _domain.owner.canonicalKey
+        cut.epoch shouldBe _domain.epoch
+        cut.lastSequence shouldBe 0L
+        cut.rows shouldBe Vector((id.value, Some("SO-001"), 7L))
+        val (admission, domain, store) = expired.get
+        admission.verifyC(store, domain, _root).isSuccess shouldBe false
+        _snapshot(db) shouldBe before
+        _managed(p, context) { scoped =>
+          system.withComponentCollectionSnapshotC(component, _collection("wrong")) { (_, _, _) =>
+            Consequence.unit
+          }(using scoped)
+        }.isSuccess shouldBe false
+        _managed(p, context) { scoped =>
+          system.withComponentCollectionSnapshotC(component, _root) { (a, d, s) =>
+            s.captureComponentCollectionC(a, d, _root, 4, 1,
+              System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)) {
+              (_, _, _) => Consequence.success(())
+            }
+          }(using scoped)
+        }.isSuccess shouldBe false
+        _snapshot(db) shouldBe before
+        Using.resource(DriverManager.getConnection(s"jdbc:sqlite:$db")) { connection =>
+          Using.resource(connection.createStatement())(_.executeUpdate(s"""UPDATE "${_root.collectionName}" SET revision=0""")) shouldBe 1
+        }
+        _managed(p, context) { scoped =>
+          system.withComponentCollectionSnapshotC(component, _root) { (a, d, s) =>
+            s.captureComponentCollectionC(a, d, _root, 4, 65536,
+              System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)) {
+              (_, _, _) => Consequence.success(())
+            }
+          }(using scoped)
+        }.isSuccess shouldBe false
+        Using.resource(DriverManager.getConnection(s"jdbc:sqlite:$db")) { connection =>
+          Using.resource(connection.createStatement())(_.executeUpdate(s"""UPDATE "${_root.collectionName}" SET revision=7""")) shouldBe 1
+        }
+        _snapshot(db) shouldBe before
+        val change = Request.of(component = _component.name, service = "sales", operation = "changeQuantityWithEvent",
+          properties = List(Property("orderId", id.value, None), Property("quantity", 3, None),
+            Property("observedRevision", "7", None), Property("requestKey", "snapshot-change", None)))
+        system.executeOperationResponseInContext(change, _context(component, role = "writer")).TAKE
+        val newer = _managed(p, context) { scoped =>
+          system.withComponentCollectionSnapshotC(component, _root) { (a, d, s) =>
+            s.captureComponentCollectionC(a, d, _root, 4, 65536,
+              System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)) {
+              (key, row, revision) => Consequence.success((key, row.getAny("first_qty"), revision.value))
+            }
+          }(using scoped)
+        }.TAKE
+        newer.lastSequence shouldBe 1L
+        newer.rows shouldBe Vector((id.value, Some(3), 8L))
+        cut.lastSequence shouldBe 0L
+        cut.rows shouldBe Vector((id.value, Some("SO-001"), 7L))
+      } finally system.shutdown()
+    }
+
     "preview without allocation, issue and replay immutable content, then reissue after a real aggregate change" in _fixture { (car, db, id, settings) =>
       val available = new AtomicBoolean(false); val field = new AtomicBoolean(true)
       val retention = new AtomicReference[Option[Instant]](None); val counter = new AtomicInteger()
@@ -521,19 +873,22 @@ final class DocumentProviderSqliteSpec extends AnyWordSpec with Matchers {
     }
   }
 
-  private def _fixture(run: (Path, Path, EntityId, Map[String, String]) => Unit): Unit = {
+  private def _fixture(run: (Path, Path, EntityId, Map[String, String]) => Unit): Unit =
+    _fixtureWithCarrier(true)(run)
+
+  private def _fixtureWithCarrier(carrier: Boolean)(run: (Path, Path, EntityId, Map[String, String]) => Unit): Unit = {
     val root = Files.createTempDirectory(Files.createDirectories(Paths.get("target", "document-provider")), "fixture-")
     try {
       val classes = Paths.get(classOf[fixture.documentquery.QueryFixtureFactory].getProtectionDomain.getCodeSource.getLocation.toURI)
       val jar = root.resolve("main.jar")
       Using.resource(new ZipOutputStream(Files.newOutputStream(jar))) { out =>
         if (Files.isDirectory(classes)) Using.resource(Files.walk(classes.resolve("fixture/documentquery"))) { paths =>
-          paths.iterator.asScala.filter(Files.isRegularFile(_)).foreach { file =>
+          paths.iterator.asScala.filter(Files.isRegularFile(_)).filter(file => carrier || !file.getFileName.toString.startsWith("DisplayQueryFixtureDataIntegrationModel")).foreach { file =>
             out.putNextEntry(new ZipEntry(classes.relativize(file).toString.replace('\\', '/')))
             Files.copy(file, out); out.closeEntry()
           }
         } else Using.resource(new JarFile(classes.toFile)) { archive =>
-          archive.entries().asScala.filter(x => !x.isDirectory && x.getName.startsWith("fixture/documentquery/")).foreach { entry =>
+          archive.entries().asScala.filter(x => !x.isDirectory && x.getName.startsWith("fixture/documentquery/") && (carrier || !x.getName.contains("DisplayQueryFixtureDataIntegrationModel"))).foreach { entry =>
             out.putNextEntry(new ZipEntry(entry.getName))
             Using.resource(archive.getInputStream(entry))(_.transferTo(out)); out.closeEntry()
           }
@@ -554,13 +909,14 @@ final class DocumentProviderSqliteSpec extends AnyWordSpec with Matchers {
       Using.resource(DriverManager.getConnection(s"jdbc:sqlite:$database")) { c =>
         Using.resource(c.createStatement()) { s => s.execute(s"""CREATE TABLE "${_root.collectionName}" (
           id TEXT PRIMARY KEY, number TEXT NOT NULL, first_qty INTEGER NOT NULL, second_qty INTEGER NOT NULL,
+          first_line_id TEXT NOT NULL, second_line_id TEXT NOT NULL, first_price INTEGER NOT NULL, second_price INTEGER NOT NULL,
           revision INTEGER NOT NULL, deletedAt TEXT, deleted_at TEXT, deleted_by TEXT, aliveness TEXT,
           owner_id TEXT, group_id TEXT, privilege_id TEXT, permission TEXT, created_at TEXT, created_by TEXT,
           updated_at TEXT, updated_by TEXT, short_id TEXT, name TEXT, stage TEXT, post_status TEXT,
           trace_id TEXT, correlation_id TEXT)""") }
         Using.resource(c.prepareStatement(s"""INSERT INTO "${_root.collectionName}"
-          (id, number, first_qty, second_qty, revision, aliveness, owner_id, permission, created_by, post_status)
-          VALUES (?, 'SO-001', 2, 1, 7, 'alive', 'alice', ?, 'alice', 'published')""")) { q =>
+          (id, number, first_qty, second_qty, first_line_id, second_line_id, first_price, second_price, revision, aliveness, owner_id, permission, created_by, post_status)
+          VALUES (?, 'SO-001', 2, 1, 'line-1', 'line-2', 1200, 500, 7, 'alive', 'alice', ?, 'alice', 'published')""")) { q =>
           q.setString(1, id.value); q.setString(2, permission); q.executeUpdate() shouldBe 1
         }
       }

@@ -38,9 +38,63 @@ import org.goldenport.schema.{DataType, Schema, Column, ValueDomain, Multiplicit
 import org.goldenport.value.BaseContent
 import org.simplemodeling.model.datatype.{EntityCollectionId, EntityId, EntityRevision}
 
-final class QueryFixtureComponent(runtimeDisplayAbi: Option[String]) extends Component with DocumentProvider.Owner {
+final class QueryFixtureComponent(runtimeDisplayAbi: Option[String]) extends Component with DocumentProvider.Owner
+    with org.goldenport.cncf.dataintegration.DataProductSnapshot.Owner {
   import QueryFixtureEntity.{collection, Order}
   import QueryFixtureEntity.given
+  private val _snapshotKeyMode = new java.util.concurrent.atomic.AtomicReference[String]("valid")
+  def snapshotKeyMode(mode: String): Unit = _snapshotKeyMode.set(mode)
+  def snapshotHandle(executor: java.util.concurrent.ExecutorService,
+      allow: java.util.concurrent.atomic.AtomicBoolean, rowAllowed: java.util.concurrent.atomic.AtomicBoolean,
+      slow: Boolean = false, short: Boolean = false): org.goldenport.cncf.dataintegration.DataProductSnapshot.Handle = {
+    import org.goldenport.cncf.dataintegration.DataProductSnapshot.*
+    val descriptor = org.goldenport.cncf.dataintegration.SnapshotFixtureDescriptor.descriptor(this)
+    val policy = Policy(_ => Some("tenant-a"), () => "policy-1", (_, _) => true,
+      (_, _, _) => allow.get(), row => Consequence.success(Json.fromString(row.getString("owner_id").getOrElse(""))),
+      (subject, _, evidence) => rowAllowed.get() && subject.subjectId == "alice" && evidence.asString.contains("alice"))
+    dataProductSnapshotProvider(descriptor, "consumer", org.goldenport.cncf.datastore.DataStore.CollectionId.EntityStore(collection),
+      Operation("sales", operationDefinitions.find(_.name == "sales.snapshot").get), policy,
+      Budget(100, 200, 1048576, if (slow) java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(200) else java.util.concurrent.TimeUnit.SECONDS.toNanos(5), 8,
+        if (short) java.util.concurrent.TimeUnit.SECONDS.toNanos(2) else java.util.concurrent.TimeUnit.MINUTES.toNanos(1)), executor,
+      (row, _, fields) => Consequence {
+        if (slow) Thread.sleep(10000)
+        val root = row.getString("id").get
+        Vector((row.getString("first_line_id").get, row.getAny("first_qty").get.toString.toLong, row.getAny("first_price").get.toString.toLong),
+          (row.getString("second_line_id").get, row.getAny("second_qty").get.toString.toLong, row.getAny("second_price").get.toString.toLong)).map {
+          case (line, quantity, price) =>
+            val publicRoot = if (_snapshotKeyMode.get() == "root") "wrong-root" else root
+            val publicLine = if (_snapshotKeyMode.get() == "duplicate") "same-line" else line
+            val values = Vector("orderId" -> Json.fromString(publicRoot), "lineId" -> Json.fromString(publicLine),
+              "quantity" -> Json.obj("amount" -> Json.fromLong(quantity), "unit" -> Json.fromString("EA")), "subtotal" -> Json.obj("amount" -> Json.fromLong(Math.multiplyExact(quantity, price)),
+                "currency" -> Json.fromString("JPY"))).filter((name, _) => fields(("SalesFact", name)))
+            Fact(Vector(root, line), Json.obj(values*))
+        }
+      })
+  }
+  private lazy val _snapshotExecutor = java.util.concurrent.Executors.newSingleThreadExecutor((r: Runnable) => {
+    val thread = new Thread(r); thread.setDaemon(true); thread
+  })
+  private val _snapshotFieldsAllowed = new java.util.concurrent.atomic.AtomicBoolean(true)
+  private val _snapshotRowsAllowed = new java.util.concurrent.atomic.AtomicBoolean(true)
+  private lazy val _snapshotHandle = snapshotHandle(_snapshotExecutor, _snapshotFieldsAllowed, _snapshotRowsAllowed)
+  private lazy val _slowSnapshotHandle = snapshotHandle(_snapshotExecutor, _snapshotFieldsAllowed, _snapshotRowsAllowed, slow = true)
+  private lazy val _shortSnapshotHandle = snapshotHandle(_snapshotExecutor, _snapshotFieldsAllowed, _snapshotRowsAllowed, short = true)
+  def revokeSnapshotRows(): Unit = _snapshotRowsAllowed.set(false)
+  def restoreSnapshotRows(): Unit = _snapshotRowsAllowed.set(true)
+  def shortSnapshotBoundary(token: String, context: org.goldenport.cncf.context.ExecutionContext): Boolean =
+    org.goldenport.cncf.dataintegration.SnapshotFixtureBoundary.valid(_shortSnapshotHandle, token, context)
+  def snapshotPage(token: Option[String], context: org.goldenport.cncf.context.ExecutionContext): Consequence[org.goldenport.cncf.dataintegration.DataProductSnapshot.Page] = {
+    import org.goldenport.cncf.dataintegration.DataProductSnapshot
+    val fields = Set("orderId", "lineId", "quantity", "subtotal").map(x => ("SalesFact", x))
+    token match {
+      case Some("slow") => DataProductSnapshot.open(_slowSnapshotHandle, DataProductSnapshot.Request("lines", 1, fields, Map.empty, 1))(using context)
+      case Some("short") => DataProductSnapshot.open(_shortSnapshotHandle, DataProductSnapshot.Request("lines", 1, fields, Map.empty, 1))(using context)
+      case Some(value) if value.startsWith("short:") => DataProductSnapshot.continue(_shortSnapshotHandle, value.stripPrefix("short:"))(using context)
+      case Some(value) if value != "open" => DataProductSnapshot.continue(_snapshotHandle, value)(using context)
+      case Some(_) => DataProductSnapshot.open(_snapshotHandle, DataProductSnapshot.Request("lines", 1, fields, Map.empty, 1))(using context)
+      case None => DataProductSnapshot.open(_snapshotHandle, DataProductSnapshot.Request("lines", 1, fields, Map.empty, 1))(using context)
+    }
+  }
   private lazy val _document: (DocumentProvider.Handle, DocumentProvider.Input) = {
     val descriptor = org.goldenport.cncf.dataintegration.DocumentFixtureDescriptor.descriptor(this)
     val operations = Vector("preview", "issue", "reissue", "reprint", "hold", "release", "dispose")
@@ -109,6 +163,13 @@ final class QueryFixtureComponent(runtimeDisplayAbi: Option[String]) extends Com
       extensions = runtimeDisplayAbi.map("displayV2Abi" -> _).toMap
     ))
 
+  override def relationshipDefinitions: Vector[org.goldenport.cncf.operation.CmlEntityRelationshipDefinition] = {
+    import org.goldenport.cncf.operation.CmlEntityRelationshipDefinition as R
+    Vector(R("sales-lines", R.KindComposition, "SalesOrder", "SalesOrderItem",
+      targetModelKind = R.TargetModelKindValue, multiplicity = Some("*"),
+      storageMode = R.StorageEmbeddedValueObject, valueField = Some("lines")))
+  }
+
   override def aggregateDefinitions: Vector[AggregateDefinition] =
     Vector(AggregateDefinition(name = "sales_order", entityName = "order",
       commands = Vector(AggregateCommandDefinition(name = "changeQuantityWithEvent",
@@ -123,7 +184,10 @@ final class QueryFixtureComponent(runtimeDisplayAbi: Option[String]) extends Com
         CmlOperationField("number", "String"), CmlOperationField("revision", "Integer"),
         CmlOperationField("total", "Money"), CmlOperationField("lineCount", "Integer"), CmlOperationField("lines", "OrderLine", "1..5")),
       operationAuthorization = Some(OperationAuthorizationRule(requireAuthenticated = true, roles = Vector("reader"))))
-  }
+  } :+ CmlOperationDefinition("sales.snapshot", "QUERY", inputType = "Unit", outputType = "SalesFact",
+    inputValueKind = "QUERY_VALUE", resultFields = Vector(CmlOperationField("orderId", "String"),
+      CmlOperationField("lineId", "String"), CmlOperationField("id", "String"), CmlOperationField("lineNo", "Integer"), CmlOperationField("quantity", "Quantity"), CmlOperationField("subtotal", "Money")),
+    operationAuthorization = Some(OperationAuthorizationRule(requireAuthenticated = true, roles = Vector("reader"))))
 }
 
 final class QueryFixtureFactory extends Component.PrimaryComponentFactory {
@@ -149,7 +213,7 @@ final class QueryFixtureFactory extends Component.PrimaryComponentFactory {
     val combined = ServiceDefinition(name = "sales", operations = OperationDefinitionGroup(NonEmptyVector.of(
       operation("summary", "limit"), operation("detail", "id"), operation("changeQuantity", "orderId", "quantity"),
       operation("changeQuantityWithEvent", "orderId", "quantity", "observedRevision", "requestKey"),
-      operation("quantityHistory", "orderId"), operation("preview", "id"), operation("reprint"),
+      operation("quantityHistory", "orderId"), operation("preview", "id"), operation("snapshot", "token"), operation("reprint"),
       operation("issue"), operation("reissue"), operation("hold"), operation("release"), operation("dispose"))))
     Component.Core.create(id.name, id, ComponentInstanceId.default(id),
       Protocol(services = ServiceDefinitionGroup(Vector(combined))), this)
@@ -205,6 +269,23 @@ private final class QueryFixtureCall(val core: ActionCall.Core) extends Function
         _ <- exec_from(bind_component_application_datastore_c())
         preview <- exec_from(_fixture.previewDocument(id, executionContext))
       } yield OperationResponse.Json(preview.values)
+    case "snapshot" =>
+      action_property_string("token") match {
+        case Some("revoke") => _fixture.revokeSnapshotRows(); exec_from(Consequence.success[OperationResponse](OperationResponse.Json(Json.True)))
+        case Some("restore") => _fixture.restoreSnapshotRows(); exec_from(Consequence.success[OperationResponse](OperationResponse.Json(Json.True)))
+        case Some("key-root") => _fixture.snapshotKeyMode("root"); exec_from(Consequence.success[OperationResponse](OperationResponse.Json(Json.True)))
+        case Some("key-duplicate") => _fixture.snapshotKeyMode("duplicate"); exec_from(Consequence.success[OperationResponse](OperationResponse.Json(Json.True)))
+        case Some("key-valid") => _fixture.snapshotKeyMode("valid"); exec_from(Consequence.success[OperationResponse](OperationResponse.Json(Json.True)))
+        case Some(value) if value.startsWith("boundary:") =>
+          exec_from(Consequence.success[OperationResponse](OperationResponse.Json(Json.fromBoolean(
+            _fixture.shortSnapshotBoundary(value.stripPrefix("boundary:"), executionContext)))))
+        case token => for {
+          page <- exec_from(_fixture.snapshotPage(token, executionContext))
+        } yield OperationResponse.Json(Json.obj(
+          "facts" -> Json.fromValues(page.facts.map(f => Json.obj("value" -> f.value, "revision" -> Json.fromLong(f.sourceRevision)))),
+          "next" -> page.next.fold(Json.Null)(Json.fromString), "boundary" -> Json.fromString(page.boundary),
+          "complete" -> Json.fromBoolean(page.complete)))
+      }
     case "quantityHistory" =>
       for {
         id <- exec_from(action_required_property_string("orderId").flatMap(EntityId.parse))
@@ -370,4 +451,10 @@ class QueryFixtureProvider extends DisplayV2Provider {
     }
     Detail(summary, lines)
   } }
+}
+
+/** Same generated source-model bytes as generated-sales-order-model-v1.json. */
+final class DisplayQueryFixtureDataIntegrationModel extends java.util.function.Supplier[String] {
+  def get(): String = """{"version":1,"roots":[{"name":"SalesOrder","key":"id","fields":[{"name":"id","type":"entityid","multiplicity":"1","confidentiality":"public"},{"name":"orderNumber","type":"string","multiplicity":"1","confidentiality":"public"},{"name":"customerReference","type":"string","multiplicity":"?","confidentiality":"public"},{"name":"lines","type":"SalesOrderItem","multiplicity":"*","confidentiality":"public"},{"name":"total","type":"long","multiplicity":"1","confidentiality":"public"}],"lines":[{"member":"lines","name":"SalesOrderItem","key":"lineNo","fields":[{"name":"lineNo","type":"int","multiplicity":"1","confidentiality":"public"},{"name":"sku","type":"string","multiplicity":"1","confidentiality":"public"},{"name":"unitPrice","type":"long","multiplicity":"1","confidentiality":"public","measure":{"kind":"money","unit":"JPY","aggregation":"nonadditive"}},{"name":"quantity","type":"int","multiplicity":"1","confidentiality":"public","measure":{"kind":"quantity","unit":"EA","aggregation":"additive"}},{"name":"subtotal","type":"long","multiplicity":"1","confidentiality":"public","measure":{"kind":"money","unit":"JPY","aggregation":"additive"}}]}]}]}
+"""
 }

@@ -1475,6 +1475,117 @@ class SqlDataStore(
       } yield rows }
     }}
 
+  /** Capture the durable stream position and exact physical root rows on one
+    * read transaction. This is an internal primitive, not an authorization or
+    * disclosure API. The mapper is trusted host code and cannot access the
+    * connection. A caller must authorize before capture and before disclosure. */
+  private[cncf] def captureComponentCollectionC[A](
+      admission: org.goldenport.cncf.subsystem.Subsystem.ComponentCollectionSnapshotAdmission,
+      domain: ComponentEventDomain, root: CollectionId, maxRows: Int, maxBytes: Long,
+      deadlineNanos: Long)(map: (String, Record, EntityRevision) => Consequence[A]):
+      Consequence[SqlDataStore.ComponentCollectionCut[A]] = {
+    val binding = if (domain == null) None else domain.roots.find(_.collection == root)
+    if (admission == null || root == null || binding.isEmpty || map == null ||
+        maxRows <= 0 || maxRows > 100000 || maxBytes <= 0 ||
+        dialect.name != SqliteDialectDriver.name || _managed_borrow_resource.isEmpty ||
+        _managed_borrow_admission.isEmpty)
+      Consequence.configurationInvalid("Snapshot requires an admitted bounded managed collection")
+    else _with_connection { connection =>
+      SqlDataStore.readDeferredCollectionSnapshotC(connection) {
+        def current: Consequence[Unit] =
+          if (Thread.currentThread().isInterrupted || System.nanoTime() - deadlineNanos >= 0L)
+            Consequence.stateConflict("Snapshot budget exhausted")
+          else admission.verifyC(this, domain, root).flatMap(_ => _managed_borrow_admission.get.apply())
+        val table = dialect.quoteIdentifier(_table_name(root))
+        for {
+          _ <- current
+          cursor <- _verify_component_domain(connection, domain)
+          columns <- _create_query(connection, s"PRAGMA table_info($table)", Vector.empty) { rs =>
+            val result = Vector.newBuilder[String]
+            while (rs.next()) result += rs.getString("name")
+            result.result()
+          }
+          _ <- if (columns.nonEmpty && columns.size <= 1024 && columns.forall(_ != null)) Consequence.unit
+               else Consequence.configurationInvalid("Snapshot collection schema is unavailable")
+          // Size checking precedes materialization of SQL values into JVM objects.
+          sizes <- Consequence {
+            val lengths = columns.map(c => s"coalesce(length(cast(${dialect.quoteIdentifier(c)} as blob)),0)").mkString(" + ")
+            val statement = connection.prepareStatement(s"SELECT $lengths FROM $table LIMIT ?")
+            try {
+              statement.setInt(1, maxRows + 1)
+              val rows = statement.executeQuery()
+              try {
+                var count = 0
+                var bytes = 0L
+                while (rows.next()) {
+                  if (!current.isSuccess) throw new IllegalStateException("Snapshot admission or budget expired")
+                  val size = rows.getLong(1)
+                  if (size < 0 || bytes > maxBytes - size || count >= maxRows)
+                    throw new IllegalStateException("Snapshot budget exhausted")
+                  bytes += size
+                  count += 1
+                }
+                count
+              } finally rows.close()
+            } finally statement.close()
+          }
+          rows <- Consequence.run {
+            val statement = connection.prepareStatement(s"SELECT * FROM $table LIMIT ?")
+            try {
+              statement.setInt(1, maxRows + 1)
+              val rs = statement.executeQuery()
+              try {
+                var result = Vector.empty[A]
+                var status: Consequence[Unit] = Consequence.unit
+                val identities = scala.collection.mutable.Set.empty[String]
+                while (status.isSuccess && rs.next()) {
+                  status = for {
+                    _ <- current
+                    physical <- _record_from_result_set(root, rs)
+                    id <- Consequence.fromOption(physical.getString("id").filter(x => x.nonEmpty && x == x.trim), "Snapshot root ID unavailable")
+                    _ <- if (identities.add(id) && result.size < maxRows) Consequence.unit
+                         else Consequence.stateConflict("Snapshot root identity or budget invalid")
+                    revision <- EntityVersionedMutationSupport.revision(physical, binding.get.revisionBinding.storageFieldName)
+                    value <- ComponentMutationArguments.withReadOnlyResolutionC { map(id, physical, revision) }
+                  } yield { result = result :+ value; () }
+                }
+                status.flatMap { _ =>
+                  if (result.size == sizes) Consequence.success(result)
+                  else Consequence.stateConflict("Snapshot collection changed during capture")
+                }
+              } finally rs.close()
+            } finally statement.close()
+          }
+          _ <- current
+        } yield SqlDataStore.ComponentCollectionCut(domain.owner.canonicalKey, domain.storeName,
+          domain.epoch, cursor.lastSequence, rows)
+      }
+    }
+  }
+
+  /** Verify current ownership for a retained cut without resampling it. */
+  private[cncf] def verifyComponentCollectionCutC(
+      admission: org.goldenport.cncf.subsystem.Subsystem.ComponentCollectionSnapshotAdmission,
+      domain: ComponentEventDomain, root: CollectionId, owner: String, storeName: String,
+      epoch: String, lastSequence: Long): Consequence[Unit] =
+    if (admission == null || domain == null || root == null || owner == null || storeName == null ||
+        epoch == null || lastSequence < 0 || dialect.name != SqliteDialectDriver.name ||
+        _managed_borrow_resource.isEmpty || _managed_borrow_admission.isEmpty ||
+        domain.owner.canonicalKey != owner || domain.storeName != storeName || domain.epoch != epoch ||
+        !domain.roots.exists(_.collection == root))
+      Consequence.configurationInvalid("Snapshot boundary is not owned by this domain")
+    else _with_connection { connection =>
+      SqlDataStore.readDeferredCollectionSnapshotC(connection) { for {
+        _ <- admission.verifyC(this, domain, root)
+        _ <- _managed_borrow_admission.get.apply()
+        cursor <- _verify_component_domain(connection, domain)
+        _ <- if (cursor.lastSequence >= lastSequence) Consequence.unit
+             else Consequence.stateConflict("Snapshot boundary is ahead of the owned stream")
+        _ <- admission.verifyC(this, domain, root)
+        _ <- _managed_borrow_admission.get.apply()
+      } yield () }
+    }
+
   /** Read-only verification of retained infrastructure; missing tables never create storage. */
   private[cncf] def reopenComponentEventDomainC(domain: ComponentEventDomain)(using ExecutionContext): Consequence[EventCursorRecordV1] =
     _with_component_event_domain_transaction_c(domain)(_verify_component_domain(_, domain))
@@ -4920,6 +5031,19 @@ class SqlDataStore(
 }
 
 object SqlDataStore {
+  private[cncf] final case class ComponentCollectionCut[A](owner: String, store: String,
+    epoch: String, lastSequence: Long, rows: Vector[A])
+  /** Collection cuts must not reserve the writer while their read snapshot is open. */
+  private[cncf] def readDeferredCollectionSnapshotC[A](connection: Connection)(body: => Consequence[A]): Consequence[A] = {
+    val sqlite = connection.unwrap(classOf[org.sqlite.SQLiteConnection])
+    val config = sqlite.getConnectionConfig
+    val mode = config.getTransactionMode
+    if (!connection.getAutoCommit)
+      throw new IllegalStateException("Collection snapshot requires an idle connection")
+    config.setTransactionMode(org.sqlite.SQLiteConfig.TransactionMode.DEFERRED)
+    try readSnapshotC(connection)(body)
+    finally config.setTransactionMode(mode)
+  }
   /** Keep authority and data reads on the same SQLite snapshot without
     * committing a transaction or leaving connection state changed.
     */

@@ -1179,6 +1179,27 @@ final class Subsystem(
     }
   }
 
+  /** Borrow a verified collection for a read-only snapshot. The caller must
+    * authorize the disclosure separately; this admission only binds the
+    * storage resource and remains valid on this thread during the callback. */
+  private[cncf] def withComponentCollectionSnapshotC[A](
+    component: Component,
+    root: DataStore.CollectionId
+  )(f: (Subsystem.ComponentCollectionSnapshotAdmission, ComponentEventDomain, SqlDataStore) => Consequence[A])
+   (using context: ExecutionContext): Consequence[A] = {
+    if (component == null || root == null || f == null)
+      Consequence.argumentInvalid("Snapshot requires an exact Component and Entity collection")
+    else root match {
+      case _: DataStore.CollectionId.EntityStore =>
+        _with_component_event_domain_c(component, Some(root)) { (domain, store) =>
+          val admission = new Subsystem.ComponentCollectionSnapshotAdmission(store, domain, root)
+          try f(admission, domain, store)
+          finally admission.close()
+        }
+      case _ => Consequence.configurationInvalid("Snapshot requires an exact Entity collection")
+    }
+  }
+
   private[cncf] def readComponentAggregateHistoryC(
     component: Component,
     root: org.simplemodeling.model.datatype.EntityId,
@@ -3264,6 +3285,23 @@ final class Subsystem(
 }
 
 object Subsystem {
+  private[cncf] final class ComponentCollectionSnapshotAdmission private[Subsystem] (
+    private val provider: SqlDataStore,
+    private val domain: ComponentEventDomain,
+    private val root: DataStore.CollectionId
+  ) {
+    private val issuingThread = Thread.currentThread()
+    @volatile private var active = true
+
+    private[Subsystem] def close(): Unit = active = false
+
+    def verifyC(store: SqlDataStore, actualDomain: ComponentEventDomain,
+      actualRoot: DataStore.CollectionId): Consequence[Unit] =
+      if (active && (Thread.currentThread() eq issuingThread) && (store eq provider) &&
+          (actualDomain eq domain) && actualRoot == root) Consequence.unit
+      else Consequence.configurationInvalid("Snapshot admission belongs to a different collection or expired lease")
+  }
+
   private[cncf] final class ComponentDocumentWriterAdmission private[Subsystem] (
     private val provider: SqlDataStore,
     private val domain: ComponentEventDomain,
