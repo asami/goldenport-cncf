@@ -1012,6 +1012,77 @@ final class Subsystem(
       case _ => Consequence.configurationInvalid("EventStore installation requires borrowed managed SQLite")
     }}
 
+  /** Trusted host entry point for stopping admitted legacy EventStore writers.
+    * This only installs the durable fence; it does not migrate or activate a stream.
+    */
+  private[cncf] def fenceLegacyEventWritersC(
+    environment: org.goldenport.cncf.datastore.ComponentDataStore.Environment,
+    inventory: org.goldenport.cncf.event.ComponentEventStreamMigration.HostInventory
+  )(using org.goldenport.cncf.context.ExecutionContext): Consequence[Unit] =
+    _with_event_cursor_store_c(environment) { (declaration, store) => store match {
+      case sql: org.goldenport.cncf.datastore.sql.SqlDataStore =>
+        sql.fenceLegacyEventWritersC(declaration, inventory)
+      case _ => Consequence.configurationInvalid("Legacy writer fencing requires borrowed managed SQLite")
+    }}
+
+  /** Resolve every target through its registered Component and require the same
+    * managed SQLite resource before invoking the migration storage primitive.
+    */
+  private[cncf] def copyFencedLegacyEventsC(
+    environment: org.goldenport.cncf.datastore.ComponentDataStore.Environment,
+    inventory: org.goldenport.cncf.event.ComponentEventStreamMigration.HostInventory,
+    owners: Vector[org.goldenport.cncf.component.ComponentInstanceId],
+    roots: Map[org.goldenport.cncf.event.EventId, org.goldenport.cncf.event.ComponentEventStreamMigration.RootAttribution]
+  )(using org.goldenport.cncf.context.ExecutionContext):
+      Consequence[Vector[org.goldenport.cncf.event.ComponentEventStreamMigration.Partition]] =
+    if (owners == null || owners.isEmpty || owners.contains(null) || owners.distinct.size != owners.size)
+      Consequence.configurationInvalid("Migration requires distinct registered Component owners")
+    else _with_event_cursor_store_c(environment) { (declaration, store) => store match {
+      case source: org.goldenport.cncf.datastore.sql.SqlDataStore =>
+        def resolve(remaining: Vector[org.goldenport.cncf.component.ComponentInstanceId],
+            selected: Vector[ComponentEventDomain]):
+            Consequence[Vector[org.goldenport.cncf.event.ComponentEventStreamMigration.Partition]] =
+          remaining.headOption match {
+            case None => source.copyFencedLegacyEventsC(declaration, inventory, selected, roots)
+            case Some(owner) => components.filter(_.core.instanceId == owner) match {
+              case Vector(component) => _with_component_event_domain_c(component, None, preparinghost = true) { (domain, target) =>
+                if (target.managedResourceOption == source.managedResourceOption)
+                  resolve(remaining.tail, selected :+ domain)
+                else Consequence.configurationInvalid("Migration domains do not share the managed SQLite resource")
+              }
+              case _ => Consequence.configurationInvalid("Migration owner is not one registered Component")
+            }
+          }
+        resolve(owners, Vector.empty)
+      case _ => Consequence.configurationInvalid("Migration requires borrowed managed SQLite")
+    }}
+
+  private[cncf] def recoverFencedLegacyEventsC(
+    environment: org.goldenport.cncf.datastore.ComponentDataStore.Environment,
+    inventory: org.goldenport.cncf.event.ComponentEventStreamMigration.HostInventory,
+    owners: Vector[org.goldenport.cncf.component.ComponentInstanceId],
+    roots: Map[org.goldenport.cncf.event.EventId, org.goldenport.cncf.event.ComponentEventStreamMigration.RootAttribution]
+  )(using org.goldenport.cncf.context.ExecutionContext): Consequence[Unit] =
+    if (owners == null || owners.isEmpty || owners.contains(null) || owners.distinct.size != owners.size)
+      Consequence.configurationInvalid("Recovery requires distinct registered Component owners")
+    else _with_event_cursor_store_c(environment) { (declaration, store) => store match {
+      case source: org.goldenport.cncf.datastore.sql.SqlDataStore =>
+        def resolve(remaining: Vector[org.goldenport.cncf.component.ComponentInstanceId],
+            selected: Vector[ComponentEventDomain]): Consequence[Unit] = remaining.headOption match {
+          case None => source.recoverFencedLegacyEventsC(declaration, inventory, selected, roots)
+          case Some(owner) => components.filter(_.core.instanceId == owner) match {
+            case Vector(component) => _with_component_event_domain_c(component, None, preparinghost = true) { (domain, target) =>
+              if (target.managedResourceOption == source.managedResourceOption)
+                resolve(remaining.tail, selected :+ domain)
+              else Consequence.configurationInvalid("Recovery domains do not share the managed SQLite resource")
+            }
+            case _ => Consequence.configurationInvalid("Recovery owner is not one registered Component")
+          }
+        }
+        resolve(owners, Vector.empty)
+      case _ => Consequence.configurationInvalid("Recovery requires borrowed managed SQLite")
+    }}
+
   /** Captured domain declarations authorize infrastructure setup only. Runtime
     * mutation must separately verify the action's scoped provider identity.
     */
@@ -1038,7 +1109,24 @@ final class Subsystem(
         components.filter(_.core.instanceId == domain.owner) match {
           case Vector(component) =>
             _with_component_event_domain_c(component, None, preparinghost = true) { (selected, store) =>
-              store.prepareComponentEventDomainC(selected).map(_ => ())
+              _event_store_persistence_declaration match {
+                case None => store.prepareComponentEventDomainC(selected).map(_ => ())
+                case Some(_) =>
+                  store.hasRevertedComponentDomainC(selected).flatMap {
+                    case false => store.prepareComponentEventDomainC(selected).map(_ => ())
+                    case true =>
+                      val environment = ComponentDataStore.Environment(
+                        ResolvedParameters.fromResolvedConfiguration(configuration), Some(configuration))
+                      _with_event_cursor_store_c(environment) { (declaration, source) => source match {
+                        case sql: SqlDataStore if sql.managedResourceOption == store.managedResourceOption =>
+                          store.revertedComponentDomainC(selected, declaration).flatMap {
+                            case true => Consequence.unit
+                            case false => Consequence.stateConflict("Reverted Component domain changed during startup")
+                          }
+                        case _ => Consequence.configurationInvalid("Reverted Component domain has a different legacy resource")
+                      }}
+                  }
+              }
             }
           case _ => Consequence.configurationInvalid("Component domain requires one registered instance")
         }

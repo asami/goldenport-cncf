@@ -16,6 +16,9 @@ import org.goldenport.cncf.testutil.TestComponentFactory
 import org.goldenport.cncf.config.RuntimeConfig
 import org.goldenport.cncf.context.{Capability, ExecutionContext, Principal, PrincipalId, SecurityContext}
 import org.goldenport.cncf.datastore.DataStore
+import org.goldenport.cncf.entity.{EntityRevisionBinding, EntityRevisionRepresentation}
+import org.goldenport.cncf.subsystem.SubsystemStoragePlan
+import org.simplemodeling.model.datatype.EntityCollectionId
 import org.goldenport.cncf.display.DisplayProjectionV2Admission
 import org.goldenport.cncf.subsystem.{GenericSubsystemComponentBinding, GenericSubsystemDescriptor, GenericSubsystemFactory, Subsystem}
 import org.goldenport.cncf.testutil.RuntimeBindingAdmissionFixture
@@ -197,6 +200,95 @@ final class PackagedDisplayV2Spec extends AnyWordSpec with Matchers with GivenWh
       }
     }
 
+    "commit an event with a packaged quantity command and independently read both views after restart" in {
+      val provider = "fixture.displayquery.QueryFixtureProvider"
+      _with_car(Some("2"), Some(provider), _queryid, classOf[fixture.displayquery.QueryFixtureFactory],
+        "fixture/displayquery") { car =>
+        val database = car.getParent.resolve("application.db")
+        val entityId = _seed_order(database)
+        val owner = ComponentInstanceId.default(_queryid)
+        val root = DataStore.CollectionId.EntityStore(fixture.displayquery.QueryFixtureEntity.collection)
+        def stream(name: String) = DataStore.CollectionId.EntityStore(EntityCollectionId("demo", "sales", name))
+        val domain = ComponentEventDomain.createC(owner, "application", "quantity-fixture-epoch",
+          Vector(ComponentEventDomain.Root(root, EntityRevisionBinding(EntityRevisionRepresentation.Embedded))),
+          stream("quantity_cursor"), stream("quantity_events"), stream("quantity_index"), stream("quantity_receipts")).TAKE
+        val plan = SubsystemStoragePlan.forComponentDomainsC(Vector(domain)).TAKE
+        val settings = Map(
+          "textus.component.datastores.application.policy" -> "external-required",
+          "textus.datastore.kind" -> "sqlite", "textus.datastore.sqlite.path" -> database.toString)
+        val reader = _caller("alice", id = _queryid)
+        val writerBase = _caller("alice", role = "writer", id = _queryid)
+        val writer = ExecutionContext.withSecurityContext(writerBase,
+          writerBase.security.copy(capabilities = writerBase.security.capabilities + Capability("event_view")))
+        val list = _request("query", "order-list", id = _queryid)
+        val detail = _request("read", "order-detail", Some(entityId), id = _queryid)
+        val history = Request.of(component = _queryid.name, service = "sales", operation = "quantityHistory",
+          properties = List(Property("orderId", entityId, None)))
+        def change(quantity: Int, revision: Long, key: String) = Request.of(component = _queryid.name,
+          service = "sales", operation = "changeQuantityWithEvent", properties = List(
+            Property("orderId", entityId, None), Property("quantity", quantity, None),
+            Property("observedRevision", revision.toString, None), Property("requestKey", key, None)))
+        def raw(): (Long, Long, Long) = Using.resource(DriverManager.getConnection(s"jdbc:sqlite:$database")) { c =>
+          val table = root.collectionName
+          Using.resource(c.prepareStatement(s"""SELECT first_qty, second_qty, revision FROM "$table" WHERE id = ?""")) { q =>
+            q.setString(1, entityId)
+            Using.resource(q.executeQuery()) { rows =>
+              rows.next() shouldBe true
+              (rows.getLong(1), rows.getLong(2), rows.getLong(3))
+            }
+          }
+        }
+        def views(system: Subsystem, amount: String, quantity: String, revision: Long): Unit = {
+          val item = _json(system.executeOperationResponseInContext(list, reader).TAKE)
+            .hcursor.get[Vector[Json]]("items").toOption.get.head
+          val model = _json(system.executeOperationResponseInContext(detail, reader).TAKE)
+          item.hcursor.downField("resource").focus shouldBe model.hcursor.downField("resource").focus
+          model.hcursor.downField("resource").get[String]("revision").toOption shouldBe Some(revision.toString)
+          Vector(item, model).foreach { result =>
+            val fields = result.hcursor.get[Vector[Json]]("fields").toOption.get
+            fields.find(_.hcursor.get[String]("id").toOption.contains("total")).get
+              .hcursor.downField("value").get[String]("amount").toOption shouldBe Some(amount)
+            fields.find(_.hcursor.get[String]("id").toOption.contains("lineCount")).get
+              .hcursor.downField("value").get[String]("number").toOption shouldBe Some("2")
+          }
+          val rows = model.hcursor.downField("group").get[Vector[Json]]("rows").toOption.get
+          rows.size shouldBe 2
+          rows.head.hcursor.get[Vector[Json]]("fields").toOption.get
+            .find(_.hcursor.get[String]("id").toOption.contains("quantity")).get
+            .hcursor.downField("value").get[String]("amount").toOption shouldBe Some(quantity)
+        }
+        val expectedHistory = OperationResponse.Json(Json.arr(Json.arr(Json.fromLong(1L),
+          Json.fromString(entityId), Json.fromString("8"))))
+        val first = _start(car, _queryid, settings, Some(plan))
+        try {
+          raw() shouldBe (2L, 1L, 7L)
+          views(first, "2900", "2", 7L)
+          first.executeOperationResponseInContext(change(3, 7L, "quantity-1"), writer).TAKE shouldBe
+            OperationResponse.Json(Json.fromLong(8L))
+          raw() shouldBe (3L, 1L, 8L)
+          first.executeOperationResponseInContext(history, writer).TAKE shouldBe expectedHistory
+          views(first, "4100", "3", 8L)
+          first.executeOperationResponseInContext(change(3, 7L, "quantity-1"), writer).TAKE shouldBe
+            OperationResponse.Json(Json.fromLong(8L))
+          first.executeOperationResponseInContext(change(4, 7L, "stale"), writer).isSuccess shouldBe false
+          first.executeOperationResponseInContext(change(0, 8L, "invalid"), writer).isSuccess shouldBe false
+          first.executeOperationResponseInContext(change(4, 8L, "denied"), ExecutionContext.create()).isSuccess shouldBe false
+          raw() shouldBe (3L, 1L, 8L)
+          first.executeOperationResponseInContext(history, writer).TAKE shouldBe expectedHistory
+        } finally first.shutdown()
+        val reopened = _start(car, _queryid, settings, Some(plan))
+        try {
+          raw() shouldBe (3L, 1L, 8L)
+          views(reopened, "4100", "3", 8L)
+          reopened.executeOperationResponseInContext(history, writer).TAKE shouldBe expectedHistory
+          reopened.executeOperationResponseInContext(change(3, 7L, "quantity-1"), writer).TAKE shouldBe
+            OperationResponse.Json(Json.fromLong(8L))
+          raw() shouldBe (3L, 1L, 8L)
+          reopened.executeOperationResponseInContext(history, writer).TAKE shouldBe expectedHistory
+        } finally reopened.shutdown()
+      }
+    }
+
     "reject a generated runtime marker that conflicts with the packaged marker" in {
       _with_car(Some("2"), Some("fixture.displayquery.QueryFixtureProvider"), _queryid,
         classOf[fixture.displayquery.QueryFixtureFactory], "fixture/displayquery",
@@ -334,13 +426,19 @@ final class PackagedDisplayV2Spec extends AnyWordSpec with Matchers with GivenWh
   private def _read_count(component: Component): Int =
     component.getClass.getMethod("queryCount").invoke(component).asInstanceOf[Int]
 
-  private def _start(car: Path, id: ComponentId = _id, settings: Map[String, String] = Map.empty): Subsystem = {
+  private def _start(car: Path, id: ComponentId = _id, settings: Map[String, String] = Map.empty,
+    plan: Option[SubsystemStoragePlan] = None): Subsystem = {
     val descriptor = GenericSubsystemDescriptor(path = car, subsystemName = "display-v2-fixture",
       componentBindings = Vector(GenericSubsystemComponentBinding(id.name, version = Some("0.1.0"), componentId = Some(id))))
     val properties = settings + (RuntimeConfig.componentFileKey -> car.toString)
     val configuration = ResolvedConfiguration(Configuration(properties.view.mapValues(ConfigurationValue.StringValue(_))
       .toMap), ConfigurationTrace.empty)
-    val created = GenericSubsystemFactory.default(descriptor, configuration = configuration)
-    Subsystem.withStartupCleanup(created) { RuntimeBindingAdmissionFixture.admit(created) }
+    def create(): Subsystem = GenericSubsystemFactory.default(descriptor, configuration = configuration)
+    val created = plan.fold(create())(_.withConstruction(create()))
+    Subsystem.withStartupCleanup(created) {
+      val admitted = RuntimeBindingAdmissionFixture.admit(created)
+      if (plan.nonEmpty) admitted.prepareConfiguredComponentEventDomainsC().TAKE
+      admitted
+    }
   }
 }

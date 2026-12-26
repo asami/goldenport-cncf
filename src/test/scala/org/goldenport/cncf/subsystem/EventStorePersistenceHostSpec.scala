@@ -147,6 +147,250 @@ final class EventStorePersistenceHostSpec extends AnyWordSpec with Matchers with
   }
 
   "Subsystem selected-event storage admission" should {
+    "durably fence the declared legacy SQLite writer only with matching host coverage" in {
+      val file = path
+      val inventory = ComponentEventStreamMigration.HostInventory("inventory-1",
+        file.toFile.getCanonicalPath, "legacy-v1",
+        Vector(ComponentEventStreamMigration.HostWriter(owner.name, managed = true, stopped = true)), Map.empty)
+      EventStorePersistenceConstruction.withDeclaration(declaration) {
+        TestComponentFactory.withEmptySubsystem(configuration = sharedConfig(file)) { subsystem =>
+          take(subsystem._initialize_event_storage_c(environment(subsystem)))
+          subsystem.fenceLegacyEventWritersC(environment(subsystem), inventory.copy(
+            writers = Vector(ComponentEventStreamMigration.HostWriter(owner.name, managed = true, stopped = false)))).isSuccess shouldBe false
+          subsystem.fenceLegacyEventWritersC(environment(subsystem), inventory.copy(storageId = "/different.sqlite")).isSuccess shouldBe false
+          subsystem.fenceLegacyEventWritersC(environment(subsystem), inventory.copy(
+            writers = Vector(ComponentEventStreamMigration.HostWriter("other", managed = true, stopped = true)))).isSuccess shouldBe false
+          take(subsystem.fenceLegacyEventWritersC(environment(subsystem), inventory))
+          val raw = java.sql.DriverManager.getConnection("jdbc:sqlite:" + file.toString)
+          try {
+            val statement = raw.createStatement()
+            try {
+              val rows = statement.executeQuery("SELECT name, tbl_name FROM sqlite_master WHERE type = 'trigger'")
+              val triggers = Vector.newBuilder[(String, String)]
+              try while (rows.next()) {
+                val name = rows.getString(1)
+                if (name.startsWith("__cncf_migration_fence_")) triggers += name -> rows.getString(2)
+              } finally rows.close()
+              val found = triggers.result()
+              found.size shouldBe 9
+              found.map(_._2).distinct.foreach { table =>
+                val quoted = "\"" + table.replace("\"", "\"\"") + "\""
+                intercept[java.sql.SQLException] {
+                  statement.executeUpdate(s"INSERT INTO $quoted (id) VALUES ('old-writer-attempt')")
+                }
+              }
+            } finally statement.close()
+          } finally raw.close()
+          val selection = take(WorkflowEventSelection.prepareFromStoreC(EventStore.inMemory(selectedPolicy), mixedEvents))
+          val proposal = take(WorkflowCursorEventProposal.prepareC(selection, declaration,
+            take(subsystem.loadEventCursorC(environment(subsystem)))))
+          val base = plan.transition
+          val input = take(proposal.multiGuardPlanC(take(DataStoreConditionalTransitionPlan.create(
+            base.root, base.successor, Vector.empty))))
+          take(subsystem.withWorkflowVerifiedMultiGuardSpaceC(owner, environment(subsystem)) { space =>
+            Vector(base.root, base.successor.asInstanceOf[DataStoreConditionalSuccessor.Update].root).foreach { root =>
+              take(take(space.dataStore(root.collection)).create(root.collection, root.entryId,
+                Record.dataAuto("revision" -> 1L, "status" -> "open")))
+            }
+            val before = stored(space, input)
+            val attempt = take(WorkflowPreparedMultiGuardTransition.prepareC(space, input)).commitVerifiedC()
+            attempt.isSuccess shouldBe false
+            stored(space, input) shouldBe before
+            Consequence.unit
+          })
+        }
+      }
+      EventStorePersistenceConstruction.withDeclaration(declaration) {
+        TestComponentFactory.withEmptySubsystem(configuration = sharedConfig(file)) { subsystem =>
+          subsystem.fenceLegacyEventWritersC(environment(subsystem), inventory).isSuccess shouldBe false
+          take(subsystem.loadEventCursorC(environment(subsystem))).lastSequence shouldBe 0L
+        }
+      }
+    }
+
+    "hold the authority snapshot across a concurrent history rollback" in {
+      val file = path
+      val reader = java.sql.DriverManager.getConnection("jdbc:sqlite:" + file.toString)
+      val writer = java.sql.DriverManager.getConnection("jdbc:sqlite:" + file.toString)
+      try {
+        val setup = reader.createStatement()
+        try {
+          setup.execute("PRAGMA journal_mode=WAL")
+          setup.execute("CREATE TABLE authority (epoch TEXT NOT NULL)")
+          setup.execute("CREATE TABLE history (event TEXT NOT NULL)")
+          setup.execute("INSERT INTO authority VALUES ('active')")
+          setup.execute("INSERT INTO history VALUES ('event-1')")
+        } finally setup.close()
+        def scalar(connection: java.sql.Connection, sql: String): String = {
+          val statement = connection.createStatement()
+          try {
+            val rows = statement.executeQuery(sql)
+            try { rows.next() shouldBe true; rows.getString(1) } finally rows.close()
+          } finally statement.close()
+        }
+        val observed = take(org.goldenport.cncf.datastore.sql.SqlDataStore.readSnapshotC(reader) {
+          val epoch = scalar(reader, "SELECT epoch FROM authority")
+          // The writer commits after the authority read and before the data read.
+          writer.setAutoCommit(false)
+          try {
+            val update = writer.createStatement()
+            try {
+              update.execute("UPDATE authority SET epoch = 'revoked'")
+              update.execute("DELETE FROM history")
+            } finally update.close()
+            writer.commit()
+          } finally writer.setAutoCommit(true)
+          Consequence.success(epoch -> scalar(reader, "SELECT count(*) FROM history"))
+        })
+        observed shouldBe ("active" -> "1")
+        reader.getAutoCommit shouldBe true
+        scalar(reader, "SELECT epoch FROM authority") shouldBe "revoked"
+        scalar(reader, "SELECT count(*) FROM history") shouldBe "0"
+      } finally {
+        writer.close()
+        reader.close()
+      }
+    }
+
+    "copy a fenced legacy event to an owner epoch and invalidate legacy history atomically" in {
+      val file = path
+      val instance = ComponentInstanceId("test.example.MigrationOwner", "migration-owner")
+      val rootCollection = collection("migration_root")
+      val domain = take(ComponentEventDomain.createC(instance, "application", "owner-v2",
+        Vector(ComponentEventDomain.Root(rootCollection, EntityRevisionBinding(EntityRevisionRepresentation.Embedded))),
+        collection("migration_cursor"), collection("migration_events"), collection("migration_indexes"),
+        collection("migration_receipts")))
+      val plan = take(SubsystemStoragePlan.createC(selectedPolicy, declaration, None, Vector(domain)))
+      val event = selectedEvent("fact", "migration").copy(sequence = 1L)
+      val inventory = ComponentEventStreamMigration.HostInventory("migration-inventory", file.toFile.getCanonicalPath,
+        "legacy-v1", Vector(ComponentEventStreamMigration.HostWriter(owner.name, managed = true, stopped = true)),
+        Map(event.id -> instance.componentId))
+      val roots = Map(event.id -> ComponentEventStreamMigration.RootAttribution(instance.componentId,
+        rootCollection, "SO-001", 2L))
+      plan.withConstruction {
+        TestComponentFactory.withEmptySubsystem(configuration = sharedConfig(file)) { subsystem =>
+          take(subsystem._initialize_event_storage_c(environment(subsystem)))
+          val raw = java.sql.DriverManager.getConnection("jdbc:sqlite:" + file.toString)
+          try {
+            def quoted(value: String) = "\"" + value.replace("\"", "\"\"") + "\""
+            val cursor = raw.prepareStatement(s"UPDATE ${quoted(cursorCollection.collectionName)} SET revision = ?, last_sequence = ? WHERE id = ?")
+            try {
+              cursor.setLong(1, 2L); cursor.setString(2, "1"); cursor.setString(3, declaration.cursorEntryId.print)
+              cursor.executeUpdate() shouldBe 1
+            } finally cursor.close()
+            val insert = raw.prepareStatement(s"INSERT INTO ${quoted(eventCollection.collectionName)} (id, event_json) VALUES (?, ?)")
+            try {
+              insert.setString(1, event.id.value); insert.setString(2, EventRecordJsonV2.encodeStorage(event))
+              insert.executeUpdate() shouldBe 1
+            } finally insert.close()
+          } finally raw.close()
+          take(subsystem.fenceLegacyEventWritersC(environment(subsystem), inventory))
+          take(subsystem._with_managed_datastore_lease_c { _ =>
+            subsystem.resolveManagedComponentDataStoreC(environment(subsystem), declaration.serviceRequest).flatMap {
+              case sql: org.goldenport.cncf.datastore.sql.SqlDataStore => sql.managedMultiGuardVerifiedViewC().flatMap { verified =>
+                val missing = verified.copyFencedLegacyEventsC(declaration, inventory, Vector(domain), Map.empty)
+                missing.isSuccess shouldBe false
+                take(verified.installComponentEventDomainC(domain))
+                val failedWriter = java.sql.DriverManager.getConnection("jdbc:sqlite:" + file.toString)
+                try {
+                  val statement = failedWriter.createStatement()
+                  try {
+                    val table = "\"" + domain.eventCollection.collectionName.replace("\"", "\"\"") + "\""
+                    statement.execute(s"CREATE TRIGGER migration_test_failure BEFORE INSERT ON $table BEGIN SELECT RAISE(ABORT, 'injected'); END")
+                  } finally statement.close()
+                } finally failedWriter.close()
+                verified.copyFencedLegacyEventsC(declaration, inventory, Vector(domain), roots).isSuccess shouldBe false
+                take(verified.reopenComponentEventDomainC(domain)).lastSequence shouldBe 0L
+                val removal = java.sql.DriverManager.getConnection("jdbc:sqlite:" + file.toString)
+                try {
+                  val statement = removal.createStatement()
+                  try statement.execute("DROP TRIGGER migration_test_failure") finally statement.close()
+                } finally removal.close()
+                val partitions = take(verified.copyFencedLegacyEventsC(declaration, inventory, Vector(domain), roots))
+                partitions.head.positions.map(_.eventId) shouldBe Vector(event.id)
+                val query = ManagedEventHistory.Query(ComponentManagedMutation.historyNamespace(domain), "SO-001", Vector(event.name), 10)
+                val history = take(verified.readComponentAggregateHistoryRowsC(domain, query))
+                history.size shouldBe 1
+                history.head.getString("event_json").isDefined shouldBe true
+                verified.readCommittedEventHistoryC(eventCollection, query).isSuccess shouldBe false
+                verified.copyFencedLegacyEventsC(declaration, inventory, Vector(domain), roots).isSuccess shouldBe false
+                Consequence.unit
+              }
+              case _ => Consequence.configurationInvalid("fixture requires SQLite")
+            }
+          })
+        }
+      }
+      plan.withConstruction {
+        TestComponentFactory.withEmptySubsystem(configuration = sharedConfig(file)) { subsystem =>
+          take(subsystem._with_managed_datastore_lease_c { _ =>
+            subsystem.resolveManagedComponentDataStoreC(environment(subsystem), declaration.serviceRequest).flatMap {
+              case sql: org.goldenport.cncf.datastore.sql.SqlDataStore => sql.managedMultiGuardVerifiedViewC().flatMap { verified =>
+                take(verified.reopenComponentEventDomainC(domain)).lastSequence shouldBe 1L
+                val query = ManagedEventHistory.Query(ComponentManagedMutation.historyNamespace(domain), "SO-001", Vector(event.name), 10)
+                take(verified.readComponentAggregateHistoryRowsC(domain, query)).size shouldBe 1
+                verified.readCommittedEventHistoryC(eventCollection, query).isSuccess shouldBe false
+                def setCursor(revision: Long, sequence: String): Unit = {
+                  val connection = java.sql.DriverManager.getConnection("jdbc:sqlite:" + file.toString)
+                  try {
+                    val name = "\"" + domain.cursorCollection.collectionName.replace("\"", "\"\"") + "\""
+                    val statement = connection.prepareStatement(s"UPDATE $name SET revision = ?, last_sequence = ? WHERE id = 'global'")
+                    try { statement.setLong(1, revision); statement.setString(2, sequence); statement.executeUpdate() shouldBe 1 }
+                    finally statement.close()
+                  } finally connection.close()
+                }
+                setCursor(2L, "2")
+                verified.recoverFencedLegacyEventsC(declaration, inventory, Vector(domain), roots).isSuccess shouldBe false
+                verified.readCommittedEventHistoryC(eventCollection, query).isSuccess shouldBe false
+                setCursor(1L, "1")
+                // Race a history read with the authority rollback on the actual
+                // managed SQLite store. A read may see either authority epoch,
+                // but a successful read must contain the complete old history.
+                val pool = java.util.concurrent.Executors.newFixedThreadPool(2)
+                val ready = new java.util.concurrent.CountDownLatch(2)
+                val start = new java.util.concurrent.CountDownLatch(1)
+                try {
+                  val reader = pool.submit(new java.util.concurrent.Callable[Consequence[Vector[Record]]] {
+                    def call() = {
+                      ready.countDown()
+                      if (!start.await(10L, java.util.concurrent.TimeUnit.SECONDS))
+                        throw new IllegalStateException("history race start timeout")
+                      verified.readComponentAggregateHistoryRowsC(domain, query)
+                    }
+                  })
+                  val rollback = pool.submit(new java.util.concurrent.Callable[Consequence[Unit]] {
+                    def call() = {
+                      ready.countDown()
+                      if (!start.await(10L, java.util.concurrent.TimeUnit.SECONDS))
+                        throw new IllegalStateException("rollback race start timeout")
+                      verified.recoverFencedLegacyEventsC(declaration, inventory, Vector(domain), roots)
+                    }
+                  })
+                  ready.await(10L, java.util.concurrent.TimeUnit.SECONDS) shouldBe true
+                  start.countDown()
+                  val observed = reader.get(20L, java.util.concurrent.TimeUnit.SECONDS)
+                  take(rollback.get(20L, java.util.concurrent.TimeUnit.SECONDS))
+                  observed.toOption.foreach { rows =>
+                    rows.size shouldBe 1
+                    rows.head.getString("event_json").isDefined shouldBe true
+                  }
+                } finally {
+                  start.countDown()
+                  pool.shutdownNow()
+                  pool.awaitTermination(10L, java.util.concurrent.TimeUnit.SECONDS) shouldBe true
+                }
+                verified.reopenComponentEventDomainC(domain).isSuccess shouldBe false
+                verified.readComponentAggregateHistoryRowsC(domain, query).isSuccess shouldBe false
+                verified.readCommittedEventHistoryC(eventCollection, query).isSuccess shouldBe true
+                Consequence.unit
+              }
+              case _ => Consequence.configurationInvalid("fixture requires SQLite")
+            }
+          })
+        }
+      }
+    }
+
     "install and reopen isolated component domain infrastructure on managed SQLite" in {
       val file = path
       val instance = ComponentInstanceId("test.example.Domain", "domain-owner")

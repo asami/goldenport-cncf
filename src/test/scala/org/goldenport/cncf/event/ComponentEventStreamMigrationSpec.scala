@@ -1,8 +1,10 @@
 package org.goldenport.cncf.event
 
 import java.time.Instant
-import org.goldenport.cncf.component.ComponentId
-import org.goldenport.cncf.datastore.DataStore
+import org.goldenport.cncf.component.{ComponentEventDomain, ComponentId, ComponentInstanceId}
+import org.goldenport.cncf.datastore.{ComponentManagedMutation, DataStore}
+import org.goldenport.cncf.entity.{EntityRevisionBinding, EntityRevisionRepresentation}
+import org.simplemodeling.model.datatype.EntityCollectionId
 import org.goldenport.cncf.validation.ValidationDeclarationProvider
 import org.goldenport.cncf.validation.annotation.ValidationSpecification
 import org.scalatest.matchers.should.Matchers
@@ -66,6 +68,57 @@ final class ComponentEventStreamMigrationSpec extends AnyWordSpec with Matchers 
       })
       planC(crossed, Vector(_sales), attribution).isSuccess shouldBe false
       planC(source, Vector(_sales.copy(epoch = source.epoch)), attribution).isSuccess shouldBe false
+    }
+
+    "require host attribution and stopped managed writer coverage before planning" in {
+      val first = _event("first", 4L)
+      val source = _legacy(first)
+      val inventory = HostInventory("inventory-1", "sqlite-1", source.epoch,
+        Vector(HostWriter("writer-1", managed = true, stopped = true)), Map(first.id -> _sales.owner))
+      planHostInventoryC(source, Vector(_sales), inventory).isSuccess shouldBe true
+      planHostInventoryC(source, Vector(_sales), inventory.copy(ownership = Map.empty)).isSuccess shouldBe false
+      planHostInventoryC(source, Vector(_sales), inventory.copy(writers = Vector.empty)).isSuccess shouldBe false
+      planHostInventoryC(source, Vector(_sales), inventory.copy(writers = Vector(
+        HostWriter("writer-1", managed = true, stopped = false)))).isSuccess shouldBe false
+      planHostInventoryC(source, Vector(_sales), inventory.copy(writers = Vector(
+        HostWriter("writer-1", managed = false, stopped = true)))).isSuccess shouldBe false
+      planHostInventoryC(source, Vector(_sales), inventory.copy(writers = inventory.writers ++ inventory.writers)).isSuccess shouldBe false
+      planHostInventoryC(source, Vector(_sales), inventory.copy(legacyEpoch = "other")).isSuccess shouldBe false
+      planHostInventoryC(source, Vector(_sales), inventory.copy(storageId = "")).isSuccess shouldBe false
+    }
+
+    "reject malformed inventory rows without throwing" in {
+      val first = _event("first", 4L)
+      val source = _legacy(first)
+      val attribution = Map(first.id -> _sales.owner)
+      planC(source.copy(events = Vector(null)), Vector(_sales), attribution).isSuccess shouldBe false
+      planC(source.copy(events = Vector(source.events.head._1 -> null)), Vector(_sales), attribution).isSuccess shouldBe false
+      planC(source.copy(indexes = Vector(null)), Vector(_sales), attribution).isSuccess shouldBe false
+    }
+
+    "bind migrated history to a trusted owner, root, revision and new epoch" in {
+      def collection(name: String) = DataStore.CollectionId.EntityStore(EntityCollectionId("test", "migration", name))
+      val root = collection("root")
+      val domain = ComponentEventDomain.createC(ComponentInstanceId(_sales.owner.name, "default"),
+        "application", _sales.epoch, Vector(ComponentEventDomain.Root(root,
+          EntityRevisionBinding(EntityRevisionRepresentation.Embedded))), collection("cursor"),
+        collection("events"), collection("indexes"), collection("receipts")).TAKE
+      val event = _event("first", 4L)
+      val source = _legacy(event)
+      val inventory = HostInventory("inventory-1", "/db", source.epoch,
+        Vector(HostWriter("writer-1", managed = true, stopped = true)), Map(event.id -> _sales.owner))
+      val attribution = RootAttribution(_sales.owner, root, "SO-001", 2L)
+      val rows = planOwnerHistoryC(source, Vector(domain), inventory, Map(event.id -> attribution)).TAKE
+      val copied = EventHistoryCorrelation.admitStoredRowC(rows.head.eventRows.head._2).TAKE
+      copied.id shouldBe event.id
+      copied.attributes(EventHistoryCorrelation.namespaceAttribute) shouldBe ComponentManagedMutation.historyNamespace(domain)
+      copied.attributes(EventHistoryCorrelation.keyAttribute) shouldBe "SO-001"
+      copied.attributes(ComponentManagedMutation.RevisionAttribute) shouldBe "2"
+      planOwnerHistoryC(source, Vector(domain), inventory, Map.empty).isSuccess shouldBe false
+      planOwnerHistoryC(source, Vector(domain), inventory,
+        Map(event.id -> attribution.copy(collection = collection("other")))).isSuccess shouldBe false
+      planOwnerHistoryC(source, Vector(domain), inventory,
+        Map(event.id -> attribution.copy(revision = 0L))).isSuccess shouldBe false
     }
 
     "reject a rollback observation once a target cursor advances or its epoch changes" in {

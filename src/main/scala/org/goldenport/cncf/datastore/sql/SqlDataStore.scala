@@ -200,6 +200,429 @@ class SqlDataStore(
 
   private val _component_domain_metadata_id = DataStore.StringEntryId("__cncf_domain_metadata_v1")
   private val _component_domain_cursor_id = DataStore.StringEntryId("global")
+  private val _legacy_migration_fence_id = DataStore.StringEntryId("__cncf_legacy_migration_fence_v1")
+  private val _legacy_migration_activation_id = DataStore.StringEntryId("__cncf_legacy_migration_activation_v1")
+
+  /** Host-only fence installation. The marker is deliberately permanent until a
+    * future cutover/rollback operation can prove that reopening is safe. Host
+    * attestation is not a substitute for the transaction-time check below.
+    */
+  private[cncf] def fenceLegacyEventWritersC(
+    declaration: EventStorePersistenceDeclaration,
+    inventory: org.goldenport.cncf.event.ComponentEventStreamMigration.HostInventory
+  )(using ExecutionContext): Consequence[Unit] = {
+    val migration = org.goldenport.cncf.event.ComponentEventStreamMigration
+    if (declaration == null || inventory == null || dialect.name != SqliteDialectDriver.name ||
+        _managed_borrow_resource.isEmpty || _managed_borrow_admission.isEmpty ||
+        declaration.cursorEntryId == _legacy_migration_fence_id)
+      Consequence.configurationInvalid("Legacy writer fence requires the captured managed SQLite host")
+    else for {
+      _ <- migration.validateHostInventoryC(inventory, inventory.legacyEpoch)
+      _ <- if (inventory.writers.map(_.id).toSet == declaration.workflowGrants.map(_.componentId.name).toSet)
+        Consequence.unit else Consequence.configurationInvalid("Legacy writer coverage differs from the captured host declaration")
+      _ <- _with_conditional_transition { connection => for {
+        _ <- _managed_borrow_admission.get.apply()
+        storage <- Consequence {
+          val statement = connection.createStatement()
+          try {
+            val rows = statement.executeQuery("PRAGMA database_list")
+            try {
+              var main: Option[String] = None
+              while (rows.next()) if (rows.getString("name") == "main") main = Option(rows.getString("file"))
+              main.filter(_.nonEmpty).map(path => new java.io.File(path).getCanonicalPath)
+            } finally rows.close()
+          } finally statement.close()
+        }
+        _ <- if (storage.contains(inventory.storageId)) Consequence.unit
+          else Consequence.configurationInvalid("Legacy inventory storage identity differs from the managed SQLite database")
+        _ <- _validate_event_storage_schema(connection, declaration.cursorCollection,
+          Vector("cursor_schema" -> "", "revision" -> 0L, "last_sequence" -> ""))
+        cursor <- _select(connection, declaration.cursorCollection, declaration.cursorEntryId)
+        _ <- cursor match {
+          case Some(row) => EventCursorRecordV1.decodeC(Record(row.fields.filterNot(_.key == "id"))).map(_ => ())
+          case None => Consequence.stateConflict("Legacy cursor is missing")
+        }
+        existing <- _select(connection, declaration.cursorCollection, _legacy_migration_fence_id)
+        _ <- if (existing.isEmpty) Consequence.unit else Consequence.stateConflict("Legacy migration fence already exists")
+        _ <- _insert(connection, declaration.cursorCollection, _legacy_migration_fence_id,
+          Vector("cursor_schema" -> "cncf.legacy-migration-fence.v1", "revision" -> 1L,
+            "last_sequence" -> inventory.inventoryId))
+        // SQLite enforces this even for an older process that does not know
+        // about the application-level marker. DDL and marker commit together.
+        _ <- Consequence {
+          val collections = Vector(declaration.cursorCollection, declaration.eventCollection,
+            declaration.deliveryIndexCollection)
+          val tables = collections.map(_table_name)
+          require(tables.map(_.toLowerCase(java.util.Locale.ROOT)).distinct.size == tables.size,
+            "Legacy event tables must have distinct physical names")
+          val statement = connection.createStatement()
+          try collections.foreach { collection =>
+            val table = _table_name(collection)
+            Vector("INSERT", "UPDATE", "DELETE").foreach { operation =>
+              val trigger = dialect.quoteIdentifier("__cncf_migration_fence_" + table + "_" + operation.toLowerCase(java.util.Locale.ROOT))
+              val target = dialect.quoteIdentifier(table)
+              statement.execute(s"CREATE TRIGGER $trigger BEFORE $operation ON $target BEGIN SELECT RAISE(ABORT, 'legacy event stream fenced'); END")
+            }
+          } finally statement.close()
+        }
+        _ <- _managed_borrow_admission.get.apply()
+      } yield () }
+    } yield ()
+  }
+
+  /** Internal migration primitive. The caller must have admitted every target
+    * domain and established that they share this borrowed physical resource.
+    * A failed transaction leaves both target tables and activation unchanged.
+    */
+  private[cncf] def copyFencedLegacyEventsC(
+    declaration: EventStorePersistenceDeclaration,
+    inventory: org.goldenport.cncf.event.ComponentEventStreamMigration.HostInventory,
+    domains: Vector[ComponentEventDomain],
+    roots: Map[org.goldenport.cncf.event.EventId, org.goldenport.cncf.event.ComponentEventStreamMigration.RootAttribution]
+  )(using ExecutionContext): Consequence[Vector[org.goldenport.cncf.event.ComponentEventStreamMigration.Partition]] = {
+    val migration = org.goldenport.cncf.event.ComponentEventStreamMigration
+    if (declaration == null || inventory == null || domains == null || domains.isEmpty || domains.contains(null) ||
+        roots == null || dialect.name != SqliteDialectDriver.name ||
+        _managed_borrow_resource.isEmpty || _managed_borrow_admission.isEmpty)
+      Consequence.configurationInvalid("Migration requires admitted domains and borrowed managed SQLite")
+    else {
+      val collections = Vector(declaration.cursorCollection, declaration.eventCollection, declaration.deliveryIndexCollection) ++
+        domains.flatMap(domain => _component_domain_schemas(domain).map(_._1))
+      val physical = collections.map(collection => _table_name(collection).toLowerCase(java.util.Locale.ROOT))
+      if (physical.distinct.size != physical.size ||
+          domains.map(_.owner.componentId).distinct.size != domains.size)
+        Consequence.configurationInvalid("Legacy and target domains require distinct physical storage and owners")
+      else _with_conditional_transition { connection => for {
+        _ <- _managed_borrow_admission.get.apply()
+        _ <- migration.validateHostInventoryC(inventory, inventory.legacyEpoch)
+        _ <- if (inventory.writers.map(_.id).toSet == declaration.workflowGrants.map(_.componentId.name).toSet)
+          Consequence.unit else Consequence.configurationInvalid("Legacy writer coverage differs from the captured host declaration")
+        identity <- Consequence {
+          val statement = connection.createStatement()
+          try {
+            val rows = statement.executeQuery("PRAGMA database_list")
+            try {
+              var main: Option[String] = None
+              while (rows.next()) if (rows.getString("name") == "main") main = Option(rows.getString("file"))
+              main.filter(_.nonEmpty).map(path => new java.io.File(path).getCanonicalPath)
+            } finally rows.close()
+          } finally statement.close()
+        }
+        _ <- if (identity.contains(inventory.storageId)) Consequence.unit
+          else Consequence.configurationInvalid("Legacy inventory storage identity differs from the managed SQLite database")
+        fence <- _select(connection, declaration.cursorCollection, _legacy_migration_fence_id)
+        _ <- fence match {
+          case Some(row) if row.getString("cursor_schema").contains("cncf.legacy-migration-fence.v1") &&
+              row.getString("last_sequence").contains(inventory.inventoryId) => Consequence.unit
+          case _ => Consequence.stateConflict("Matching durable legacy fence is missing")
+        }
+        _ <- Consequence {
+          val statement = connection.prepareStatement("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?")
+          try Vector(declaration.cursorCollection, declaration.eventCollection, declaration.deliveryIndexCollection).foreach { collection =>
+            val table = _table_name(collection)
+            Vector("INSERT", "UPDATE", "DELETE").foreach { operation =>
+              val name = "__cncf_migration_fence_" + table + "_" + operation.toLowerCase(java.util.Locale.ROOT)
+              val expected = s"CREATE TRIGGER ${dialect.quoteIdentifier(name)} BEFORE $operation ON ${dialect.quoteIdentifier(table)} BEGIN SELECT RAISE(ABORT, 'legacy event stream fenced'); END"
+              statement.setString(1, name)
+              val rows = statement.executeQuery()
+              try require(rows.next() && rows.getString(1) == expected && !rows.next(), "Legacy fence trigger is missing or differs")
+              finally rows.close()
+            }
+          } finally statement.close()
+        }
+        active <- _select(connection, declaration.eventCollection, _legacy_migration_activation_id)
+        _ <- if (active.isEmpty) Consequence.unit else Consequence.stateConflict("Legacy stream is already migrated")
+        cursorRow <- _multi_guard_logical_record(connection, declaration.cursorCollection, declaration.cursorEntryId)
+        cursor <- EventCursorRecordV1.decodeC(cursorRow)
+        events <- _migration_rows_c(connection, declaration.eventCollection)
+        indexes <- _migration_rows_c(connection, declaration.deliveryIndexCollection)
+        legacy = migration.Legacy(inventory.legacyEpoch, cursor, events, indexes)
+        partitions <- migration.planOwnerHistoryC(legacy, domains, inventory, roots)
+        _ <- partitions.zip(domains).foldLeft(Consequence.unit) { case (previous, (partition, domain)) => previous.flatMap { _ => for {
+          _ <- _managed_borrow_admission.get.apply()
+          _ <- _prepare_pristine_migration_domain_c(connection, domain)
+          _ <- partition.eventRows.foldLeft(Consequence.unit) { case (acc, (id, row)) =>
+            acc.flatMap(_ => _insert(connection, domain.eventCollection, id, _record_columns(row)))
+          }
+          _ <- partition.indexRows.foldLeft(Consequence.unit) { case (acc, (id, row)) =>
+            acc.flatMap(_ => _insert(connection, domain.deliveryIndexCollection, id, _record_columns(row)))
+          }
+          _ <- _update(connection, domain.cursorCollection, _component_domain_cursor_id, _record_columns(partition.cursor.toRecord))
+          copiedCursor <- _verify_component_domain(connection, domain)
+          _ <- if (copiedCursor.revision == partition.cursor.revision && copiedCursor.lastSequence == partition.cursor.lastSequence)
+            Consequence.unit else Consequence.stateConflict("Migrated cursor readback differs")
+          copiedEvents <- _migration_rows_c(connection, domain.eventCollection)
+          copiedIndexes <- _migration_rows_c(connection, domain.deliveryIndexCollection)
+          _ <- _require_migration_rows_c(copiedEvents, partition.eventRows)
+          _ <- _require_migration_rows_c(copiedIndexes, partition.indexRows)
+        } yield () }}
+        // SQLite DDL is transactional: no other writer can pass the trigger
+        // gap, and rollback restores the original fence on failure.
+        _ <- Consequence {
+          val table = _table_name(declaration.eventCollection)
+          val trigger = dialect.quoteIdentifier("__cncf_migration_fence_" + table + "_insert")
+          val statement = connection.createStatement()
+          try statement.execute(s"DROP TRIGGER $trigger") finally statement.close()
+        }
+        _ <- _insert(connection, declaration.eventCollection, _legacy_migration_activation_id,
+          Vector("event_json" -> inventory.inventoryId))
+        _ <- Consequence {
+          val table = _table_name(declaration.eventCollection)
+          val trigger = dialect.quoteIdentifier("__cncf_migration_fence_" + table + "_insert")
+          val target = dialect.quoteIdentifier(table)
+          val statement = connection.createStatement()
+          try statement.execute(s"CREATE TRIGGER $trigger BEFORE INSERT ON $target BEGIN SELECT RAISE(ABORT, 'legacy event stream fenced'); END")
+          finally statement.close()
+        }
+        _ <- _managed_borrow_admission.get.apply()
+      } yield partitions }
+    }
+  }
+
+  private def _migration_rows_c(connection: Connection, collection: CollectionId):
+      Consequence[Vector[(DataStore.EntryId, Record)]] = for {
+    ids <- Consequence {
+      val statement = connection.createStatement()
+      try {
+        val rows = statement.executeQuery(s"SELECT id FROM ${dialect.quoteIdentifier(_table_name(collection))} ORDER BY id")
+        try {
+          val values = Vector.newBuilder[String]
+          while (rows.next()) values += rows.getString(1)
+          values.result()
+        } finally rows.close()
+      } finally statement.close()
+    }
+    _ <- if (ids.size <= 1024 && !ids.contains(null) && ids.distinct.size == ids.size) Consequence.unit
+      else Consequence.stateConflict("Migration inventory is unbounded or has invalid identities")
+    rows <- ids.foldLeft(Consequence.success(Vector.empty[(DataStore.EntryId, Record)])) { (previous, value) => for {
+      collected <- previous
+      id = DataStore.StringEntryId(value)
+      row <- _multi_guard_logical_record(connection, collection, id)
+    } yield collected :+ ((id: DataStore.EntryId) -> row) }
+  } yield rows
+
+  /** Restore the legacy stream only from a fully verified fenced inventory.
+    * If activation occurred, every target must still equal its initial copy;
+    * its metadata is revoked in the same transaction as legacy reactivation.
+    */
+  private[cncf] def recoverFencedLegacyEventsC(
+    declaration: EventStorePersistenceDeclaration,
+    inventory: org.goldenport.cncf.event.ComponentEventStreamMigration.HostInventory,
+    domains: Vector[ComponentEventDomain],
+    roots: Map[org.goldenport.cncf.event.EventId, org.goldenport.cncf.event.ComponentEventStreamMigration.RootAttribution]
+  )(using ExecutionContext): Consequence[Unit] = {
+    val migration = org.goldenport.cncf.event.ComponentEventStreamMigration
+    if (declaration == null || inventory == null || domains == null || domains.isEmpty || domains.contains(null) ||
+        roots == null || dialect.name != SqliteDialectDriver.name ||
+        _managed_borrow_resource.isEmpty || _managed_borrow_admission.isEmpty)
+      Consequence.configurationInvalid("Legacy recovery requires admitted domains and borrowed managed SQLite")
+    else _with_conditional_transition { connection => for {
+      _ <- _managed_borrow_admission.get.apply()
+      _ <- migration.validateHostInventoryC(inventory, inventory.legacyEpoch)
+      collections = Vector(declaration.cursorCollection, declaration.eventCollection, declaration.deliveryIndexCollection) ++
+        domains.flatMap(domain => _component_domain_schemas(domain).map(_._1))
+      names = collections.map(collection => _table_name(collection).toLowerCase(java.util.Locale.ROOT))
+      _ <- if (names.distinct.size == names.size && domains.map(_.owner.componentId).distinct.size == domains.size)
+        Consequence.unit else Consequence.configurationInvalid("Recovery requires distinct physical domains and owners")
+      _ <- if (inventory.writers.map(_.id).toSet == declaration.workflowGrants.map(_.componentId.name).toSet)
+        Consequence.unit else Consequence.configurationInvalid("Legacy writer coverage differs from host declaration")
+      path <- Consequence {
+        val statement = connection.createStatement()
+        try {
+          val rows = statement.executeQuery("PRAGMA database_list")
+          try {
+            var value: Option[String] = None
+            while (rows.next()) if (rows.getString("name") == "main") value = Option(rows.getString("file"))
+            value.filter(_.nonEmpty).map(x => new java.io.File(x).getCanonicalPath)
+          } finally rows.close()
+        } finally statement.close()
+      }
+      _ <- if (path.contains(inventory.storageId)) Consequence.unit
+        else Consequence.configurationInvalid("Legacy recovery database identity differs")
+      fence <- _select(connection, declaration.cursorCollection, _legacy_migration_fence_id)
+      _ <- fence match {
+        case Some(row) if row.getString("cursor_schema").contains("cncf.legacy-migration-fence.v1") &&
+            row.getString("last_sequence").contains(inventory.inventoryId) => Consequence.unit
+        case _ => Consequence.stateConflict("Matching legacy fence is missing")
+      }
+      _ <- Consequence {
+        val statement = connection.prepareStatement("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?")
+        try Vector(declaration.cursorCollection, declaration.eventCollection, declaration.deliveryIndexCollection).foreach { collection =>
+          val table = _table_name(collection)
+          Vector("INSERT", "UPDATE", "DELETE").foreach { operation =>
+            val name = "__cncf_migration_fence_" + table + "_" + operation.toLowerCase(java.util.Locale.ROOT)
+            val expected = s"CREATE TRIGGER ${dialect.quoteIdentifier(name)} BEFORE $operation ON ${dialect.quoteIdentifier(table)} BEGIN SELECT RAISE(ABORT, 'legacy event stream fenced'); END"
+            statement.setString(1, name)
+            val rows = statement.executeQuery()
+            try require(rows.next() && rows.getString(1) == expected && !rows.next(), "Legacy fence trigger differs")
+            finally rows.close()
+          }
+        } finally statement.close()
+      }
+      marker <- _select(connection, declaration.eventCollection, _legacy_migration_activation_id)
+      _ <- marker match {
+        case None => Consequence.unit
+        case Some(row) if row.getString("event_json").contains(inventory.inventoryId) => Consequence.unit
+        case _ => Consequence.stateConflict("Legacy activation belongs to a different migration")
+      }
+      cursorRow <- _multi_guard_logical_record(connection, declaration.cursorCollection, declaration.cursorEntryId)
+      cursor <- EventCursorRecordV1.decodeC(cursorRow)
+      events <- _migration_rows_c(connection, declaration.eventCollection)
+      indexes <- _migration_rows_c(connection, declaration.deliveryIndexCollection)
+      original = events.filterNot(_._1.print == _legacy_migration_activation_id.print)
+      partitions <- migration.planOwnerHistoryC(migration.Legacy(inventory.legacyEpoch, cursor, original, indexes),
+        domains, inventory, roots)
+      _ <- partitions.zip(domains).foldLeft(Consequence.unit) { case (previous, (partition, domain)) => previous.flatMap { _ =>
+        marker match {
+          case None => for {
+            _ <- _prepare_pristine_migration_domain_c(connection, domain)
+            _ <- _update(connection, domain.receiptCollection, _component_domain_metadata_id,
+              Vector("epoch" -> ("revoked:" + domain.epoch),
+                "receipt_json" -> _legacy_reversion_binding(domain, declaration)))
+          } yield ()
+          case Some(_) => for {
+            current <- _verify_component_domain(connection, domain)
+            _ <- migration.validateRollbackObservationC(Vector(partition), Vector(partition.target -> current))
+            actualEvents <- _migration_rows_c(connection, domain.eventCollection)
+            actualIndexes <- _migration_rows_c(connection, domain.deliveryIndexCollection)
+            receipts <- _migration_rows_c(connection, domain.receiptCollection)
+            _ <- _require_migration_rows_c(actualEvents, partition.eventRows)
+            _ <- _require_migration_rows_c(actualIndexes, partition.indexRows)
+            _ <- if (receipts.map(_._1.print) == Vector(_component_domain_metadata_id.print)) Consequence.unit
+              else Consequence.stateConflict("Target has receipts beyond its initial migration state")
+            // This makes all pre-existing target handles fail domain admission.
+            _ <- _update(connection, domain.receiptCollection, _component_domain_metadata_id,
+              Vector("epoch" -> ("revoked:" + domain.epoch),
+                "receipt_json" -> _legacy_reversion_binding(domain, declaration)))
+            revoked <- _select(connection, domain.receiptCollection, _component_domain_metadata_id)
+            _ <- if (revoked.flatMap(_.getString("epoch")).contains("revoked:" + domain.epoch)) Consequence.unit
+              else Consequence.stateConflict("Target epoch revocation did not persist")
+          } yield ()
+        }
+      }}
+      _ <- Consequence {
+        val statement = connection.createStatement()
+        try Vector(declaration.cursorCollection, declaration.eventCollection, declaration.deliveryIndexCollection).foreach { collection =>
+          val table = _table_name(collection)
+          Vector("INSERT", "UPDATE", "DELETE").foreach { operation =>
+            val name = "__cncf_migration_fence_" + table + "_" + operation.toLowerCase(java.util.Locale.ROOT)
+            statement.execute(s"DROP TRIGGER ${dialect.quoteIdentifier(name)}")
+          }
+        } finally statement.close()
+      }
+      _ <- marker match {
+        case Some(_) => _delete(connection, declaration.eventCollection, _legacy_migration_activation_id)
+        case None => Consequence.unit
+      }
+      _ <- _delete(connection, declaration.cursorCollection, _legacy_migration_fence_id)
+      _ <- _managed_borrow_admission.get.apply()
+    } yield () }
+  }
+
+  private def _prepare_pristine_migration_domain_c(connection: Connection,
+      domain: ComponentEventDomain): Consequence[Unit] = for {
+    count <- _component_domain_schemas(domain).foldLeft(Consequence.success(0)) { case (previous, (collection, _)) =>
+      previous.flatMap(n => _table_exists(connection, collection).map(exists => if (exists) n + 1 else n))
+    }
+    _ <- if (count == 0) _install_component_domain(connection, domain).map(_ => ())
+      else if (count == _component_domain_schemas(domain).size) for {
+        cursor <- _verify_component_domain(connection, domain)
+        _ <- if (cursor.revision == 1L && cursor.lastSequence == 0L) Consequence.unit
+          else Consequence.stateConflict("Migration target cursor is not pristine")
+        _ <- _require_empty_event_storage(connection, domain.eventCollection)
+        _ <- _require_empty_event_storage(connection, domain.deliveryIndexCollection)
+        receipts <- _migration_rows_c(connection, domain.receiptCollection)
+        _ <- if (receipts.map(_._1.print) == Vector(_component_domain_metadata_id.print)) Consequence.unit
+          else Consequence.stateConflict("Migration target already has receipts")
+      } yield ()
+      else Consequence.stateConflict("Migration target infrastructure is partial")
+  } yield ()
+
+  private def _legacy_reversion_binding(domain: ComponentEventDomain,
+      declaration: EventStorePersistenceDeclaration): String =
+    io.circe.Json.arr(io.circe.Json.fromString("cncf.legacy-reversion.v1"),
+      io.circe.Json.fromString(domain.owner.canonicalKey), io.circe.Json.fromString(domain.epoch),
+      io.circe.Json.fromString(declaration.storeName),
+      io.circe.Json.fromString(declaration.cursorCollection.print),
+      io.circe.Json.fromString(declaration.cursorEntryId.print),
+      io.circe.Json.fromString(declaration.eventCollection.print),
+      io.circe.Json.fromString(declaration.deliveryIndexCollection.print)).noSpaces
+
+  private[cncf] def hasRevertedComponentDomainC(domain: ComponentEventDomain): Consequence[Boolean] =
+    if (domain == null || _managed_borrow_resource.isEmpty || _managed_borrow_admission.isEmpty)
+      Consequence.configurationInvalid("Reversion check requires the captured managed resource")
+    else _with_connection { connection => for {
+      _ <- _managed_borrow_admission.get.apply()
+      exists <- _table_exists(connection, domain.receiptCollection)
+      metadata <- if (exists) _select(connection, domain.receiptCollection, _component_domain_metadata_id)
+        else Consequence.success(None)
+      _ <- _managed_borrow_admission.get.apply()
+    } yield metadata.exists(_.getString("epoch").contains("revoked:" + domain.epoch)) }
+
+  /** A revoked target can be skipped only after proving the exact bound legacy
+    * declaration is active on this same borrowed SQLite resource. All other
+    * metadata continues through the normal, fail-closed domain verification.
+    */
+  private[cncf] def revertedComponentDomainC(domain: ComponentEventDomain,
+      declaration: EventStorePersistenceDeclaration)(using ExecutionContext): Consequence[Boolean] =
+    if (domain == null || declaration == null || dialect.name != SqliteDialectDriver.name ||
+        _managed_borrow_resource.isEmpty || _managed_borrow_admission.isEmpty)
+      Consequence.configurationInvalid("Reversion check requires the captured managed SQLite host")
+    else _with_connection { connection =>
+      val autoCommit = connection.getAutoCommit
+      connection.setAutoCommit(false)
+      try for {
+        _ <- _managed_borrow_admission.get.apply()
+        exists <- _table_exists(connection, domain.receiptCollection)
+        metadata <- if (exists) _select(connection, domain.receiptCollection, _component_domain_metadata_id)
+          else Consequence.success(None)
+        reverted <- metadata match {
+          case Some(row) if row.getString("epoch").contains("revoked:" + domain.epoch) => for {
+            _ <- if (row.getString("owner_key").contains(domain.owner.canonicalKey) &&
+                row.getString("receipt_json").contains(_legacy_reversion_binding(domain, declaration))) Consequence.unit
+              else Consequence.stateConflict("Revoked target does not match the captured legacy declaration")
+            _ <- _event_storage_schemas(declaration).foldLeft(Consequence.unit) { case (previous, (collection, columns)) =>
+              previous.flatMap(_ => _table_exists(connection, collection)).flatMap {
+                case true => _validate_event_storage_schema(connection, collection, columns)
+                case false => Consequence.stateConflict("Reverted legacy infrastructure is missing")
+              }
+            }
+            cursor <- _select(connection, declaration.cursorCollection, declaration.cursorEntryId)
+            _ <- cursor match {
+              case Some(value) if value.getString("id").contains(declaration.cursorEntryId.print) =>
+                EventCursorRecordV1.decodeC(Record(value.fields.filterNot(_.key == "id"))).map(_ => ())
+              case _ => Consequence.stateConflict("Reverted legacy cursor is missing")
+            }
+            fence <- _select(connection, declaration.cursorCollection, _legacy_migration_fence_id)
+            activation <- _select(connection, declaration.eventCollection, _legacy_migration_activation_id)
+            _ <- if (fence.isEmpty && activation.isEmpty) Consequence.unit
+              else Consequence.stateConflict("Reverted legacy authority remains fenced or activated")
+            _ <- Consequence {
+              val statement = connection.prepareStatement("SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = ?")
+              try Vector(declaration.cursorCollection, declaration.eventCollection, declaration.deliveryIndexCollection).foreach { collection =>
+                Vector("insert", "update", "delete").foreach { operation =>
+                  statement.setString(1, "__cncf_migration_fence_" + _table_name(collection) + "_" + operation)
+                  val rows = statement.executeQuery()
+                  try require(!rows.next(), "Reverted legacy writer remains fenced") finally rows.close()
+                }
+              } finally statement.close()
+            }
+            _ <- _managed_borrow_admission.get.apply()
+          } yield true
+          case _ => Consequence.success(false)
+        }
+      } yield reverted
+      finally {
+        try connection.rollback()
+        finally connection.setAutoCommit(autoCommit)
+      }
+    }
+
+  private def _require_migration_rows_c(actual: Vector[(DataStore.EntryId, Record)],
+      expected: Vector[(DataStore.EntryId, Record)]): Consequence[Unit] =
+    if (actual.map(_._1.print).sorted == expected.map(_._1.print).sorted && expected.forall { case (id, row) =>
+        actual.find(_._1.print == id.print).exists(_._2.fields.sortBy(_.key) == row.fields.sortBy(_.key))
+      }) Consequence.unit else Consequence.stateConflict("Migrated rows differ from the verified candidate")
 
   private def _component_domain_schemas(domain: ComponentEventDomain): Vector[(CollectionId, Vector[(String, Any)])] =
     _event_storage_schemas(domain.cursorCollection, domain.eventCollection, domain.deliveryIndexCollection) :+
@@ -461,13 +884,15 @@ class SqlDataStore(
         _managed_borrow_resource.isEmpty || _managed_borrow_admission.isEmpty ||
         query.correlationNamespace != ComponentManagedMutation.historyNamespace(domain))
       Consequence.configurationInvalid("Component history requires the admitted domain")
-    else ManagedEventHistory.directiveC(query).flatMap { directive => _with_connection { connection => for {
-      _ <- _managed_borrow_admission.get.apply()
-      _ <- _verify_component_domain(connection, domain)
-      _ <- _event_history_schema_c(connection, domain.eventCollection)
-      rows <- _read_event_history_c(connection, domain.eventCollection, directive, query.limit + 1)
-      _ <- _managed_borrow_admission.get.apply()
-    } yield rows }}
+    else ManagedEventHistory.directiveC(query).flatMap { directive => _with_connection { connection =>
+      SqlDataStore.readSnapshotC(connection) { for {
+        _ <- _managed_borrow_admission.get.apply()
+        _ <- _verify_component_domain(connection, domain)
+        _ <- _event_history_schema_c(connection, domain.eventCollection)
+        rows <- _read_event_history_c(connection, domain.eventCollection, directive, query.limit + 1)
+        _ <- _managed_borrow_admission.get.apply()
+      } yield rows }
+    }}
 
   /** Read-only verification of retained infrastructure; missing tables never create storage. */
   private[cncf] def reopenComponentEventDomainC(domain: ComponentEventDomain)(using ExecutionContext): Consequence[EventCursorRecordV1] =
@@ -1414,9 +1839,13 @@ class SqlDataStore(
       Consequence.configurationInvalid("Event history requires its declared entity collection")
     else ManagedEventHistory.directiveC(query).flatMap { directive =>
       _with_connection { connection =>
-        _event_history_schema_c(connection, collection).flatMap { _ =>
-          _read_event_history_c(connection, collection, directive, query.limit + 1)
-        }
+        SqlDataStore.readSnapshotC(connection) { for {
+            _ <- _event_history_schema_c(connection, collection)
+            activated <- _select(connection, collection, _legacy_migration_activation_id)
+            _ <- if (activated.isEmpty) Consequence.unit
+              else Consequence.stateConflict("Legacy event history was migrated; rebaseline against the active owner stream")
+            rows <- _read_event_history_c(connection, collection, directive, query.limit + 1)
+          } yield rows }
       }
     }
 
@@ -1808,6 +2237,12 @@ class SqlDataStore(
       result <- _with_conditional_transition { connection =>
         for {
           _ <- _conditional_multi_guard_authority(invocation)
+          _ <- admitted.additionalGuards.map(_.collection).distinct.foldLeft(Consequence.unit) { (result, collection) =>
+            result.flatMap(_ => _select(connection, collection, _legacy_migration_fence_id)).flatMap {
+              case None => Consequence.unit
+              case Some(_) => Consequence.stateConflict("Guarded event stream is fenced for migration")
+            }
+          }
           _ <- invocation.flatMap(_.preparation) match {
             case None => Consequence.unit
             case Some(prepared) => _validate_prepared_observations_c(connection, prepared)
@@ -1884,6 +2319,13 @@ class SqlDataStore(
       prepared: org.goldenport.cncf.datastore.ManagedEventPreparation): Consequence[Unit] = for {
     _ <- prepared.validateProviderC(this)
     expected <- prepared.recordsC
+    _ <- expected.headOption match {
+      case Some((cursor, _)) => _select(connection, cursor.collection, _legacy_migration_fence_id).flatMap {
+        case None => Consequence.unit
+        case Some(_) => Consequence.stateConflict("Legacy event stream is fenced for migration")
+      }
+      case None => Consequence.stateConflict("Prepared event cursor is missing")
+    }
     actual <- expected.foldLeft(Consequence.success(Vector.empty[(DataStoreObservationTarget, Option[Record])])) {
       case (acc, (target, _)) => for {
         rows <- acc
@@ -3897,6 +4339,18 @@ class SqlDataStore(
 }
 
 object SqlDataStore {
+  /** Keep authority and data reads on the same SQLite snapshot without
+    * committing a transaction or leaving connection state changed.
+    */
+  private[cncf] def readSnapshotC[A](connection: Connection)(body: => Consequence[A]): Consequence[A] = {
+    val autoCommit = connection.getAutoCommit
+    connection.setAutoCommit(false)
+    try body
+    finally {
+      try connection.rollback()
+      finally connection.setAutoCommit(autoCommit)
+    }
+  }
   private[sql] final case class EntityCreateAddress(table: String, exists: Boolean,
     schema: Option[String] = None, oid: Option[Long] = None) {
     private[sql] def _qualified_sql: String = schema.map(PostgreSqlDialectDriver.quoteIdentifier).map(_ + ".").getOrElse("") + PostgreSqlDialectDriver.quoteIdentifier(table)

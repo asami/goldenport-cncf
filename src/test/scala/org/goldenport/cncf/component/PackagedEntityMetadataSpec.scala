@@ -2,7 +2,12 @@ package org.goldenport.cncf.component
 
 import io.circe.Json
 import java.nio.file.{Files, Path, Paths}
-import java.sql.DriverManager
+import java.sql.{Connection, DriverManager, SQLException}
+import java.io.PrintWriter
+import java.lang.reflect.{InvocationHandler, InvocationTargetException, Method, Proxy}
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.logging.Logger
+import javax.sql.DataSource
 import java.util.jar.JarFile
 import java.util.zip.{ZipEntry, ZipOutputStream}
 import scala.jdk.CollectionConverters.*
@@ -15,9 +20,15 @@ import org.goldenport.cncf.config.{CncfConfigurationParameterCatalog, RuntimeCon
 import org.goldenport.cncf.context.{Capability, ExecutionContext, Principal, PrincipalId, SecurityContext}
 import org.goldenport.cncf.datastore.DataStore
 import org.goldenport.cncf.entity.{EntityConcurrencyPolicy, EntityRevisionBinding, EntityRevisionModelKind, EntityRevisionRepresentation}
+import org.goldenport.cncf.entity.view.{ContextualBrowserQuery, ViewCachePolicy}
+import org.goldenport.cncf.directive.Query
+import org.goldenport.cncf.metrics.EntityAccessMetricsRegistry
 import org.goldenport.cncf.entity.runtime.{EntityKind, EntityMemoryPolicy, EntityRuntimeDescriptor, PartitionStrategy, WorkingSetPolicy}
+import org.goldenport.cncf.datastore.ComponentDataStore
+import org.goldenport.cncf.datastore.sql.{ManagedSqlDataStoreResource, SqlDataStore, SqlDataStoreIdentity}
+import org.goldenport.cncf.event.{ComponentEventStreamMigration, EventCursorRecordV1, EventId, EventLane, EventPersistencePolicy, EventRecord, EventRecordJsonV2, EventStorePersistenceDeclaration, EventTypeId}
 import org.goldenport.cncf.security.{EntityApplicationDomain, EntityOperationKind, EntityUsageKind}
-import org.goldenport.cncf.subsystem.{GenericSubsystemComponentBinding, GenericSubsystemDescriptor, GenericSubsystemFactory, Subsystem, SubsystemStoragePlan, SubsystemStoragePlanCodec}
+import org.goldenport.cncf.subsystem.{GenericSubsystemComponentBinding, GenericSubsystemDescriptor, GenericSubsystemFactory, Subsystem, SubsystemStoragePlan, SubsystemStoragePlanCodec, SystemNode, SystemNodeConstruction}
 import org.goldenport.cncf.testutil.RuntimeBindingAdmissionFixture
 import org.goldenport.cncf.validation.ValidationDeclarationProvider
 import org.goldenport.cncf.validation.annotation.ValidationSpecification
@@ -55,6 +66,75 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
   )
 
   "Entity metadata packaged in a CAR" should {
+    "resume the exact legacy authority after a packaged Component migration is rolled back" in {
+      def stream(name: String) = DataStore.CollectionId.EntityStore(EntityCollectionId("major", "minor", name))
+      val owner = ComponentInstanceId.default(_id)
+      val root = DataStore.CollectionId.EntityStore(_collection)
+      val domain = ComponentEventDomain.createC(owner, "application", "migration-v2",
+        Vector(ComponentEventDomain.Root(root, EntityRevisionBinding(EntityRevisionRepresentation.Embedded))),
+        stream("migration_owner_cursor"), stream("migration_owner_events"),
+        stream("migration_owner_index"), stream("migration_owner_receipts")).TAKE
+      val legacyCursor = stream("migration_legacy_cursor")
+      val legacyEvents = stream("migration_legacy_events")
+      val legacyIndexes = stream("migration_legacy_indexes")
+      val writer = ComponentId("org.example.MigrationWorkflow")
+      val grant = EventStorePersistenceDeclaration.WorkflowGrant(writer, "workflow",
+        stream("migration_workflow_root"), stream("migration_workflow_next"))
+      val declaration = EventStorePersistenceDeclaration.createC("events", legacyCursor, legacyEvents,
+        legacyIndexes, Vector(grant)).TAKE
+      val policy = EventPersistencePolicy.createC("migration-policy", Vector(
+        EventPersistencePolicy.Rule(EventTypeId("fact"), EventPersistencePolicy.Mode.Persist))).TAKE
+      val plan = SubsystemStoragePlan.createC(policy, declaration, None, Vector(domain)).TAKE
+      _with_car(_optimistic.updated("revisionRepresentation", Json.fromString("embedded"))) { car =>
+        val database = _database(car)
+        val orderId = _seed_order(database, "revision")
+        val time = java.time.Instant.parse("2026-12-22T00:00:00Z")
+        val event = EventRecord(EventId("test", "migration", Some(time), Some("packaged")),
+          "fact", "fact", Map("kind" -> "original"), Map.empty, time, true,
+          EventRecord.Status.Stored, EventLane.Transactional, 1L)
+        val raw = DriverManager.getConnection("jdbc:sqlite:" + database.toString)
+        try {
+          def quoted(name: String) = "\"" + name.replace("\"", "\"\"") + "\""
+          val statement = raw.createStatement()
+          try {
+            statement.execute(s"CREATE TABLE ${quoted(legacyCursor.collectionName)} (id TEXT PRIMARY KEY, cursor_schema TEXT, revision INTEGER, last_sequence TEXT)")
+            statement.execute(s"CREATE TABLE ${quoted(legacyEvents.collectionName)} (id TEXT PRIMARY KEY, event_json TEXT, event_history_namespace TEXT, event_history_key TEXT, event_history_name TEXT, event_history_sequence INTEGER)")
+            statement.execute(s"CREATE TABLE ${quoted(legacyIndexes.collectionName)} (id TEXT PRIMARY KEY, index_schema TEXT, lookup_key TEXT, event_reference TEXT, sequence TEXT, event_body_digest TEXT)")
+          } finally statement.close()
+          val cursor = raw.prepareStatement(s"INSERT INTO ${quoted(legacyCursor.collectionName)} (id, cursor_schema, revision, last_sequence) VALUES (?, ?, ?, ?)")
+          try { cursor.setString(1, "global"); cursor.setString(2, EventCursorRecordV1.schema); cursor.setLong(3, 2L); cursor.setString(4, "1"); cursor.executeUpdate() }
+          finally cursor.close()
+          val insert = raw.prepareStatement(s"INSERT INTO ${quoted(legacyEvents.collectionName)} (id, event_json) VALUES (?, ?)")
+          try { insert.setString(1, event.id.value); insert.setString(2, EventRecordJsonV2.encodeStorage(event)); insert.executeUpdate() }
+          finally insert.close()
+        } finally raw.close()
+        _runtime_config(car, plan)
+        val inventory = ComponentEventStreamMigration.HostInventory("packaged-inventory", database.toFile.getCanonicalPath,
+          "legacy-v1", Vector(ComponentEventStreamMigration.HostWriter(writer.name, managed = true, stopped = true)),
+          Map(event.id -> _id))
+        val roots = Map(event.id -> ComponentEventStreamMigration.RootAttribution(_id, root, orderId, 7L))
+        given ExecutionContext = _caller
+        def environment(subsystem: Subsystem) = ComponentDataStore.Environment(
+          summon[ExecutionContext].runtime.resolvedParameters, Some(subsystem.configuration))
+        _with_configured_subsystem(car) { subsystem =>
+          _component(subsystem).core.instanceId shouldBe owner
+          subsystem.fenceLegacyEventWritersC(environment(subsystem), inventory).TAKE
+          subsystem.copyFencedLegacyEventsC(environment(subsystem), inventory, Vector(owner), roots).TAKE.size shouldBe 1
+        }
+        _with_configured_subsystem(car) { subsystem =>
+          _component(subsystem).core.instanceId shouldBe owner
+          subsystem.recoverFencedLegacyEventsC(environment(subsystem), inventory, Vector(owner), roots).TAKE
+        }
+        _with_configured_subsystem(car) { subsystem =>
+          _component(subsystem).core.instanceId shouldBe owner
+          val before = _stored(database, orderId, "revision")
+          subsystem.executeOperationResponseInContext(
+            _change(orderId, 4100L, 7L, "changeTotalWithEvent", Some("after-rollback")), _caller).isSuccess shouldBe false
+          _stored(database, orderId, "revision") shouldBe before
+        }
+      }
+    }
+
     "bind to a component instance whose generated descriptor leaves it open" in {
       Given("a CAR that selects optimistic concurrency, a partition limit and a parameter default")
       _with_car(_optimistic + ("maxPartitions" -> Json.fromInt(7))) { car =>
@@ -112,18 +192,21 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
     }
 
     "start and reopen the configured event domain for an ordinary packaged CAR" in {
-      Given("a packaged Aggregate, a host file and a new SQLite database with one seeded order")
+      val representation = EntityRevisionRepresentation.Embedded
+      Given(s"a packaged Aggregate with $representation revision, a host file and a new SQLite database with one seeded order")
       def _stream_(name: String) =
         DataStore.CollectionId.EntityStore(EntityCollectionId("major", "minor", name))
       val owner = ComponentInstanceId.default(_id)
       val root = DataStore.CollectionId.EntityStore(_collection)
       val domain = ComponentEventDomain.createC(owner, "application", "fixture-epoch",
-        Vector(ComponentEventDomain.Root(root, EntityRevisionBinding(EntityRevisionRepresentation.Embedded))),
+        Vector(ComponentEventDomain.Root(root, EntityRevisionBinding(representation))),
         _stream_("order_cursor"), _stream_("order_events"), _stream_("order_event_index"), _stream_("order_receipts")).TAKE
-      val embedded = _optimistic.updated("revisionRepresentation", Json.fromString("embedded"))
-      _with_car(embedded) { car =>
+      val selected = _optimistic.updated("revisionRepresentation", Json.fromString(
+        if (representation == EntityRevisionRepresentation.Embedded) "embedded" else "detached"))
+      val revisionColumn = representation.storageFieldName
+      _with_car(selected) { car =>
         val database = _database(car)
-        val orderid = _seed_order(database, "revision")
+        val orderid = _seed_order(database, revisionColumn)
         def _request_(total: Long, revision: Long, key: String = "original") =
           _change(orderid, total, revision, "changeTotalWithEvent", Some(key))
         val history = Request.of(component = _id.name, service = "sales", operation = "totalHistory",
@@ -161,7 +244,7 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
               conclusion.display should include("can only use the supplied transaction root")
             case _ => fail("nested datastore acquisition was accepted")
           }
-          _stored(database, orderid, "revision") shouldBe (2900L, 7L)
+          _stored(database, orderid, revisionColumn) shouldBe (2900L, 7L)
 
           val streamtables = Vector(domain.eventCollection, domain.deliveryIndexCollection,
             domain.receiptCollection, domain.cursorCollection)
@@ -172,7 +255,7 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
             withClue(s"$operation on ${collection.collectionName}: ") {
               _with_abort_on_write(database, collection, operation) {
                 subsystem.executeOperationResponseInContext(_request_(4100L, 7L), observer).toOption shouldBe None
-                _stored(database, orderid, "revision") shouldBe (2900L, 7L)
+                _stored(database, orderid, revisionColumn) shouldBe (2900L, 7L)
                 _stream_count(database, streamtables) shouldBe before
                 subsystem.componentEventDomainStorageC(owner, install = false)(using observer).TAKE.lastSequence shouldBe 0L
               }
@@ -185,7 +268,7 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
           subsystem.executeOperationResponseInContext(_request_(5000L, 7L), observer).toOption shouldBe None
           subsystem.executeOperationResponseInContext(_request_(5000L, 6L, "stale"), observer).toOption shouldBe None
           subsystem.executeOperationResponseInContext(_request_(4100L, 8L, "noop"), observer).TAKE shouldBe committed
-          _stored(database, orderid, "revision") shouldBe (4100L, 8L)
+          _stored(database, orderid, revisionColumn) shouldBe (4100L, 8L)
           subsystem.executeOperationResponseInContext(history, app).toOption shouldBe None
           val expected = OperationResponse.Json(Json.arr(Json.arr(Json.fromLong(1L),
             Json.fromString(orderid), Json.fromString("8"))))
@@ -194,7 +277,7 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
         And("a second start reopens the retained stream and receipt")
         _with_configured_subsystem(car) { reopened =>
           reopened.componentEventDomainStorageC(owner, install = false)(using observer).TAKE.lastSequence shouldBe 1L
-          _stored(database, orderid, "revision") shouldBe (4100L, 8L)
+          _stored(database, orderid, revisionColumn) shouldBe (4100L, 8L)
           val expected = OperationResponse.Json(Json.arr(Json.arr(Json.fromLong(1L),
             Json.fromString(orderid), Json.fromString("8"))))
           reopened.executeOperationResponseInContext(history, observer).TAKE shouldBe expected
@@ -202,7 +285,7 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
             OperationResponse.Json(Json.fromLong(9L))
           reopened.executeOperationResponseInContext(_request_(4100L, 7L), observer).TAKE shouldBe
             OperationResponse.Json(Json.fromLong(8L))
-          _stored(database, orderid, "revision") shouldBe (5000L, 9L)
+          _stored(database, orderid, revisionColumn) shouldBe (5000L, 9L)
           reopened.componentEventDomainStorageC(owner, install = false)(using observer).TAKE.lastSequence shouldBe 2L
         }
         And("a configuration with a different epoch fails without rewriting durable history")
@@ -213,7 +296,117 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
           case Consequence.Failure(conclusion) => conclusion.display should include("owner and epoch")
           case _ => fail("startup accepted a different event domain epoch")
         }
-        _stored(database, orderid, "revision") shouldBe (5000L, 9L)
+        _stored(database, orderid, revisionColumn) shouldBe (5000L, 9L)
+      }
+    }
+
+    "recover a declared packaged aggregate after a real commit loses its acknowledgement" in {
+      def stream(name: String) = DataStore.CollectionId.EntityStore(EntityCollectionId("major", "minor", name))
+      val owner = ComponentInstanceId.default(_id)
+      val domain = ComponentEventDomain.createC(owner, "application", "lost-ack-epoch",
+        Vector(ComponentEventDomain.Root(DataStore.CollectionId.EntityStore(_collection),
+          EntityRevisionBinding(EntityRevisionRepresentation.Embedded))),
+        stream("ack_cursor"), stream("ack_events"), stream("ack_index"), stream("ack_receipts")).TAKE
+      Vector("complete", "receipt", "event", "index", "cursor", "root", "mismatch").foreach { mode =>
+        withClue(s"lost acknowledgement $mode: ") {
+          _with_car(_optimistic.updated("revisionRepresentation", Json.fromString("embedded"))) { car =>
+            val database = _database(car)
+            val id = _seed_order(database, "revision")
+            val key = "lost-ack-" + java.util.UUID.randomUUID().toString
+            val counterKey = "cncf.fixture.aggregate.invocations." + key
+            val fault = new LostCommitAck
+            def delete(collection: DataStore.CollectionId): String =
+              "DELETE FROM \"" + collection.collectionName.replace("\"", "\"\"") + "\""
+            val corrupt = mode match {
+              case "receipt" => Some(delete(domain.receiptCollection) + " WHERE receipt_json <> ''")
+              case "event" => Some(delete(domain.eventCollection))
+              case "index" => Some(delete(domain.deliveryIndexCollection))
+              case "cursor" => Some(delete(domain.cursorCollection))
+              case "root" => Some(delete(DataStore.CollectionId.EntityStore(_collection)))
+              case "mismatch" => Some("UPDATE \"" + domain.eventCollection.collectionName +
+                "\" SET event_json = '{}' ")
+              case _ => None
+            }
+            try _with_fault_subsystem(car, domain, fault) { subsystem =>
+              val metricName = "lost-ack-view-" + key
+              _component(subsystem).viewSpace.registerNamedReadSideView[String](
+                "sales_order", "lost-ack-observer", ViewCachePolicy(metricsName = metricName))(
+                new ContextualBrowserQuery[String] {
+                  def query_with_context(query: Query[_])(using ExecutionContext): Consequence[Vector[String]] =
+                    Consequence.success(Vector.empty)
+                })
+              def invalidations: Long = EntityAccessMetricsRegistry.shared.snapshot()
+                .filter(entry => entry.name == "view.invalidate" && entry.entity.contains(metricName))
+                .map(_.count).sum
+              val beforeInvalidations = invalidations
+              fault.arm(corrupt)
+              val request = _change(id, 4100L, 7L, "changeTotalWithEvent", Some(key))
+              val result = subsystem.executeOperationResponseInContext(request, _caller)
+              fault.fired.get() shouldBe true
+              invalidations - beforeInvalidations shouldBe (if (mode == "complete") 1L else 0L)
+              if (mode == "complete") {
+                result.TAKE shouldBe OperationResponse.Json(Json.fromLong(8L))
+                subsystem.executeOperationResponseInContext(request, _caller).TAKE shouldBe result.TAKE
+                invalidations - beforeInvalidations shouldBe 1L
+                _stored(database, id, "revision") shouldBe (4100L, 8L)
+              } else result match {
+                case Consequence.Failure(conclusion) =>
+                  conclusion.observation.cause.descriptor.facets should contain(
+                    Descriptor.Facet.Reason("transaction-indeterminate"))
+                case _ => fail("incomplete recovery evidence was accepted")
+              }
+              System.getProperty(counterKey) shouldBe "1"
+              val tables = Vector(domain.eventCollection, domain.deliveryIndexCollection)
+              val counts = _stream_count(database, tables)
+              counts shouldBe Vector(if (mode == "event") 0L else 1L,
+                if (mode == "index") 0L else 1L)
+              Using.resource(DriverManager.getConnection(s"jdbc:sqlite:$database")) { connection =>
+                Using.resource(connection.createStatement()) { statement =>
+                  val table = domain.receiptCollection.collectionName.replace("\"", "\"\"")
+                  Using.resource(statement.executeQuery(s"""SELECT COUNT(*),
+                    SUM(CASE WHEN id = '__cncf_domain_metadata_v1' AND receipt_json = '' THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN receipt_json <> '' THEN 1 ELSE 0 END) FROM "$table"""")) { rows =>
+                    rows.next() shouldBe true
+                    rows.getLong(1) shouldBe (if (mode == "receipt") 1L else 2L)
+                    rows.getLong(2) shouldBe 1L
+                    rows.getLong(3) shouldBe (if (mode == "receipt") 0L else 1L)
+                  }
+                }
+              }
+            } finally System.clearProperty(counterKey)
+          }
+        }
+      }
+    }
+
+    "reject a detached root for the component event domain without changing storage" in {
+      def stream(name: String) =
+        DataStore.CollectionId.EntityStore(EntityCollectionId("major", "minor", name))
+      val streams = Vector(stream("order_cursor"), stream("order_events"),
+        stream("order_event_index"), stream("order_receipts"))
+      _with_car(_optimistic.updated("revisionRepresentation", Json.fromString("detached"))) { car =>
+        val database = _database(car)
+        val orderid = _seed_order(database)
+        val result = ComponentEventDomain.createC(ComponentInstanceId.default(_id), "application", "fixture-epoch",
+          Vector(ComponentEventDomain.Root(DataStore.CollectionId.EntityStore(_collection),
+            EntityRevisionBinding(EntityRevisionRepresentation.Detached))),
+          streams(0), streams(1), streams(2), streams(3))
+        result match {
+          case Consequence.Failure(conclusion) => conclusion.display should include("embedded roots")
+          case _ => fail("component event domain accepted a detached root")
+        }
+        _stored(database, orderid) shouldBe (2900L, 7L)
+        Using.resource(DriverManager.getConnection(s"jdbc:sqlite:$database")) { connection =>
+          Using.resource(connection.prepareStatement("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?")) { statement =>
+            streams.foreach { collection =>
+              statement.setString(1, collection.collectionName)
+              Using.resource(statement.executeQuery()) { rows =>
+                rows.next() shouldBe true
+                rows.getLong(1) shouldBe 0L
+              }
+            }
+          }
+        }
       }
     }
 
@@ -434,6 +627,10 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
 
   private def _runtime_config(car: Path, domain: ComponentEventDomain): Unit = {
     val plan = SubsystemStoragePlan.forComponentDomainsC(Vector(domain)).TAKE
+    _runtime_config(car, plan)
+  }
+
+  private def _runtime_config(car: Path, plan: SubsystemStoragePlan): Unit = {
     val ConfigurationValue.StringValue(storage) = SubsystemStoragePlanCodec.encode(plan).TAKE: @unchecked
     val directory = Files.createDirectories(car.getParent.resolve(".textus"))
     Files.writeString(car.getParent.resolve("assembly.yaml"),
@@ -480,6 +677,82 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
       try run(subsystem)
       finally Subsystem.shutdownOwned(subsystem)
     } finally runtime.closeEmbedding()
+  }
+
+  private final class LostCommitAck {
+    private val armed = new AtomicBoolean(false)
+    val fired = new AtomicBoolean(false)
+    @volatile private var corrupt: Option[String] = None
+    def arm(table: Option[String]): Unit = { corrupt = table; armed.set(true) }
+    def connection(underlying: Connection): Connection =
+      Proxy.newProxyInstance(classOf[Connection].getClassLoader, Array(classOf[Connection]), new InvocationHandler {
+        def invoke(proxy: Any, method: Method, args: Array[AnyRef]): AnyRef = {
+          val arguments = Option(args).getOrElse(Array.empty[AnyRef])
+          val result = try method.invoke(underlying, arguments*) catch {
+            case error: InvocationTargetException => throw error.getCause
+          }
+          if (method.getName == "commit" && armed.compareAndSet(true, false)) {
+            fired.set(true)
+            corrupt.foreach { sql =>
+              Using.resource(underlying.createStatement()) { statement =>
+                statement.executeUpdate(sql)
+              }
+              underlying.commit()
+            }
+            throw new SQLException("fixture: acknowledgement lost after actual commit")
+          }
+          result
+        }
+      }).asInstanceOf[Connection]
+  }
+
+  private final class FaultSource(source: DataSource, fault: LostCommitAck) extends DataSource {
+    def getConnection(): Connection = fault.connection(source.getConnection())
+    def getConnection(user: String, password: String): Connection = fault.connection(source.getConnection(user, password))
+    def getLogWriter(): PrintWriter = source.getLogWriter()
+    def setLogWriter(writer: PrintWriter): Unit = source.setLogWriter(writer)
+    def getLoginTimeout(): Int = source.getLoginTimeout()
+    def setLoginTimeout(seconds: Int): Unit = source.setLoginTimeout(seconds)
+    def getParentLogger(): Logger = source.getParentLogger()
+    def unwrap[T](iface: Class[T]): T = source.unwrap(iface)
+    def isWrapperFor(iface: Class[?]): Boolean = source.isWrapperFor(iface)
+  }
+
+  private def _with_fault_subsystem[A](car: Path, domain: ComponentEventDomain, fault: LostCommitAck)
+      (run: Subsystem => A): A = {
+    val node = SystemNode.create()
+    val binding = node.bind()
+    val lease = binding.acquireLeaseC().TAKE
+    val database = _database(car).toString
+    val identity = SqlDataStoreIdentity.sqliteC(database,
+      SqlDataStoreIdentity.Credential.reference("sqlite", "no-credential"), node.hmacKey,
+      properties = Map("normalize-column-names" -> "false")).TAKE
+    val original = SqlDataStore.managedSqliteResourceC(database).TAKE
+    val decorated = ManagedSqlDataStoreResource.hikari(new FaultSource(original.datasource, fault),
+      () => original.closeC().TAKE)
+    try {
+      node.resolveC(lease, identity)(Consequence.success(decorated)).TAKE
+      val descriptor = GenericSubsystemDescriptor(path = car, subsystemName = "packaged-entity-fixture",
+        componentBindings = Vector(GenericSubsystemComponentBinding(_id.name, version = Some("0.1.0"), componentId = Some(_id))))
+      val settings = Map(RuntimeConfig.componentFileKey -> car.toString,
+        "textus.component.datastores.application.policy" -> "external-required",
+        "textus.datastore.kind" -> "sqlite", "textus.datastore.sqlite.path" -> database)
+      val configuration = ResolvedConfiguration(
+        Configuration(settings.view.mapValues(ConfigurationValue.StringValue(_)).toMap), ConfigurationTrace.empty)
+      val plan = SubsystemStoragePlan.forComponentDomainsC(Vector(domain)).TAKE
+      val subsystem = SystemNodeConstruction.withNode(node) {
+        val created = plan.withConstruction(GenericSubsystemFactory.default(descriptor, configuration = configuration))
+        Subsystem.withStartupCleanup(created) {
+          val admitted = RuntimeBindingAdmissionFixture.admit(created)
+          admitted.prepareConfiguredComponentEventDomainsC().TAKE
+          admitted
+        }
+      }
+      try run(subsystem) finally subsystem.shutdown()
+    } finally {
+      binding.release()
+      node.shutdownC().TAKE
+    }
   }
 
   private def _with_subsystem[A](car: Path)(run: Subsystem => A): A = {

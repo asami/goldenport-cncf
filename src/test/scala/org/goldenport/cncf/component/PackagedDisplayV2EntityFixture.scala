@@ -14,9 +14,12 @@ import org.goldenport.cncf.component.{Component, ComponentCreate, ComponentDescr
 import org.goldenport.cncf.config.RuntimeOperationSecurityPolicy
 import org.goldenport.cncf.dataintegration.ExchangeDescriptor.*
 import org.goldenport.cncf.directive.Query
+import org.goldenport.cncf.datastore.ComponentMutationArguments
+import org.goldenport.cncf.entity.aggregate.{AggregateCommandDefinition, AggregateDefinition}
+import org.goldenport.cncf.event.{CmlEventCategory, CmlEventDefinition}
 import org.goldenport.cncf.display.{DisplayModel, DisplayProjectionV2, DisplayV2Provider}
 import org.goldenport.cncf.entity.{EntityConcurrencyPolicy, EntityPersistent, EntityPersistentUpdate, EntityQuery,
-  EntityQuerySnapshots, EntityRevisionBinding, EntityRevisionRepresentation, EntitySearchScope, EntitySnapshot,
+  EntityQuerySnapshots, EntityRevisionBinding, EntityRevisionModelKind, EntityRevisionRepresentation, EntitySearchScope, EntitySnapshot,
   EntityVisibilityScope}
 import org.goldenport.cncf.entity.runtime.{EntityCollection, EntityDescriptor, EntityLoader, EntityMemoryPolicy,
   EntityRealm, EntityRealmState, EntityRuntimeDescriptor, EntityRuntimePlan, EntityStorage, PartitionStrategy}
@@ -66,11 +69,20 @@ final class QueryFixtureComponent(runtimeDisplayAbi: Option[String]) extends Com
         partitionStrategy = _plan.partitionStrategy,
         maxPartitions = _plan.maxPartitions,
         maxEntitiesPerPartition = _plan.maxEntitiesPerPartition,
+        revisionModelKind = Some(EntityRevisionModelKind.SimpleEntity),
         revisionRepresentation = Some(EntityRevisionRepresentation.Embedded),
         concurrencyPolicy = Some(_plan.concurrencyPolicy)
       )),
       extensions = runtimeDisplayAbi.map("displayV2Abi" -> _).toMap
     ))
+
+  override def aggregateDefinitions: Vector[AggregateDefinition] =
+    Vector(AggregateDefinition(name = "sales_order", entityName = "order",
+      commands = Vector(AggregateCommandDefinition(name = "changeQuantityWithEvent",
+        events = Vector("salesOrderLineQuantityChanged")))))
+
+  override def eventReceptionDefinitions: Vector[CmlEventDefinition] =
+    Vector(CmlEventDefinition("salesOrderLineQuantityChanged", CmlEventCategory.ActionEvent, Some("updated")))
 
   override def operationDefinitions: Vector[CmlOperationDefinition] = Vector("summary", "detail").map { op =>
     CmlOperationDefinition("sales." + op, "QUERY", inputType = "Unit", outputType = "Order",
@@ -102,7 +114,9 @@ final class QueryFixtureFactory extends Component.PrimaryComponentFactory {
       new QueryFixtureOperation(route.operations.operations.head)
     }
     val combined = ServiceDefinition(name = "sales", operations = OperationDefinitionGroup(NonEmptyVector.of(
-      operation("summary", "limit"), operation("detail", "id"), operation("changeQuantity", "orderId", "quantity"))))
+      operation("summary", "limit"), operation("detail", "id"), operation("changeQuantity", "orderId", "quantity"),
+      operation("changeQuantityWithEvent", "orderId", "quantity", "observedRevision", "requestKey"),
+      operation("quantityHistory", "orderId"))))
     Component.Core.create(id.name, id, ComponentInstanceId.default(id),
       Protocol(services = ServiceDefinitionGroup(Vector(combined))), this)
   }
@@ -111,7 +125,7 @@ final class QueryFixtureFactory extends Component.PrimaryComponentFactory {
 private final class QueryFixtureOperation(delegate: OperationDefinition)
     extends OperationDefinition with OperationAuthorizationProvider {
   val specification = delegate.specification
-  private def _command: Boolean = specification.name == "changeQuantity"
+  private def _command: Boolean = Set("changeQuantity", "changeQuantityWithEvent", "quantityHistory").contains(specification.name)
   def createOperationRequest(input: Request): Consequence[OperationRequest] =
     if (_command) Consequence.success(new CommandAction {
       val request: Request = input
@@ -151,6 +165,33 @@ private final class QueryFixtureCall(val core: ActionCall.Core) extends Function
         _ = _fixture.observeQuery(SecuritySubject.current(using executionContext).subjectId)
         snapshot <- entity_load_snapshot[Order](entityId)
       } yield OperationResponse.Json(row(snapshot, includeLines = true))
+    case "quantityHistory" =>
+      for {
+        id <- exec_from(action_required_property_string("orderId").flatMap(EntityId.parse))
+        history <- exec_from(aggregate_committed_event_history_c(id, Vector("salesOrderLineQuantityChanged")))
+      } yield OperationResponse.Json(Json.fromValues(history.events.map { event =>
+        Json.arr(Json.fromLong(event.sequence), Json.fromString(event.attributes("component.root.id")),
+          Json.fromString(event.attributes("component.root.revision")))
+      }))
+    case "changeQuantityWithEvent" =>
+      for {
+        id <- exec_from(action_required_property_string("orderId").flatMap(EntityId.parse))
+        quantity <- exec_from(_integer("quantity"))
+        revision <- exec_from(action_required_property_string("observedRevision").flatMap(EntityRevision.createC))
+        key <- exec_from(action_required_property_string("requestKey"))
+        snapshot <- exec_from(aggregate_update_observed_with_events_c[Order](
+          "sales_order", id, "changeQuantityWithEvent", revision, key,
+          ComponentMutationArguments.Integer(quantity.toLong))(Order.createC) { (current, arguments) =>
+          arguments match {
+            case ComponentMutationArguments.Integer(value) if value > 0 && value <= 99 =>
+              Consequence.success(current.copy(first = value.toInt))
+            case _ => Consequence.argumentInvalid("Invalid order quantity")
+          }
+        })
+      } yield {
+        _fixture.observeMutation()
+        OperationResponse.Json(Json.fromLong(snapshot.revision.value))
+      }
     case "changeQuantity" =>
       for {
         entityId <- exec_from(action_required_property_string("orderId").flatMap(EntityId.parse))
@@ -168,6 +209,12 @@ private final class QueryFixtureCall(val core: ActionCall.Core) extends Function
 object QueryFixtureEntity {
   val collection: EntityCollectionId = EntityCollectionId("demo", "sales", "order")
   final case class Order(id: EntityId, number: String, first: Int, second: Int, revision: EntityRevision, ownerId: String, permission: String)
+      extends org.goldenport.record.RecordPresentable {
+    def toRecord(): Record = summon[EntityPersistent[Order]].toRecord(this)
+  }
+  object Order {
+    def createC(record: Record): Consequence[Order] = summon[EntityPersistent[Order]].fromRecord(record)
+  }
   final case class QuantityChange(value: Int)
 
   given EntityPersistent[Order] with {
@@ -176,7 +223,11 @@ object QueryFixtureEntity {
       "first_qty" -> value.first, "second_qty" -> value.second, "revision" -> value.revision.value,
       "owner_id" -> value.ownerId, "permission" -> value.permission)
     def fromRecord(record: Record): Consequence[Order] = for {
-      identity <- _value(record, "id").flatMap(value => EntityId.parse(value.toString))
+      identity <- _value(record, "id").flatMap {
+        case value: EntityId => Consequence.success(value)
+        case value: String => EntityId.parse(value)
+        case _ => Consequence.argumentInvalid("Order ID must be an EntityId or canonical String")
+      }
       number <- _value(record, "number")
       first <- _value(record, "first_qty")
       second <- _value(record, "second_qty")

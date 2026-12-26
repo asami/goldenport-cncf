@@ -130,6 +130,11 @@ package fixture.packagedentity {
           aggregate_update_observed_with_events_c[entity.aggregate.SalesOrder](
             "sales_order", id, name, revision, key, ComponentMutationArguments.Integer(total)
           )(entity.aggregate.SalesOrder.createC) { (current, arguments) =>
+            val counterKey = "cncf.fixture.aggregate.invocations." + key
+            System.getProperties.synchronized {
+              val count = Option(System.getProperty(counterKey)).fold(0)(_.toInt)
+              System.setProperty(counterKey, (count + 1).toString)
+            }
             arguments match {
               case ComponentMutationArguments.Integer(-2L) =>
                 val collection = org.goldenport.cncf.datastore.DataStore.CollectionId.EntityStore(id.collection)
