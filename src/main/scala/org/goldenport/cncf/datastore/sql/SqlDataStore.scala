@@ -676,6 +676,587 @@ class SqlDataStore(
     } yield cursor
   }
 
+  // These helpers are used only inside the issuer's existing transaction. A
+  // failed result MUST abort that transaction; none of them commits or opens a
+  // connection. The enclosing issuer also owns authorization and event/receipt
+  // publication, neither of which is implied by these storage operations.
+  private val _document_columns = Vector("owner_key" -> "", "domain_key" -> "", "epoch" -> "", "source_collection" -> "", "source_entry" -> "", "payload" -> "")
+  private val _document_lineage_columns = Vector("owner_key" -> "", "domain_key" -> "", "epoch" -> "", "source_collection" -> "", "source_entry" -> "", "head" -> "", "version" -> 0L)
+  private val _document_lifecycle_columns = Vector("owner_key" -> "", "domain_key" -> "", "epoch" -> "",
+    "source_collection" -> "", "source_entry" -> "", "document_id" -> "", "row_kind" -> "", "hold_key" -> "",
+    "state" -> "", "actor" -> "", "reason" -> "", "observed_at" -> "", "deadline" -> "", "active" -> 0L, "version" -> 0L)
+  private val _document_metadata_id = DataStore.StringEntryId("__cncf_document_metadata_v1")
+  private def _document_version(record: Record): Option[Long] = _document_number(record, "version")
+  private def _document_number(record: Record, name: String): Option[Long] =
+    record.fields.find(_.key == name).flatMap { field =>
+      val value = field.value.single match { case Some(x) => x; case x => x }
+      value match { case x: Long => Some(x); case x: Int => Some(x.toLong); case _ => None }
+    }
+
+  private def _prepare_document_storage_c(connection: Connection, domain: ComponentEventDomain,
+      storage: org.goldenport.cncf.dataintegration.ImmutableDocument.Storage, create: Boolean): Consequence[Unit] = {
+    val collections = if (storage == null) Vector.empty else Vector(storage.documents, storage.lineages, storage.lifecycle)
+    val reserved = domain.roots.map(_.collection) ++ Vector(domain.cursorCollection, domain.eventCollection,
+      domain.deliveryIndexCollection, domain.receiptCollection)
+    val all = collections ++ reserved
+    if (collections.size != 3 || collections.exists(_ == null) ||
+        all.map(x => _table_name(x).toLowerCase(java.util.Locale.ROOT)).distinct.size != all.size)
+      Consequence.configurationInvalid("Document storage requires distinct physical namespaces")
+    else for {
+      addresses <- collections.foldLeft(Consequence.success(Vector.empty[SqlDataStore.EntityCreateAddress])) {
+        (z, c) => z.flatMap(xs => _resolve_create_table(connection, c).map(xs :+ _))
+      }
+      _ <- if (addresses.zip(collections).forall { case (a, c) => a.table == _table_name(c) }) Consequence.unit
+        else Consequence.stateConflict("Document storage aliases an existing table")
+      _ <- addresses.map(_.exists) match {
+        case Vector(false, false, false) if create => for {
+          _ <- _create_table(connection, storage.documents, _document_columns)
+          _ <- _create_table(connection, storage.lineages, _document_lineage_columns)
+          _ <- _create_table(connection, storage.lifecycle, _document_lifecycle_columns)
+          _ <- _insert(connection, storage.documents, _document_metadata_id,
+            Vector("owner_key" -> domain.owner.canonicalKey, "domain_key" -> domain.storeName, "epoch" -> domain.epoch, "source_collection" -> "", "source_entry" -> "", "payload" -> ""))
+          _ <- _insert(connection, storage.lineages, _document_metadata_id,
+            Vector("owner_key" -> domain.owner.canonicalKey, "domain_key" -> domain.storeName, "epoch" -> domain.epoch, "source_collection" -> "", "source_entry" -> "", "head" -> "", "version" -> 0L))
+          _ <- _insert(connection, storage.lifecycle, _document_metadata_id,
+            Vector("owner_key" -> domain.owner.canonicalKey, "domain_key" -> domain.storeName, "epoch" -> domain.epoch,
+              "source_collection" -> "", "source_entry" -> "", "document_id" -> "", "row_kind" -> "metadata",
+              "hold_key" -> "", "state" -> "", "actor" -> "", "reason" -> "", "observed_at" -> "", "deadline" -> "", "active" -> 0L, "version" -> 0L))
+        } yield ()
+        case Vector(true, true, true) => Consequence.unit
+        case _ => Consequence.stateConflict("Document storage is partial")
+      }
+      _ <- _validate_event_storage_schema(connection, storage.documents, _document_columns)
+      _ <- _validate_event_storage_schema(connection, storage.lineages, _document_lineage_columns)
+      _ <- _validate_event_storage_schema(connection, storage.lifecycle, _document_lifecycle_columns)
+      lifemeta <- _select(connection, storage.lifecycle, _document_metadata_id)
+      docmeta <- _select(connection, storage.documents, _document_metadata_id)
+      linmeta <- _select(connection, storage.lineages, _document_metadata_id)
+      _ <- if (docmeta.exists(x => x.getString("owner_key").contains(domain.owner.canonicalKey) &&
+          x.getString("domain_key").contains(domain.storeName) && x.getString("epoch").contains(domain.epoch) && x.getString("source_collection").contains("") && x.getString("source_entry").contains("") && x.getString("payload").contains("")) &&
+          linmeta.exists(x => x.getString("owner_key").contains(domain.owner.canonicalKey) &&
+          x.getString("domain_key").contains(domain.storeName) && x.getString("epoch").contains(domain.epoch) && x.getString("source_collection").contains("") && x.getString("source_entry").contains("") && x.getString("head").contains("") &&
+          _document_version(x).contains(0L)) && lifemeta.exists(x =>
+          x.getString("owner_key").contains(domain.owner.canonicalKey) && x.getString("domain_key").contains(domain.storeName) &&
+          x.getString("epoch").contains(domain.epoch) && x.getString("row_kind").contains("metadata") &&
+          x.getString("source_collection").contains("") && x.getString("source_entry").contains("") &&
+          x.getString("document_id").contains("") && x.getString("hold_key").contains("") &&
+          x.getString("state").contains("") && x.getString("actor").contains("") && x.getString("reason").contains("") &&
+          x.getString("observed_at").contains("") && x.getString("deadline").contains("") &&
+          _document_number(x, "active").contains(0L) && _document_version(x).contains(0L))) Consequence.unit
+        else Consequence.stateConflict("Document storage owner or epoch differs")
+    } yield ()
+  }
+
+  private def _document_entry_id(id: String): EntryId = DataStore.StringEntryId("document:" + id)
+  private def _document_lineage_id(id: String): EntryId = DataStore.StringEntryId("lineage:" + id)
+
+  /** Verify exact admitted source and revision on this connection, then stage an
+    * immutable issue and a conditional lineage advance. Caller must roll back on
+    * every failure and publish event/index/cursor/receipt before commit. */
+  private def _stage_component_document_c(connection: Connection,
+      admission: org.goldenport.cncf.subsystem.Subsystem.ComponentDocumentWriterAdmission,
+      domain: ComponentEventDomain, root: CollectionId,
+      storage: org.goldenport.cncf.dataintegration.ImmutableDocument.Storage,
+      issue: org.goldenport.cncf.dataintegration.ImmutableDocument.Issue)
+      (authorize: Record => Consequence[Unit]): Consequence[org.goldenport.cncf.dataintegration.ImmutableDocument.Stored] = {
+    import org.goldenport.cncf.dataintegration.ImmutableDocument
+    if (dialect.name != SqliteDialectDriver.name || _managed_borrow_resource.isEmpty ||
+        _managed_borrow_admission.isEmpty || admission == null || domain == null || root == null ||
+        issue == null || authorize == null || !domain.roots.exists(_.collection == root))
+      Consequence.configurationInvalid("Document issuance requires an admitted managed SQLite source")
+    else for {
+      _ <- ImmutableDocument.validateC(issue)
+      _ <- if (issue.sourceCollection == root.print) Consequence.unit else Consequence.stateConflict("Document source collection differs")
+      _ <- admission.verifyC(this, domain, root, issue.source)
+      _ <- _managed_borrow_admission.get.apply()
+      _ <- _verify_component_domain(connection, domain)
+      physical <- _required_record(connection, root, issue.source)
+      _ <- authorize(physical)
+      binding = domain.roots.find(_.collection == root).get.revisionBinding
+      actual <- EntityVersionedMutationSupport.revision(physical, binding.storageFieldName)
+      _ <- if (actual.value == issue.sourceRevision) Consequence.unit
+        else Consequence.stateConflict("Document source revision is stale")
+      _ <- _prepare_document_storage_c(connection, domain, storage, create = true)
+      encoded <- ImmutableDocument.encodeC(issue)
+      lid = _document_lineage_id(issue.lineage.id)
+      prior <- _select(connection, storage.lineages, lid)
+      _ <- if (issue.lineage.expectedVersion == 0 && prior.isEmpty) Consequence.unit
+        else if (issue.lineage.expectedVersion > 0 && prior.exists(x =>
+          x.getString("owner_key").contains(domain.owner.canonicalKey) && x.getString("domain_key").contains(domain.storeName) && x.getString("epoch").contains(domain.epoch) &&
+          x.getString("source_collection").contains(root.print) && x.getString("source_entry").contains(issue.source.print) && x.getString("head") == issue.lineage.expectedHead && _document_version(x).contains(issue.lineage.expectedVersion))) Consequence.unit
+        else Consequence.stateConflict("Document lineage head or version is stale")
+      _ <- issue.lineage.predecessor match {
+        case None => Consequence.unit
+        case Some(id) => _read_component_document_c(connection, admission, domain, root, issue.source, storage, id).flatMap { previous =>
+          if (previous.issue.lineage.id == issue.lineage.id &&
+              previous.issue.lineage.expectedVersion + 1 == issue.lineage.expectedVersion) Consequence.unit
+          else Consequence.stateConflict("Document predecessor does not match lineage")
+        }
+      }
+      _ <- _insert(connection, storage.documents, _document_entry_id(issue.id), Vector(
+        "owner_key" -> domain.owner.canonicalKey, "domain_key" -> domain.storeName, "epoch" -> domain.epoch, "source_collection" -> root.print, "source_entry" -> issue.source.print, "payload" -> encoded._1))
+      _ <- if (issue.lineage.expectedVersion == 0)
+        _insert(connection, storage.lineages, lid, Vector("owner_key" -> domain.owner.canonicalKey,
+          "domain_key" -> domain.storeName, "epoch" -> domain.epoch, "source_collection" -> root.print, "source_entry" -> issue.source.print, "head" -> issue.id, "version" -> 1L))
+      else _advance_document_lineage_c(connection, storage.lineages, lid, domain, issue)
+      _ <- admission.verifyC(this, domain, root, issue.source)
+      _ <- _managed_borrow_admission.get.apply()
+    } yield encoded._2
+  }
+
+  private def _advance_document_lineage_c(connection: Connection, collection: CollectionId, id: EntryId,
+      domain: ComponentEventDomain, issue: org.goldenport.cncf.dataintegration.ImmutableDocument.Issue): Consequence[Unit] =
+    Consequence {
+      val table = dialect.quoteIdentifier(_table_name(collection))
+      val statement = connection.prepareStatement(s"UPDATE $table SET head = ?, version = ? WHERE id = ? AND owner_key = ? AND domain_key = ? AND epoch = ? AND source_collection = ? AND source_entry = ? AND head = ? AND version = ?")
+      try {
+        statement.setString(1, issue.id); statement.setLong(2, issue.lineage.expectedVersion + 1)
+        statement.setString(3, id.print); statement.setString(4, domain.owner.canonicalKey)
+        statement.setString(5, domain.storeName); statement.setString(6, domain.epoch)
+        statement.setString(7, issue.sourceCollection); statement.setString(8, issue.source.print)
+        statement.setString(9, issue.lineage.expectedHead.get); statement.setLong(10, issue.lineage.expectedVersion)
+        statement.executeUpdate()
+      } finally statement.close()
+    }.flatMap(count => if (count == 1) Consequence.unit else Consequence.stateConflict("Document lineage advance lost"))
+
+  /** Read within the live lease; caller must authorize the stored material. */
+  private def _read_component_document_c(connection: Connection,
+      admission: org.goldenport.cncf.subsystem.Subsystem.ComponentDocumentWriterAdmission,
+      domain: ComponentEventDomain, root: CollectionId, source: EntryId,
+      storage: org.goldenport.cncf.dataintegration.ImmutableDocument.Storage, id: String): Consequence[org.goldenport.cncf.dataintegration.ImmutableDocument.Stored] =
+    if (admission == null || domain == null || root == null || source == null || id == null || id.isEmpty ||
+        dialect.name != SqliteDialectDriver.name || _managed_borrow_resource.isEmpty || _managed_borrow_admission.isEmpty)
+      Consequence.configurationInvalid("Document read requires an admitted managed source")
+    else for {
+      _ <- admission.verifyC(this, domain, root, source)
+      _ <- _managed_borrow_admission.get.apply()
+      _ <- _verify_component_domain(connection, domain)
+      _ <- _prepare_document_storage_c(connection, domain, storage, create = false)
+      state <- _document_lifecycle_state_c(connection, domain, root, source, storage, id)
+      _ <- if (state.getString("state").contains("retained")) Consequence.unit
+        else Consequence.stateConflict("Document content is unavailable")
+      row <- _select(connection, storage.documents, _document_entry_id(id)).flatMap {
+        case Some(x) if x.getString("owner_key").contains(domain.owner.canonicalKey) &&
+            x.getString("domain_key").contains(domain.storeName) && x.getString("epoch").contains(domain.epoch) &&
+            x.getString("source_collection").contains(root.print) && x.getString("source_entry").contains(source.print) => Consequence.success(x)
+        case _ => Consequence.stateConflict("Document missing or owner/source differs")
+      }
+      payload <- row.getString("payload").map(Consequence.success).getOrElse(Consequence.stateConflict("Document payload missing"))
+      stored <- org.goldenport.cncf.dataintegration.ImmutableDocument.decodeC(payload)
+      _ <- if (stored.issue.id == id && stored.issue.sourceCollection == root.print && stored.issue.source.print == source.print)
+        Consequence.unit else Consequence.stateConflict("Document identity or source differs")
+      _ <- admission.verifyC(this, domain, root, source)
+      _ <- _managed_borrow_admission.get.apply()
+    } yield stored
+
+  private def _document_lifecycle_id(id: String): EntryId = DataStore.StringEntryId("state:" + id)
+  private def _document_lifecycle_hash(parts: String*): String = {
+    val framed = io.circe.Json.fromValues(parts.map(io.circe.Json.fromString)).noSpaces
+    java.security.MessageDigest.getInstance("SHA-256").digest(framed.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+      .map(b => f"${b & 0xff}%02x").mkString
+  }
+  private def _document_lifecycle_row(domain: ComponentEventDomain, root: CollectionId, source: EntryId,
+      document: String, kind: String, hold: String, state: String, actor: String, reason: String,
+      at: String, deadline: String, active: Long, version: Long): Vector[(String, Any)] = Vector(
+    "owner_key" -> domain.owner.canonicalKey, "domain_key" -> domain.storeName, "epoch" -> domain.epoch,
+    "source_collection" -> root.print, "source_entry" -> source.print, "document_id" -> document,
+    "row_kind" -> kind, "hold_key" -> hold, "state" -> state, "actor" -> actor, "reason" -> reason,
+    "observed_at" -> at, "deadline" -> deadline, "active" -> active, "version" -> version)
+
+  private def _initialize_document_lifecycle_c(connection: Connection, domain: ComponentEventDomain,
+      root: CollectionId, source: EntryId, storage: org.goldenport.cncf.dataintegration.ImmutableDocument.Storage,
+      id: String, deadline: Option[java.time.Instant]): Consequence[Unit] =
+    if (deadline == null || deadline.exists(_ == null)) Consequence.configurationInvalid("Invalid document retention policy")
+    else _insert(connection, storage.lifecycle, _document_lifecycle_id(id),
+      _document_lifecycle_row(domain, root, source, id, "document", "", "retained", "", "", "",
+        deadline.fold("")(_.toString), 0L, 1L))
+
+  private def _document_lifecycle_state_c(connection: Connection, domain: ComponentEventDomain, root: CollectionId,
+      source: EntryId, storage: org.goldenport.cncf.dataintegration.ImmutableDocument.Storage, id: String): Consequence[Record] =
+    _required_record(connection, storage.lifecycle, _document_lifecycle_id(id)).flatMap { row =>
+      if (row.getString("owner_key").contains(domain.owner.canonicalKey) && row.getString("domain_key").contains(domain.storeName) &&
+          row.getString("epoch").contains(domain.epoch) && row.getString("source_collection").contains(root.print) &&
+          row.getString("source_entry").contains(source.print) && row.getString("document_id").contains(id) &&
+          row.getString("row_kind").contains("document") && row.getString("hold_key").contains("") &&
+          row.getString("state").exists(x => x == "retained" || x == "disposed") &&
+          row.getString("deadline").isDefined && _document_number(row, "active").exists(_ >= 0) &&
+          _document_version(row).exists(_ > 0)) Consequence.success(row)
+      else Consequence.stateConflict("Document lifecycle metadata differs")
+    }
+
+  private def _document_active_holds_c(connection: Connection, domain: ComponentEventDomain, root: CollectionId,
+      source: EntryId, storage: org.goldenport.cncf.dataintegration.ImmutableDocument.Storage, id: String): Consequence[Long] = Consequence {
+    val table = dialect.quoteIdentifier(_table_name(storage.lifecycle))
+    val statement = connection.prepareStatement(s"SELECT owner_key, domain_key, epoch, source_collection, source_entry, hold_key, state FROM $table WHERE document_id = ? AND row_kind = 'hold'")
+    try {
+      statement.setString(1, id)
+      val rows = statement.executeQuery()
+      try {
+        var count = 0L
+        while (rows.next()) {
+          require(rows.getString(1) == domain.owner.canonicalKey && rows.getString(2) == domain.storeName &&
+            rows.getString(3) == domain.epoch && rows.getString(4) == root.print && rows.getString(5) == source.print &&
+            Option(rows.getString(6)).exists(_.nonEmpty), "Document hold scope differs")
+          rows.getString(7) match {
+            case "active" => count = Math.addExact(count, 1L)
+            case "released" => ()
+            case _ => throw new IllegalStateException("Invalid document hold state")
+          }
+        }
+        count
+      } finally rows.close()
+    } finally statement.close()
+  }
+
+  /** Serialize holds and disposal on the admitted writer. Supplied actor and
+    * policy callbacks are bound by the host to the current authenticated context.
+    * All changes and the append-only transition audit commit together. */
+  private[cncf] def transitionComponentDocumentC(
+      admission: org.goldenport.cncf.subsystem.Subsystem.ComponentDocumentWriterAdmission,
+      domain: ComponentEventDomain, root: CollectionId, source: EntryId,
+      storage: org.goldenport.cncf.dataintegration.ImmutableDocument.Storage, id: String,
+      action: String, hold: String, actor: String, reason: String)
+      (authorize: org.goldenport.cncf.dataintegration.ImmutableDocument.Stored => Consequence[Unit])
+      (currentDeadline: org.goldenport.cncf.dataintegration.ImmutableDocument.Stored => Consequence[Option[java.time.Instant]])
+      (using context: ExecutionContext): Consequence[Unit] = {
+    def valid(x: String): Boolean = x != null && x.nonEmpty && x == x.trim && x.length <= 512
+    if (admission == null || domain == null || root == null || source == null || storage == null ||
+        !valid(id) || !valid(actor) || !valid(reason) || authorize == null || currentDeadline == null ||
+        !Set("hold", "release", "dispose")(action) ||
+        ((action == "hold" || action == "release") && !valid(hold)) ||
+        (action == "dispose" && hold != "") || dialect.name != SqliteDialectDriver.name ||
+        _managed_borrow_resource.isEmpty || _managed_borrow_admission.isEmpty)
+      Consequence.configurationInvalid("Document lifecycle requires admitted source and valid transition")
+    else _with_versioned_mutation { connection => for {
+      _ <- admission.verifyC(this, domain, root, source)
+      _ <- _managed_borrow_admission.get.apply()
+      _ <- _verify_component_domain(connection, domain)
+      document <- _read_component_document_c(connection, admission, domain, root, source, storage, id)
+      _ <- authorize(document)
+      state <- _document_lifecycle_state_c(connection, domain, root, source, storage, id)
+      active = _document_number(state, "active").get
+      version = _document_version(state).get
+      actualHolds <- _document_active_holds_c(connection, domain, root, source, storage, id)
+      _ <- if (actualHolds == active) Consequence.unit else Consequence.stateConflict("Document hold count differs")
+      _ <- if (version < Long.MaxValue && (action != "hold" || active < Long.MaxValue)) Consequence.unit
+        else Consequence.stateConflict("Document lifecycle counter exhausted")
+      holdId = DataStore.StringEntryId("hold:" + _document_lifecycle_hash(id, hold))
+      now = context.clock.instant()
+      _ <- action match {
+        case "hold" => _select(connection, storage.lifecycle, holdId).flatMap {
+          case None => _insert(connection, storage.lifecycle, holdId,
+            _document_lifecycle_row(domain, root, source, id, "hold", hold, "active", actor, reason, now.toString, "", 0L, 1L))
+          case _ => Consequence.stateConflict("Document hold identity already exists")
+        }
+        case "release" => for {
+          existing <- _required_record(connection, storage.lifecycle, holdId)
+          _ <- if (existing.getString("owner_key").contains(domain.owner.canonicalKey) &&
+            existing.getString("domain_key").contains(domain.storeName) && existing.getString("epoch").contains(domain.epoch) &&
+            existing.getString("source_collection").contains(root.print) && existing.getString("source_entry").contains(source.print) &&
+            existing.getString("document_id").contains(id) && existing.getString("row_kind").contains("hold") &&
+            existing.getString("hold_key").contains(hold) && existing.getString("state").contains("active") && active > 0)
+              Consequence.unit else Consequence.stateConflict("Document hold is not active")
+          count <- _update_count(connection, storage.lifecycle, holdId, Vector("state" -> "released"))
+          _ <- if (count == 1) Consequence.unit else Consequence.stateConflict("Document hold release lost")
+        } yield ()
+        case "dispose" => for {
+          configured <- currentDeadline(document)
+          _ <- if (configured != null) Consequence.unit else Consequence.stateConflict("Retention policy unavailable")
+          persisted = state.getString("deadline").getOrElse("")
+          oldDeadline <- Consequence { java.time.Instant.parse(persisted) }
+          _ <- if (active == 0 && configured.exists(t => t != null && !now.isBefore(t)) && !now.isBefore(oldDeadline))
+            Consequence.unit else Consequence.stateConflict("Document is retained")
+          _ <- _dispose_document_content_c(connection, domain, root, source, storage, document)
+        } yield ()
+      }
+      nextActive = if (action == "hold") active + 1 else if (action == "release") active - 1 else active
+      nextState = if (action == "dispose") "disposed" else "retained"
+      afterHolds <- _document_active_holds_c(connection, domain, root, source, storage, id)
+      _ <- if (afterHolds == nextActive) Consequence.unit else Consequence.stateConflict("Document holds changed")
+      _ <- authorize(document)
+      _ <- if (action == "dispose") currentDeadline(document).flatMap { deadline =>
+        if (deadline != null && deadline.exists(t => t != null && !now.isBefore(t))) Consequence.unit
+        else Consequence.stateConflict("Current document retention policy denies disposal")
+      } else Consequence.unit
+      _ <- _document_lifecycle_cas_c(connection, domain, root, source, storage, id, version, active, nextState, nextActive)
+      auditId = DataStore.StringEntryId("audit:" + _document_lifecycle_hash(id, (version + 1).toString))
+      _ <- _insert(connection, storage.lifecycle, auditId, _document_lifecycle_row(domain, root, source,
+        id, "audit", hold, action, actor, reason, now.toString, state.getString("deadline").getOrElse(""), nextActive, version + 1))
+      _ <- versioned_mutation_checkpoint(EntityVersionedMutationCheckpoint.BeforePublish)
+      _ <- admission.verifyC(this, domain, root, source)
+      _ <- _managed_borrow_admission.get.apply()
+    } yield () }
+  }
+
+  private def _document_lifecycle_cas_c(connection: Connection, domain: ComponentEventDomain, root: CollectionId,
+      source: EntryId, storage: org.goldenport.cncf.dataintegration.ImmutableDocument.Storage,
+      id: String, version: Long, active: Long, state: String, nextActive: Long): Consequence[Unit] = Consequence {
+    val table = dialect.quoteIdentifier(_table_name(storage.lifecycle))
+    val statement = connection.prepareStatement(s"UPDATE $table SET state = ?, active = ?, version = ? WHERE id = ? AND owner_key = ? AND domain_key = ? AND epoch = ? AND source_collection = ? AND source_entry = ? AND document_id = ? AND row_kind = 'document' AND state = 'retained' AND active = ? AND version = ?")
+    try {
+      statement.setString(1, state); statement.setLong(2, nextActive); statement.setLong(3, version + 1)
+      statement.setString(4, _document_lifecycle_id(id).print); statement.setString(5, domain.owner.canonicalKey)
+      statement.setString(6, domain.storeName); statement.setString(7, domain.epoch); statement.setString(8, root.print)
+      statement.setString(9, source.print); statement.setString(10, id); statement.setLong(11, active); statement.setLong(12, version)
+      statement.executeUpdate()
+    } finally statement.close()
+  }.flatMap(n => if (n == 1) Consequence.unit else Consequence.stateConflict("Document lifecycle transition lost"))
+
+  private def _dispose_document_content_c(connection: Connection, domain: ComponentEventDomain, root: CollectionId,
+      source: EntryId, storage: org.goldenport.cncf.dataintegration.ImmutableDocument.Storage,
+      document: org.goldenport.cncf.dataintegration.ImmutableDocument.Stored): Consequence[Unit] = for {
+    encoded <- org.goldenport.cncf.dataintegration.ImmutableDocument.encodeC(document.issue)
+    original = encoded._1
+    parsed <- io.circe.parser.parse(original).toOption.map(Consequence.success).getOrElse(Consequence.stateConflict("Invalid document evidence"))
+    evidence <- parsed.hcursor.get[io.circe.Json]("evidence").toOption.map(Consequence.success).getOrElse(Consequence.stateConflict("Missing document evidence"))
+    tombstone = io.circe.Json.obj("schema" -> io.circe.Json.fromString("cncf.document-disposed.v1"), "evidence" -> evidence,
+      "contentDigest" -> io.circe.Json.fromString(document.contentDigest), "evidenceDigest" -> io.circe.Json.fromString(document.evidenceDigest)).noSpaces
+    count <- Consequence {
+      val table = dialect.quoteIdentifier(_table_name(storage.documents))
+      val statement = connection.prepareStatement(s"UPDATE $table SET payload = ? WHERE id = ? AND owner_key = ? AND domain_key = ? AND epoch = ? AND source_collection = ? AND source_entry = ? AND payload = ?")
+      try {
+        statement.setString(1, tombstone); statement.setString(2, _document_entry_id(document.issue.id).print)
+        statement.setString(3, domain.owner.canonicalKey); statement.setString(4, domain.storeName)
+        statement.setString(5, domain.epoch); statement.setString(6, root.print); statement.setString(7, source.print)
+        statement.setString(8, original); statement.executeUpdate()
+      } finally statement.close()
+    }
+    _ <- if (count == 1) Consequence.unit else Consequence.stateConflict("Document disposal lost")
+  } yield ()
+
+  private def _document_receipt_id(domain: ComponentEventDomain, request: org.goldenport.cncf.dataintegration.ImmutableDocument.Request): EntryId = {
+    val identity = io.circe.Json.arr(io.circe.Json.fromString(domain.owner.canonicalKey), io.circe.Json.fromString(domain.storeName),
+      io.circe.Json.fromString(domain.epoch), io.circe.Json.fromString(request.sourceCollection),
+      io.circe.Json.fromString(request.source.print), io.circe.Json.fromString(request.subject),
+      io.circe.Json.fromString(request.tenant), io.circe.Json.fromString(request.purpose), io.circe.Json.fromString(request.key)).noSpaces
+    val hash = java.security.MessageDigest.getInstance("SHA-256").digest(identity.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+      .map(b => f"${b & 0xff}%02x").mkString
+    DataStore.StringEntryId("document-receipt-v1-" + hash)
+  }
+
+  /** Admitted issuer. The host binds request identity to the authenticated caller,
+    * authorizes both callbacks under current policy, and renders only from the
+    * supplied in-transaction physical row. No callback receives a Connection. */
+  private[cncf] def issueComponentDocumentC(
+      admission: org.goldenport.cncf.subsystem.Subsystem.ComponentDocumentWriterAdmission,
+      domain: ComponentEventDomain, root: CollectionId,
+      storage: org.goldenport.cncf.dataintegration.ImmutableDocument.Storage,
+      request: org.goldenport.cncf.dataintegration.ImmutableDocument.Request)
+      (authorizeSource: Record => Consequence[Unit])
+      (authorizeStored: org.goldenport.cncf.dataintegration.ImmutableDocument.Stored => Consequence[Unit])
+      (retention: org.goldenport.cncf.dataintegration.ImmutableDocument.Stored => Consequence[Option[java.time.Instant]])
+      (render: (Record, EntityRevision) => Consequence[org.goldenport.cncf.dataintegration.ImmutableDocument.Issue])
+      (using context: ExecutionContext): Consequence[org.goldenport.cncf.dataintegration.ImmutableDocument.Result] = {
+    import org.goldenport.cncf.dataintegration.ImmutableDocument
+    if (admission == null || domain == null || root == null || request == null || storage == null ||
+        authorizeSource == null || authorizeStored == null || retention == null || render == null || request.source == null ||
+        request.sourceCollection != root.print || dialect.name != SqliteDialectDriver.name ||
+        _managed_borrow_resource.isEmpty || _managed_borrow_admission.isEmpty ||
+        !domain.roots.exists(_.collection == root))
+      Consequence.configurationInvalid("Document issuer requires admitted managed source and callbacks")
+    else ImmutableDocument.requestC(request).flatMap { facts =>
+      admission.verifyC(this, domain, root, request.source).flatMap { _ =>
+        var staged = false
+        val outcome = _with_versioned_mutation { connection => for {
+          _ <- admission.verifyC(this, domain, root, request.source)
+          _ <- _managed_borrow_admission.get.apply()
+          cursor <- _verify_component_domain(connection, domain)
+          receipt <- _select(connection, domain.receiptCollection, _document_receipt_id(domain, request))
+          result <- receipt match {
+            case Some(row) => _document_replay_c(connection, admission, domain, root, storage, request, facts, row, cursor, authorizeStored)
+            case None => for {
+              physical <- _required_record(connection, root, request.source)
+              _ <- authorizeSource(physical)
+              binding = domain.roots.find(_.collection == root).get.revisionBinding
+              revision <- EntityVersionedMutationSupport.revision(physical, binding.storageFieldName)
+              _ <- if (revision.value == request.expectedRevision) Consequence.unit else Consequence.stateConflict("Document source revision is stale")
+              _ <- request.lineage.predecessor match {
+                case None => Consequence.unit
+                case Some(id) => _read_component_document_c(connection, admission, domain, root, request.source, storage, id)
+                  .flatMap(authorizeStored)
+              }
+              issue <- render(physical, revision)
+              _ <- if (ImmutableDocument.matchesRequest(issue, request)) Consequence.unit
+                else Consequence.stateConflict("Rendered document differs from admitted request")
+              document <- _stage_component_document_c(connection, admission, domain, root, storage, issue)(authorizeSource)
+              _ <- request.lineage.predecessor match {
+                case None => Consequence.unit
+                case Some(id) => _read_component_document_c(connection, admission, domain, root, request.source, storage, id)
+                  .flatMap(authorizeStored)
+              }
+              deadline <- retention(document)
+              _ <- _initialize_document_lifecycle_c(connection, domain, root, request.source, storage, document.issue.id, deadline)
+              proposalOption <- cursor.proposeC(1)
+              proposal <- proposalOption.map(Consequence.success).getOrElse(Consequence.stateConflict("Missing document cursor proposal"))
+              now = context.clock.instant()
+              event = EventRecord(EventId.create(ImmutableDocument.EventName, now), ImmutableDocument.EventName,
+                ImmutableDocument.EventName, Map.empty, Map(
+                  EventHistoryCorrelation.namespaceAttribute -> ComponentManagedMutation.historyNamespace(domain),
+                  EventHistoryCorrelation.keyAttribute -> request.source.print,
+                  ComponentManagedMutation.RootIdAttribute -> request.source.print,
+                  ComponentManagedMutation.RevisionAttribute -> revision.value.toString,
+                  ImmutableDocument.DocumentIdAttribute -> issue.id,
+                  ImmutableDocument.SourceCollectionAttribute -> root.print,
+                  ImmutableDocument.ContentDigestAttribute -> document.contentDigest,
+                  ImmutableDocument.EvidenceDigestAttribute -> document.evidenceDigest), now, true, EventRecord.Status.Stored, EventLane.Transactional)
+              created <- EventRecordJsonV2.prepareCreateC(domain.eventCollection, event, proposal.sequences.head)
+              envelope <- created._2.record.getString("event_json").map(Consequence.success)
+                .getOrElse(Consequence.stateConflict("Missing document event envelope"))
+              index <- org.goldenport.cncf.event.ComponentDocumentEventIndex.createC(domain.deliveryIndexCollection, created._1, envelope)
+              _ <- _insert(connection, domain.eventCollection, created._2.entryId, _record_columns(created._2.record))
+              _ <- _insert(connection, domain.deliveryIndexCollection, index.entryId, _record_columns(index.record))
+              _ <- _advance_document_cursor_c(connection, domain, cursor, proposal.next)
+              body = io.circe.Json.obj("schema" -> io.circe.Json.fromString("cncf.document-receipt.v1"), "request" -> facts,
+                "document" -> io.circe.Json.fromString(issue.id), "contentDigest" -> io.circe.Json.fromString(document.contentDigest),
+                "evidenceDigest" -> io.circe.Json.fromString(document.evidenceDigest),
+                "event" -> io.circe.Json.fromString(created._2.entryId.print),
+                "sequence" -> io.circe.Json.fromLong(proposal.sequences.head)).noSpaces
+              _ <- if (body.length <= 2097152) Consequence.unit else Consequence.configurationInvalid("Document receipt exceeds bound")
+              _ <- _insert(connection, domain.receiptCollection, _document_receipt_id(domain, request),
+                Vector("owner_key" -> domain.owner.canonicalKey, "epoch" -> domain.epoch, "receipt_json" -> body))
+              _ <- authorizeStored(document)
+              _ = staged = true
+              _ <- versioned_mutation_checkpoint(EntityVersionedMutationCheckpoint.BeforePublish)
+              _ <- admission.verifyC(this, domain, root, request.source)
+              _ <- _managed_borrow_admission.get.apply()
+            } yield ImmutableDocument.Result(document, replayed = false)
+          }
+          _ <- admission.verifyC(this, domain, root, request.source)
+          _ <- _managed_borrow_admission.get.apply()
+        } yield result }
+        outcome match {
+          case failure @ Consequence.Failure(conclusion) if conclusion.observation.cause.descriptor.facets.exists {
+              case Descriptor.Facet.Reason("transaction-indeterminate") => true
+              case _ => false
+            } =>
+            val recovered = _with_connection { connection =>
+              val original = connection.getAutoCommit
+              connection.setAutoCommit(false)
+              try for {
+                _ <- admission.verifyC(this, domain, root, request.source)
+                _ <- _managed_borrow_admission.get.apply()
+                cursor <- _verify_component_domain(connection, domain)
+                row <- _required_record(connection, domain.receiptCollection, _document_receipt_id(domain, request))
+                result <- _document_replay_c(connection, admission, domain, root, storage, request, facts, row, cursor, authorizeStored)
+              } yield result.copy(replayed = !staged)
+              finally { try connection.rollback() finally connection.setAutoCommit(original) }
+            }
+            recovered match { case Consequence.Success(result) => Consequence.success(result); case _ => failure }
+          case other => other
+        }
+      }
+    }
+  }
+
+  private def _advance_document_cursor_c(connection: Connection, domain: ComponentEventDomain,
+      before: EventCursorRecordV1, next: EventCursorRecordV1): Consequence[Unit] = Consequence {
+    val table = dialect.quoteIdentifier(_table_name(domain.cursorCollection))
+    val statement = connection.prepareStatement(s"UPDATE $table SET revision = ?, last_sequence = ? WHERE id = ? AND cursor_schema = ? AND revision = ? AND last_sequence = ?")
+    try {
+      statement.setLong(1, next.revision); statement.setString(2, next.lastSequence.toString)
+      statement.setString(3, _component_domain_cursor_id.print); statement.setString(4, EventCursorRecordV1.schema)
+      statement.setLong(5, before.revision); statement.setString(6, before.lastSequence.toString)
+      statement.executeUpdate()
+    } finally statement.close()
+  }.flatMap(n => if (n == 1) Consequence.unit else Consequence.stateConflict("Document cursor advance lost"))
+
+  private def _document_replay_c(connection: Connection,
+      admission: org.goldenport.cncf.subsystem.Subsystem.ComponentDocumentWriterAdmission,
+      domain: ComponentEventDomain, root: CollectionId,
+      storage: org.goldenport.cncf.dataintegration.ImmutableDocument.Storage,
+      request: org.goldenport.cncf.dataintegration.ImmutableDocument.Request, facts: io.circe.Json,
+      row: Record, cursor: EventCursorRecordV1,
+      authorize: org.goldenport.cncf.dataintegration.ImmutableDocument.Stored => Consequence[Unit]): Consequence[org.goldenport.cncf.dataintegration.ImmutableDocument.Result] = {
+    import org.goldenport.cncf.dataintegration.ImmutableDocument
+    for {
+      _ <- if (row.getString("owner_key").contains(domain.owner.canonicalKey) && row.getString("epoch").contains(domain.epoch))
+        Consequence.unit else Consequence.stateConflict("Document receipt owner differs")
+      body <- row.getString("receipt_json").filter(_.length <= 2097152).flatMap(s => io.circe.parser.parse(s).toOption)
+        .flatMap(_.asObject).map(Consequence.success).getOrElse(Consequence.stateConflict("Invalid document receipt"))
+      _ <- if (body.keys.toSet == Set("schema", "request", "document", "contentDigest", "evidenceDigest", "event", "sequence") &&
+        body("schema").flatMap(_.asString).contains("cncf.document-receipt.v1") && body("request").contains(facts))
+        Consequence.unit else Consequence.stateConflict("Document receipt request differs")
+      id <- body("document").flatMap(_.asString).map(Consequence.success).getOrElse(Consequence.stateConflict("Missing document identity"))
+      document <- _read_component_document_c(connection, admission, domain, root, request.source, storage, id)
+      _ <- authorize(document)
+      _ <- request.lineage.predecessor match {
+        case None => Consequence.unit
+        case Some(previous) => _read_component_document_c(connection, admission, domain, root, request.source, storage, previous)
+          .flatMap(authorize)
+      }
+      _ <- if (ImmutableDocument.matchesRequest(document.issue, request) &&
+        body("contentDigest").flatMap(_.asString).contains(document.contentDigest) &&
+        body("evidenceDigest").flatMap(_.asString).contains(document.evidenceDigest)) Consequence.unit
+        else Consequence.stateConflict("Document receipt evidence differs")
+      eventId <- body("event").flatMap(_.asString).map(Consequence.success).getOrElse(Consequence.stateConflict("Missing document event"))
+      sequence <- body("sequence").flatMap(_.asNumber).flatMap(_.toLong).filter(n => n > 0 && n <= cursor.lastSequence)
+        .map(Consequence.success).getOrElse(Consequence.stateConflict("Invalid document event sequence"))
+      eventRow <- _required_record(connection, domain.eventCollection, DataStore.StringEntryId(eventId))
+      event <- EventHistoryCorrelation.admitStoredRowC(Record(eventRow.fields.filterNot(_.key == "id")))
+      envelope <- eventRow.getString("event_json").map(Consequence.success).getOrElse(Consequence.stateConflict("Missing event envelope"))
+      _ <- if (event.id.value == eventId && event.name == ImmutableDocument.EventName && event.sequence == sequence &&
+        event.attributes.get(EventHistoryCorrelation.namespaceAttribute).contains(ComponentManagedMutation.historyNamespace(domain)) &&
+        event.attributes.get(EventHistoryCorrelation.keyAttribute).contains(request.source.print) &&
+        event.attributes.get(ComponentManagedMutation.RootIdAttribute).contains(request.source.print) &&
+        event.attributes.get(ComponentManagedMutation.RevisionAttribute).contains(request.expectedRevision.toString) &&
+        event.attributes.get(ImmutableDocument.DocumentIdAttribute).contains(id) &&
+        event.attributes.get(ImmutableDocument.SourceCollectionAttribute).contains(root.print) &&
+        event.attributes.get(ImmutableDocument.ContentDigestAttribute).contains(document.contentDigest) &&
+        event.attributes.get(ImmutableDocument.EvidenceDigestAttribute).contains(document.evidenceDigest)) Consequence.unit
+        else Consequence.stateConflict("Document event correlation differs")
+      index <- org.goldenport.cncf.event.ComponentDocumentEventIndex.createC(domain.deliveryIndexCollection, event, envelope)
+      actualIndex <- _required_record(connection, domain.deliveryIndexCollection, index.entryId)
+      _ <- if (actualIndex.fields.filterNot(_.key == "id").sortBy(_.key) == index.record.fields.sortBy(_.key)) Consequence.unit
+        else Consequence.stateConflict("Document event index differs")
+      _ <- admission.verifyC(this, domain, root, request.source)
+      _ <- _managed_borrow_admission.get.apply()
+    } yield ImmutableDocument.Result(document, replayed = true)
+  }
+
+  /** Read-only preview input: no Document storage, identity, cursor or receipt. */
+  private[cncf] def previewComponentDocumentSourceC[A](
+      admission: org.goldenport.cncf.subsystem.Subsystem.ComponentDocumentWriterAdmission,
+      domain: ComponentEventDomain, root: CollectionId, source: EntryId)
+      (read: (Record, EntityRevision) => Consequence[A]): Consequence[A] =
+    if (admission == null || domain == null || root == null || source == null || read == null ||
+        dialect.name != SqliteDialectDriver.name || _managed_borrow_resource.isEmpty || _managed_borrow_admission.isEmpty ||
+        !domain.roots.exists(_.collection == root))
+      Consequence.configurationInvalid("Document preview requires an admitted managed source")
+    else _with_connection { connection =>
+      val original = connection.getAutoCommit
+      connection.setAutoCommit(false)
+      try for {
+        _ <- admission.verifyC(this, domain, root, source)
+        _ <- _managed_borrow_admission.get.apply()
+        _ <- _verify_component_domain(connection, domain)
+        row <- _required_record(connection, root, source)
+        revision <- EntityVersionedMutationSupport.revision(row, domain.roots.find(_.collection == root).get.revisionBinding.storageFieldName)
+        result <- ComponentMutationArguments.withReadOnlyResolutionC { read(row, revision) }
+        _ <- admission.verifyC(this, domain, root, source)
+        _ <- _managed_borrow_admission.get.apply()
+      } yield result
+      finally { try connection.rollback() finally connection.setAutoCommit(original) }
+    }
+
+  /** Stored bytes are read in a coherent borrowed snapshot and authorized anew. */
+  private[cncf] def reprintComponentDocumentC(
+      admission: org.goldenport.cncf.subsystem.Subsystem.ComponentDocumentWriterAdmission,
+      domain: ComponentEventDomain, root: CollectionId, source: EntryId,
+      storage: org.goldenport.cncf.dataintegration.ImmutableDocument.Storage, id: String)
+      (authorize: org.goldenport.cncf.dataintegration.ImmutableDocument.Stored => Consequence[Unit]): Consequence[org.goldenport.cncf.dataintegration.ImmutableDocument.Stored] =
+    if (authorize == null) Consequence.configurationInvalid("Document read requires authorization")
+    else _with_connection { connection =>
+      val original = connection.getAutoCommit
+      connection.setAutoCommit(false)
+      try for {
+        document <- _read_component_document_c(connection, admission, domain, root, source, storage, id)
+        _ <- authorize(document)
+        _ <- admission.verifyC(this, domain, root, source)
+        _ <- _managed_borrow_admission.get.apply()
+      } yield document
+      finally { try connection.rollback() finally connection.setAutoCommit(original) }
+    }
+
   /** Host admission supplies owner and command authority; the provider rechecks
     * the borrowed lease and durable domain before reading or mutating records. */
   private[cncf] def mutateComponentAggregateC(

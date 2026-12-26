@@ -1154,6 +1154,31 @@ final class Subsystem(
       case _ => Consequence.configurationInvalid("Component Aggregate commands require an exact Entity root")
     }
 
+  /** A document issuer is admitted only for the registered component and the
+    * exact source entry, for the duration of this borrowed writer callback.
+    * The capability itself does not grant access to the source or document;
+    * the issuer must authorize each operation in the transaction.
+    */
+  private[cncf] def withComponentDocumentWriterC[A](
+    component: Component,
+    source: org.simplemodeling.model.datatype.EntityId
+  )(f: (Subsystem.ComponentDocumentWriterAdmission, ComponentEventDomain, SqlDataStore,
+      DataStore.CollectionId, DataStore.EntryId) => Consequence[A])
+   (using context: ExecutionContext): Consequence[A] = {
+    if (component == null || source == null || source.collection == null || f == null)
+      Consequence.argumentInvalid("Document issuance requires an exact Component and source")
+    else {
+      val root = DataStore.CollectionId.EntityStore(source.collection)
+      context.entityStoreSpace.dataStoreEntryId(source).flatMap { entry =>
+        _with_component_event_domain_c(component, Some(root)) { (domain, store) =>
+          val admission = new Subsystem.ComponentDocumentWriterAdmission(store, domain, root, entry)
+          try f(admission, domain, store, root, entry)
+          finally admission.close()
+        }
+      }
+    }
+  }
+
   private[cncf] def readComponentAggregateHistoryC(
     component: Component,
     root: org.simplemodeling.model.datatype.EntityId,
@@ -3239,6 +3264,25 @@ final class Subsystem(
 }
 
 object Subsystem {
+  private[cncf] final class ComponentDocumentWriterAdmission private[Subsystem] (
+    private val provider: SqlDataStore,
+    private val domain: ComponentEventDomain,
+    private val root: DataStore.CollectionId,
+    private val entry: DataStore.EntryId
+  ) {
+    private val _issuing_thread = Thread.currentThread()
+    @volatile private var _active = true
+
+    private[Subsystem] def close(): Unit = _active = false
+
+    def verifyC(store: SqlDataStore, actualDomain: ComponentEventDomain,
+      actualRoot: DataStore.CollectionId, actualEntry: DataStore.EntryId): Consequence[Unit] =
+      if (_active && (Thread.currentThread() eq _issuing_thread) && (store eq provider) &&
+          (actualDomain eq domain) && actualRoot == root && actualEntry == entry)
+        Consequence.unit
+      else Consequence.configurationInvalid("Document writer admission belongs to a different source or expired lease")
+  }
+
   private[cncf] final class ComponentAggregateWriterAdmission private[Subsystem] (
     private val provider: SqlDataStore,
     private val domain: ComponentEventDomain,
