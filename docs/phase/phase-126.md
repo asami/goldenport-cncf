@@ -20,6 +20,14 @@ and [design decisions and protocols](../journal/2026/12/2026-12-22-phase-126-com
 P126-01 qualifies those decisions and publishes the normative design and
 specification. Record any departures with evidence. Preserve accepted work when adopting a revised plan.
 
+## CNCF 0.5.10 release scope
+
+CNCF 0.5.10 includes the full Phase 126 scope. Prepare the formal release
+after the existing GoalPhase Session accepts the remaining Steps through
+P126-06 and closes the Phase with its full test and independent review.
+Track Step acceptance through the retained Session and release readiness
+through the accepted Phase result.
+
 ## SalesOrder acceptance oracle
 
 Use the [shared reference](../notes/display-model-v2-abstract-ui.md#salesorder)
