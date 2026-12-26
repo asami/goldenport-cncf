@@ -36,6 +36,7 @@ import org.goldenport.cncf.display.PresentationContextIngress.Origin
 import org.goldenport.cncf.entity.{
   ChildEntityBindingSummary,
   ChildEntityBindingWorkflow,
+  EntityConcurrencyPolicy,
   EntityMutationAdapterDefaults,
   EntityRevisionTransport
 }
@@ -84,7 +85,7 @@ import org.goldenport.bag.Bag
  *  version Sep.  8, 2026
  *  version Oct. 31, 2026
  *  version Nov. 21, 2026
- * @version Dec.  4, 2026
+ * @version Dec. 26, 2026
  * @author  ASAMI, Tomoharu
  */
 final class Subsystem(
@@ -1029,6 +1030,22 @@ final class Subsystem(
     }
   }
 
+  /** After component assembly and before startup import or request dispatch. */
+  private[cncf] def prepareConfiguredComponentEventDomainsC(): Consequence[Unit] = {
+    given ExecutionContext = ExecutionContext.create()
+    componentEventDomains.foldLeft(Consequence.unit) { (previous, domain) =>
+      previous.flatMap { _ =>
+        components.filter(_.core.instanceId == domain.owner) match {
+          case Vector(component) =>
+            _with_component_event_domain_c(component, None, preparinghost = true) { (selected, store) =>
+              store.prepareComponentEventDomainC(selected).map(_ => ())
+            }
+          case _ => Consequence.configurationInvalid("Component domain requires one registered instance")
+        }
+      }
+    }
+  }
+
   private[cncf] def hasComponentEventDomain(component: Component, root: DataStore.CollectionId): Boolean =
     componentEventDomains.exists(d => d.owner == component.core.instanceId && d.roots.exists(_.collection == root))
 
@@ -1069,7 +1086,8 @@ final class Subsystem(
 
   private def _with_component_event_domain_c[A](
     component: Component,
-    selectedRoot: Option[DataStore.CollectionId]
+    selectedRoot: Option[DataStore.CollectionId],
+    preparinghost: Boolean = false
   )(f: (ComponentEventDomain, SqlDataStore) => Consequence[A])(using context: ExecutionContext): Consequence[A] = {
     val owner = component.core.instanceId
     val owners = components.filter(_.core.instanceId == owner)
@@ -1079,24 +1097,35 @@ final class Subsystem(
           if (registered eq component) && selectedRoot.forall(id => domain.roots.exists(_.collection == id)) =>
         val bindings = domain.roots.flatMap { root => root.collection match {
           case DataStore.CollectionId.EntityStore(id) =>
-            component.entitySpace.entityOption(id).flatMap(_.descriptor.revisionBinding).map(root.collection -> _)
+            component.entitySpace.entityOption(id)
+              .filter(collection => !preparinghost ||
+                collection.descriptor.plan.concurrencyPolicy == EntityConcurrencyPolicy.Optimistic)
+              .flatMap(_.descriptor.revisionBinding).map(root.collection -> _)
           case _ => None
         }}
         for {
           _ <- domain.admitC(owner, bindings.toMap)
           result <- _with_managed_datastore_lease_c { _ =>
-            val environment = ComponentDataStore.componentEnvironment(Some(component), context.runtime.resolvedParameters)
+            val params = if (preparinghost) ResolvedParameters.fromResolvedConfiguration(configuration)
+              else context.runtime.resolvedParameters
+            val environment = ComponentDataStore.componentEnvironment(Some(component), params)
+            val domainenvironment = if (preparinghost)
+              ComponentDataStore.Environment(params, Some(configuration))
+            else environment
             val request = ComponentDataStore.Request.forComponent(owner.componentId, domain.storeName)
-            resolveManagedComponentDataStoreC(environment, request).flatMap {
+            resolveManagedComponentDataStoreC(domainenvironment, request).flatMap {
               case sql: SqlDataStore =>
                 for {
-                  _ <- selectedRoot.fold(Consequence.unit) { id =>
-                    context.dataStoreSpace.dataStore(id).flatMap {
-                      case actual: SqlDataStore if sql.managedResourceOption.exists(resource =>
-                        actual.managedResourceOption.exists(_ eq resource)) =>
-                        actual.managedMultiGuardVerifiedViewC().map(_ => ())
-                      case _ => Consequence.configurationInvalid("Component Aggregate and event domain require the same managed SQLite resource")
-                    }
+                  _ <- if (preparinghost) {
+                    val application = ComponentDataStore.Request.forComponent(owner.componentId, "application")
+                    for {
+                      configured <- resolveManagedComponentDataStoreC(environment, request)
+                      _ <- _check_component_event_resource_c(sql, configured)
+                      rootstore <- resolveManagedComponentDataStoreC(environment, application)
+                      _ <- _check_component_event_resource_c(sql, rootstore)
+                    } yield ()
+                  } else selectedRoot.fold(Consequence.unit) { id =>
+                    context.dataStoreSpace.dataStore(id).flatMap(_check_component_event_resource_c(sql, _))
                   }
                   verified <- sql.managedMultiGuardVerifiedViewC()
                   value <- f(domain, verified)
@@ -1108,6 +1137,14 @@ final class Subsystem(
       case _ => Consequence.configurationInvalid("Component domain requires its captured declaration, exact instance and admitted root")
     }
   }
+
+  private def _check_component_event_resource_c(domain: SqlDataStore, actual: DataStore): Consequence[Unit] =
+    actual match {
+      case sql: SqlDataStore if domain.managedResourceOption.exists(resource =>
+        sql.managedResourceOption.exists(_ eq resource)) =>
+        sql.managedMultiGuardVerifiedViewC().map(_ => ())
+      case _ => Consequence.configurationInvalid("Component Aggregate and event domain require the same managed SQLite resource")
+    }
 
   /** Explicit trusted bootstrap only. Duplicate Create fails; never reset/upsert. */
   private[cncf] def initializeEventCursorC(
