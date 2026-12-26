@@ -33,14 +33,71 @@ affected artifact, including 0.x releases. Keep existing coordinates immutable.
 | cncf-collaborator-api | 0.2.0 → 0.3.0 if affected | Inspect Java-facing signatures and generated use. Reuse 0.2.0 if unaffected. |
 | goldenport-cncf | 0.5.9 → 0.6.0 | Resolve the new foundation and qualify the original release fixtures. |
 | SimpleModeler and other Cozy dependencies | Next minor for each affected producer | Work upstream first where 3.9 output changes templates, types, metadata or APIs. |
-| Cozy | 0.3.6 → 0.4.0 | Keep the compiler host on Scala 2.12. Update to its latest compatible patch on the next edit. The 3.9 output change triggers the minor bump. |
+| Cozy | 0.3.6 → 0.4.0 | Keep the compiler host on Scala 2.12. Update to its latest stable patch on the next edit. The 3.9 output change triggers the minor bump. |
 | sbt-cozy | 0.1.19 → 0.2.0 if affected | Check plugin Scala compatibility, project defaults, generated sources, CAR packaging and ABI extraction. |
 
-Pin one Scala 3.9.x LTS patch and a JDK 25 build environment with a
+Pin the Scala 3.9.x LTS baseline and a JDK 25 build environment with a
 compatible sbt and plugins. Set Scala `-release:17` and Java `--release 17`
 for runtime modules and generated projects. Check runtime dependencies
 including bundled libraries for Java 17 compatibility. Run the packaged
 application on a real Java 17 VM. Keep build-tool requirements separate.
+
+Java 17 is the minimum runtime. Production may use any supported newer
+Java release, including the latest stable release. If the deployment JDK
+is outside the matrix below, add it to the run. Use identical JARs and CARs
+throughout. On Java 17 verify startup, service calls, failure handling and
+restart with the actual Scala 3.9 LTS libraries. Record their loaded versions
+and origins to catch an accidental runtime upgrade. Any optimization using
+newer Java APIs must retain a working Java 17 path.
+
+Record the producer compiler separately from the ABI baseline. Newer stable
+Scala compilers and language features are eligible when the delivered
+artifacts pass both consumer and runtime checks. For each public Scala API,
+compile a clean 3.9 LTS consumer against the actual release candidate,
+including uses of inline methods and givens where exposed. Compile generated
+sources with 3.9 as well. Exercise the new features on the baseline runtime.
+If 3.9 cannot read the TASTy or link the code, rebuild the affected API with
+3.9 or isolate the newer implementation and repeat both checks.
+See [Scala binary compatibility](https://docs.scala-lang.org/overviews/core/binary-compatibility-of-scala-releases.html).
+
+### Refresh libraries with each Scala 3.9 migration
+
+At activation, compare the declared versions in build.sbt, project.yaml,
+plugin settings and generator templates with the resolved compile, runtime
+and test graphs. Include plugins, generators and transitive libraries.
+At version freeze, consult each producer's release history and published
+coordinates. Record the date, source, current and latest stable versions,
+including newer major lines. Exclude snapshots, previews, milestones and
+release candidates. Pin exact versions for reproducible builds. Keep the
+Scala 3.9 LTS test baseline and Scala 2.12 host on their latest stable patches.
+Check published metadata again when a
+CAR reaches its next change. Keep Scala 2 host dependencies separate from
+Scala 3 output. Preserve historical binaries and old-line publication inputs.
+
+Use [Cats Effect 3.7.1](https://central.sonatype.com/artifact/org.typelevel/cats-effect_3/3.7.1)
+as the planning baseline and select the latest stable release at freeze.
+At planning time goldenport-core declares 3.3.0 and simplemodeling-model
+and goldenport-cncf declare 3.5.4. Align the direct dependencies and verify
+that cats-effect, cats-effect-kernel and cats-effect-std resolve to that
+release where used. Select the latest stable Cats Core and Free separately.
+Keep this selection in the published dependency metadata and generated
+builds. A local override can mask a stale consumer declaration.
+
+Then update related families together, including http4s and FS2, Circe,
+Pekko, JDBC drivers and HikariCP, Flexmark, logging and ScalaTest. Include
+other libraries discovered in the inventory. When a major update changes
+an API, migrate callers and templates together. If a dependency loses
+Java 17 support or breaks the required ABI, record the failing case and
+keep the affected migration open until resolved. Inspect sbt dependencyTree and
+evicted output alongside the POM and packaged classpaths. Resolve conflicts
+at the declaring module and repeat affected checks.
+
+On the mixed runtime, record the actual class origins for IO, kernel and std
+and check for unintended duplicate copies across class loaders. Run a
+successful operation, a failing operation and a cancelled operation through
+both CAR generations. Verify finalizers release acquired resources once and
+that shutdown and restart complete. Keep provider-specific failures distinct
+from linkage errors. Reuse this procedure when an existing CAR migrates.
 
 ### Break the CNCF and Cozy build dependency
 
