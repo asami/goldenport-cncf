@@ -24,7 +24,7 @@ package fixture.packagedentity {
   /** Has the shape of generated code: the class overrides componentDescriptors
     * with model metadata only and does not know the packaged collection policy.
     */
-  final class PackagedEntityComponent extends Component {
+  final class PackagedEntityComponent(embedded: Boolean) extends Component {
     private var _limit: Option[Int] = None
     def packagedLimit: Int = _limit.getOrElse(0)
 
@@ -32,8 +32,6 @@ package fixture.packagedentity {
       params.initializationParameters.resolve(PackagedEntityFactory.LIMIT_KEY).map { resolution =>
         _limit = resolution.value
       }
-
-    private def _embedded = artifactMetadata.exists(_.effectiveConfig.get("fixture.embedded").contains("true"))
 
     override def componentDescriptors: Vector[ComponentDescriptor] =
       Vector(ComponentDescriptor(
@@ -47,8 +45,8 @@ package fixture.packagedentity {
           maxPartitions = 64,
           maxEntitiesPerPartition = 10000,
           viewNames = Vector("summary"),
-          revisionRepresentation = Option.when(_embedded)(EntityRevisionRepresentation.Embedded),
-          revisionModelKind = Some(if (_embedded) EntityRevisionModelKind.SimpleEntity else EntityRevisionModelKind.NonSimpleEntity)
+          revisionRepresentation = Option.when(embedded)(EntityRevisionRepresentation.Embedded),
+          revisionModelKind = Some(if (embedded) EntityRevisionModelKind.SimpleEntity else EntityRevisionModelKind.NonSimpleEntity)
         ))
       ))
 
@@ -69,7 +67,7 @@ package fixture.packagedentity {
       Vector(PackagedEntityFactory.LIMIT_KEY)
 
     protected def create_Component(params: ComponentCreate): Component =
-      new PackagedEntityComponent
+      new PackagedEntityComponent(params.componentDescriptors.exists(_.config.get("fixture.embedded").contains("true")))
 
     protected def create_Core(params: ComponentCreate, comp: Component): Component.Core = {
       val id = ComponentId("org.example.PackagedEntityFixture")

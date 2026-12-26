@@ -4,7 +4,8 @@ import io.circe.Json
 import io.circe.parser.parse
 import org.goldenport.Consequence
 import org.goldenport.configuration.ConfigurationValue
-import org.goldenport.cncf.component.ComponentId
+import org.goldenport.cncf.component.{ComponentEventDomain, ComponentId, ComponentInstanceId}
+import org.goldenport.cncf.entity.{EntityRevisionBinding, EntityRevisionRepresentation}
 import org.goldenport.cncf.datastore.{ComponentRecordStorageDeclaration, DataStore}
 import org.goldenport.cncf.event.*
 import org.simplemodeling.model.datatype.EntityCollectionId
@@ -15,7 +16,8 @@ import org.scalatest.wordspec.AnyWordSpec
 /**
  * @since   Oct.  2, 2026
  *  version Oct.  8, 2026
- * @version Nov.  2, 2026
+ *  version Nov.  2, 2026
+ * @version Dec. 26, 2026
  */
 final class SubsystemStoragePlanCodecSpec extends AnyWordSpec with Matchers with GivenWhenThen {
   private def take[A](result: Consequence[A]): A = result match {
@@ -59,10 +61,57 @@ final class SubsystemStoragePlanCodecSpec extends AnyWordSpec with Matchers with
       Then("every field survives semantically, including the explicit absence of records")
       pairs.foreach { case (original, decoded, before, after) =>
         parse(after) shouldBe parse(before)
-        decoded.policy.rules shouldBe original.policy.rules
-        decoded.persistence.cursorEntryId shouldBe original.persistence.cursorEntryId
+        decoded.eventService.map(_.policy.rules) shouldBe original.eventService.map(_.policy.rules)
+        decoded.eventService.map(_.persistence.cursorEntryId) shouldBe original.eventService.map(_.persistence.cursorEntryId)
         decoded.records.map(_.grants) shouldBe original.records.map(_.grants)
       }
+    }
+
+    "round trip host component domains and reject ambiguous declarations" in {
+      Given("an exact component instance and an isolated four-table stream")
+      val instance = ComponentInstanceId(owner, "sales")
+      val root = ComponentEventDomain.Root(collection("order"), EntityRevisionBinding(EntityRevisionRepresentation.Embedded))
+      val domain = take(ComponentEventDomain.createC(instance, "application", "initial", Vector(root),
+        collection("order_cursor"), collection("order_events"), collection("order_index"), collection("order_receipts")))
+      val value = take(SubsystemStoragePlan.createC(policy, persistence, Some(record), Vector(domain)))
+      When("the domain is serialized with canonical collections and read from the host plan")
+      val encoded = parse(wire(value)).toOption.get
+      val restored = take(decode(encoded)).domains.head
+      Then("the exact owner, revision binding and stream survive the round trip")
+      restored.owner shouldBe instance
+      restored.roots shouldBe Vector(root)
+      restored.epoch shouldBe "initial"
+      val componentonly = take(SubsystemStoragePlan.forComponentDomainsC(Vector(domain)))
+      val componentonlyrestored = take(decode(parse(wire(componentonly)).toOption.get))
+      componentonlyrestored.eventService shouldBe None
+      componentonlyrestored.domains.map(_.owner) shouldBe Vector(instance)
+      parse(wire(take(decode(encoded)))) shouldBe Right(encoded)
+      val first = encoded.hcursor.downField("componentEventDomains").downArray.focus.get
+      val bad = Vector(first.mapObject(_.remove("instance")), first.mapObject(_.add("unexpected", Json.True)),
+        first.mapObject(_.add("cursorCollection", Json.fromString(persistence.cursorCollection.print))))
+      bad.foreach { domainjson =>
+        decode(encoded.mapObject(_.add("componentEventDomains", Json.arr(domainjson)))) shouldBe a[Consequence.Failure[?]]
+      }
+      decode(encoded.mapObject(_.add("componentEventDomains", Json.arr(first, first)))) shouldBe a[Consequence.Failure[?]]
+    }
+
+    "reject component domain table names that differ only by SQLite identifier case" in {
+      Given("a component root and the existing Workflow and record storage reservations")
+      val instance = ComponentInstanceId(owner, "sales")
+      val root = ComponentEventDomain.Root(collection("order"), EntityRevisionBinding(EntityRevisionRepresentation.Embedded))
+      val domain = take(ComponentEventDomain.createC(instance, "application", "initial", Vector(root),
+        collection("order_cursor"), collection("order_events"), collection("order_index"), collection("order_receipts")))
+      val full = parse(wire(take(SubsystemStoragePlan.createC(policy, persistence, Some(record), Vector(domain))))).toOption.get
+      val component = parse(wire(take(SubsystemStoragePlan.forComponentDomainsC(Vector(domain))))).toOption.get
+      def _with_aliased_stream_(plan: Json, name: String): Json =
+        change(plan, "componentEventDomains")(value => Json.arr(value.asArray.get.head
+          .mapObject(_.add("eventCollection", Json.fromString(collection(name).print)))))
+
+      When("the host names a stream with a case variant of another physical table")
+      val aliases = Vector(_with_aliased_stream_(component, "ORDER"),
+        _with_aliased_stream_(full, "FACTS"), _with_aliased_stream_(full, "REGISTRATIONS"))
+      Then("the plan is rejected before any SQLite resources are opened")
+      aliases.foreach(plan => decode(plan) shouldBe a[Consequence.Failure[?]])
     }
 
     "accept harmless whitespace and member order without changing plan identity" in {
@@ -136,7 +185,7 @@ final class SubsystemStoragePlanCodecSpec extends AnyWordSpec with Matchers with
       Then("only the excessive byte count is rejected and quoted brackets do not add depth")
       exact.isSuccess shouldBe true
       beyond shouldBe a[Consequence.Failure[?]]
-      take(quoted).policy.revision shouldBe bracketRevision
+      take(quoted).eventService.map(_.policy.revision) shouldBe Some(bracketRevision)
     }
 
     "reject noncanonical owners and infrastructure ownership collisions" in {
@@ -160,7 +209,7 @@ final class SubsystemStoragePlanCodecSpec extends AnyWordSpec with Matchers with
       When("the plan is serialized and parsed without trusted assembly")
       val decoded = take(SubsystemStoragePlanCodec.decode(ConfigurationValue.StringValue(wire(plan(Some(record))))))
       Then("only immutable plan data is returned, not a node, service or active grant")
-      decoded.persistence.storeName shouldBe "events"
+      decoded.eventService.map(_.persistence.storeName) shouldBe Some("events")
       (SystemNodeConstruction.current, EventStoreConstruction.current,
         EventStorePersistenceConstruction.current, ComponentRecordStorageConstruction.current) shouldBe before
     }

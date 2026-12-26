@@ -93,7 +93,7 @@ import org.simplemodeling.model.directive.Update
  *  version Jul. 26, 2026
  *  version Sep. 29, 2026
  *  version Oct. 31, 2026
- * @version Dec. 20, 2026
+ * @version Dec. 26, 2026
  * @author  ASAMI, Tomoharu
  */
 class SqlDataStore(
@@ -207,33 +207,51 @@ class SqlDataStore(
 
   /** Installs isolated domain infrastructure only; it grants no mutation capability. */
   private[cncf] def installComponentEventDomainC(domain: ComponentEventDomain)(using ExecutionContext): Consequence[EventCursorRecordV1] =
-    if (domain == null || dialect.name != SqliteDialectDriver.name ||
-        _managed_borrow_resource.isEmpty || _managed_borrow_admission.isEmpty)
-      Consequence.configurationInvalid("Component domain installation requires borrowed managed SQLite")
-    else _with_conditional_transition { connection =>
-      val schemas = _component_domain_schemas(domain)
-      for {
-        _ <- _managed_borrow_admission.get.apply()
-        _ <- schemas.foldLeft(Consequence.unit) { case (previous, (collection, columns)) =>
-          previous.flatMap(_ => _validate_event_storage_schema(connection, collection, columns))
-            .flatMap(_ => _require_empty_event_storage(connection, collection))
-        }
-        _ <- schemas.foldLeft(Consequence.unit) { case (previous, (collection, columns)) =>
-          previous.flatMap(_ => _managed_borrow_admission.get.apply()).flatMap(_ => _table_exists(connection, collection)).flatMap {
-            case true => Consequence.unit
-            case false => _create_table(connection, collection, columns)
+    _with_component_event_domain_transaction_c(domain)(_install_component_domain(_, domain))
+
+  /** The existence check and first installation share one SQLite transaction.
+    * Partial infrastructure is evidence of a mismatch, never a fresh domain.
+    */
+  private[cncf] def prepareComponentEventDomainC(domain: ComponentEventDomain)(using ExecutionContext): Consequence[EventCursorRecordV1] =
+    _with_component_event_domain_transaction_c(domain) { connection =>
+      val tables = _component_domain_schemas(domain).map(_._1)
+      tables.foldLeft(Consequence.success(0)) { (checked, collection) =>
+        checked.flatMap { count =>
+          _resolve_create_table(connection, collection).flatMap { address =>
+            if (address.table != _table_name(collection))
+              Consequence.stateConflict("Component domain infrastructure aliases an existing SQLite table")
+            else Consequence.success(if (address.exists) count + 1 else count)
           }
         }
-        _ <- _insert(connection, domain.cursorCollection, _component_domain_cursor_id,
-          _record_columns(EventCursorRecordV1.initial.toRecord))
-        _ <- _insert(connection, domain.receiptCollection, _component_domain_metadata_id,
-          Vector("owner_key" -> domain.owner.canonicalKey, "epoch" -> domain.epoch, "receipt_json" -> ""))
-        cursor <- _verify_component_domain(connection, domain)
-        _ <- if (cursor.revision == 1L && cursor.lastSequence == 0L) Consequence.unit
-          else Consequence.stateConflict("Component domain initial cursor differs from initial state")
-        _ <- _managed_borrow_admission.get.apply()
-      } yield cursor
+      }.flatMap {
+        case 0 => _install_component_domain(connection, domain)
+        case count if count == tables.size => _verify_component_domain(connection, domain)
+        case _ => Consequence.stateConflict("Component domain infrastructure is partial")
+      }
     }
+
+  private def _install_component_domain(connection: Connection, domain: ComponentEventDomain): Consequence[EventCursorRecordV1] = {
+    val schemas = _component_domain_schemas(domain)
+    for {
+      _ <- schemas.foldLeft(Consequence.unit) { case (previous, (collection, columns)) =>
+        previous.flatMap(_ => _validate_event_storage_schema(connection, collection, columns))
+          .flatMap(_ => _require_empty_event_storage(connection, collection))
+      }
+      _ <- schemas.foldLeft(Consequence.unit) { case (previous, (collection, columns)) =>
+        previous.flatMap(_ => _managed_borrow_admission.get.apply()).flatMap(_ => _table_exists(connection, collection)).flatMap {
+          case true => Consequence.unit
+          case false => _create_table(connection, collection, columns)
+        }
+      }
+      _ <- _insert(connection, domain.cursorCollection, _component_domain_cursor_id,
+        _record_columns(EventCursorRecordV1.initial.toRecord))
+      _ <- _insert(connection, domain.receiptCollection, _component_domain_metadata_id,
+        Vector("owner_key" -> domain.owner.canonicalKey, "epoch" -> domain.epoch, "receipt_json" -> ""))
+      cursor <- _verify_component_domain(connection, domain)
+      _ <- if (cursor.revision == 1L && cursor.lastSequence == 0L) Consequence.unit
+        else Consequence.stateConflict("Component domain initial cursor differs from initial state")
+    } yield cursor
+  }
 
   /** Host admission supplies owner and command authority; the provider rechecks
     * the borrowed lease and durable domain before reading or mutating records. */
@@ -453,13 +471,18 @@ class SqlDataStore(
 
   /** Read-only verification of retained infrastructure; missing tables never create storage. */
   private[cncf] def reopenComponentEventDomainC(domain: ComponentEventDomain)(using ExecutionContext): Consequence[EventCursorRecordV1] =
+    _with_component_event_domain_transaction_c(domain)(_verify_component_domain(_, domain))
+
+  private def _with_component_event_domain_transaction_c(
+    domain: ComponentEventDomain
+  )(use: Connection => Consequence[EventCursorRecordV1]): Consequence[EventCursorRecordV1] =
     if (domain == null || dialect.name != SqliteDialectDriver.name ||
         _managed_borrow_resource.isEmpty || _managed_borrow_admission.isEmpty)
-      Consequence.configurationInvalid("Component domain reopen requires borrowed managed SQLite")
+      Consequence.configurationInvalid("Component domain requires borrowed managed SQLite")
     else _with_conditional_transition { connection =>
       for {
         _ <- _managed_borrow_admission.get.apply()
-        cursor <- _verify_component_domain(connection, domain)
+        cursor <- use(connection)
         _ <- _managed_borrow_admission.get.apply()
       } yield cursor
     }

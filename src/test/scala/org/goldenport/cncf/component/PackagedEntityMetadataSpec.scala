@@ -10,13 +10,14 @@ import scala.util.Using
 import org.goldenport.Consequence
 import org.goldenport.cncf.EntityIdFixtureBridge
 import org.goldenport.cncf.component.testutil.CarArchiveFixture
-import org.goldenport.cncf.config.RuntimeConfig
+import org.goldenport.cncf.cli.{CncfRuntime, RunMode}
+import org.goldenport.cncf.config.{CncfConfigurationParameterCatalog, RuntimeConfig}
 import org.goldenport.cncf.context.{Capability, ExecutionContext, Principal, PrincipalId, SecurityContext}
 import org.goldenport.cncf.datastore.DataStore
 import org.goldenport.cncf.entity.{EntityConcurrencyPolicy, EntityRevisionBinding, EntityRevisionModelKind, EntityRevisionRepresentation}
 import org.goldenport.cncf.entity.runtime.{EntityKind, EntityMemoryPolicy, EntityRuntimeDescriptor, PartitionStrategy, WorkingSetPolicy}
 import org.goldenport.cncf.security.{EntityApplicationDomain, EntityOperationKind, EntityUsageKind}
-import org.goldenport.cncf.subsystem.{ComponentEventDomainConstruction, GenericSubsystemComponentBinding, GenericSubsystemDescriptor, GenericSubsystemFactory, Subsystem}
+import org.goldenport.cncf.subsystem.{GenericSubsystemComponentBinding, GenericSubsystemDescriptor, GenericSubsystemFactory, Subsystem, SubsystemStoragePlan, SubsystemStoragePlanCodec}
 import org.goldenport.cncf.testutil.RuntimeBindingAdmissionFixture
 import org.goldenport.cncf.validation.ValidationDeclarationProvider
 import org.goldenport.cncf.validation.annotation.ValidationSpecification
@@ -32,7 +33,7 @@ import org.simplemodeling.model.datatype.EntityCollectionId
 
 /*
  * @since   Dec. 22, 2026
- * @version Dec. 22, 2026
+ * @version Dec. 26, 2026
  * @author  ASAMI, Tomoharu
  */
 final class PackagedEntityMetadataAdmission extends ValidationDeclarationProvider {
@@ -110,19 +111,20 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
       }
     }
 
-    "commit a declared Aggregate event with its root revision through a packaged CAR" in {
-      def stream(name: String) =
+    "start and reopen the configured event domain for an ordinary packaged CAR" in {
+      Given("a packaged Aggregate, a host file and a new SQLite database with one seeded order")
+      def _stream_(name: String) =
         DataStore.CollectionId.EntityStore(EntityCollectionId("major", "minor", name))
       val owner = ComponentInstanceId.default(_id)
       val root = DataStore.CollectionId.EntityStore(_collection)
       val domain = ComponentEventDomain.createC(owner, "application", "fixture-epoch",
         Vector(ComponentEventDomain.Root(root, EntityRevisionBinding(EntityRevisionRepresentation.Embedded))),
-        stream("order_cursor"), stream("order_events"), stream("order_event_index"), stream("order_receipts")).TAKE
+        _stream_("order_cursor"), _stream_("order_events"), _stream_("order_event_index"), _stream_("order_receipts")).TAKE
       val embedded = _optimistic.updated("revisionRepresentation", Json.fromString("embedded"))
       _with_car(embedded) { car =>
         val database = _database(car)
         val orderid = _seed_order(database, "revision")
-        def request(total: Long, revision: Long, key: String = "original") =
+        def _request_(total: Long, revision: Long, key: String = "original") =
           _change(orderid, total, revision, "changeTotalWithEvent", Some(key))
         val history = Request.of(component = _id.name, service = "sales", operation = "totalHistory",
           properties = List(Property("orderId", orderid, None),
@@ -132,67 +134,86 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
           app.security.copy(capabilities = app.security.capabilities + Capability("event_view")))
         val denied = ExecutionContext.create(SecurityContext.Privilege.Anonymous)
 
-        ComponentEventDomainConstruction.withDomains(Vector(domain)) {
-          _with_subsystem(car) { subsystem =>
-            subsystem.componentEventDomainStorageC(owner, install = true)(using observer).TAKE
-            subsystem.executeOperationResponseInContext(request(4100L, 7L), denied).toOption shouldBe None
-            val legacy = _change(orderid, 4100L, 7L, "legacyChangeWithEvent")
-            subsystem.executeOperationResponseInContext(legacy, observer) match {
-              case Consequence.Failure(conclusion) =>
-                conclusion.display should include("transaction-bound root resolution")
-              case _ => fail("legacy Aggregate path bypassed the component event writer")
-            }
-            subsystem.executeOperationResponseInContext(request(-1L, 7L), observer).toOption shouldBe None
-            val nested = subsystem.executeOperationResponseInContext(request(-2L, 7L, "nested"), observer)
-            nested match {
-              case Consequence.Failure(conclusion) =>
-                conclusion.display should include("can only use the supplied transaction root")
-              case _ => fail("nested datastore acquisition was accepted")
-            }
-            _stored(database, orderid, "revision") shouldBe (2900L, 7L)
+        _runtime_config(car, domain)
+        When("startup is attempted with an existing table that aliases an event stream by case")
+        _with_aliased_stream(database, domain.eventCollection) {
+          Consequence(_with_configured_subsystem(car)(_ => ())) match {
+            case Consequence.Failure(conclusion) => conclusion.display should include("aliases an existing SQLite table")
+            case _ => fail("startup accepted an existing case-variant event table")
+          }
+          _stream_count(database, Vector(domain.eventCollection)) shouldBe Vector(0L)
+        }
 
-            val streamTables = Vector(domain.eventCollection, domain.deliveryIndexCollection,
-              domain.receiptCollection, domain.cursorCollection)
-            val before = _stream_count(database, streamTables)
-            val writeTargets = Vector(domain.eventCollection -> "INSERT", domain.deliveryIndexCollection -> "INSERT",
-              domain.cursorCollection -> "UPDATE", domain.receiptCollection -> "INSERT")
-            writeTargets.foreach { case (collection, operation) =>
-              withClue(s"$operation on ${collection.collectionName}: ") {
-                _with_abort_on_write(database, collection, operation) {
-                  subsystem.executeOperationResponseInContext(request(4100L, 7L), observer).toOption shouldBe None
-                  _stored(database, orderid, "revision") shouldBe (2900L, 7L)
-                  _stream_count(database, streamTables) shouldBe before
-                  subsystem.componentEventDomainStorageC(owner, install = false)(using observer).TAKE.lastSequence shouldBe 0L
-                }
+        When("the standard runtime initializes the component domain from its host file")
+        _with_configured_subsystem(car) { subsystem =>
+          Then("authorization, replay and rollback preserve a single committed event and authoritative root revision")
+          subsystem.executeOperationResponseInContext(_request_(4100L, 7L), denied).toOption shouldBe None
+          val legacy = _change(orderid, 4100L, 7L, "legacyChangeWithEvent")
+          subsystem.executeOperationResponseInContext(legacy, observer) match {
+            case Consequence.Failure(conclusion) =>
+              conclusion.display should include("transaction-bound root resolution")
+            case _ => fail("legacy Aggregate path bypassed the component event writer")
+          }
+          subsystem.executeOperationResponseInContext(_request_(-1L, 7L), observer).toOption shouldBe None
+          val nested = subsystem.executeOperationResponseInContext(_request_(-2L, 7L, "nested"), observer)
+          nested match {
+            case Consequence.Failure(conclusion) =>
+              conclusion.display should include("can only use the supplied transaction root")
+            case _ => fail("nested datastore acquisition was accepted")
+          }
+          _stored(database, orderid, "revision") shouldBe (2900L, 7L)
+
+          val streamtables = Vector(domain.eventCollection, domain.deliveryIndexCollection,
+            domain.receiptCollection, domain.cursorCollection)
+          val before = _stream_count(database, streamtables)
+          val writetargets = Vector(domain.eventCollection -> "INSERT", domain.deliveryIndexCollection -> "INSERT",
+            domain.cursorCollection -> "UPDATE", domain.receiptCollection -> "INSERT")
+          writetargets.foreach { case (collection, operation) =>
+            withClue(s"$operation on ${collection.collectionName}: ") {
+              _with_abort_on_write(database, collection, operation) {
+                subsystem.executeOperationResponseInContext(_request_(4100L, 7L), observer).toOption shouldBe None
+                _stored(database, orderid, "revision") shouldBe (2900L, 7L)
+                _stream_count(database, streamtables) shouldBe before
+                subsystem.componentEventDomainStorageC(owner, install = false)(using observer).TAKE.lastSequence shouldBe 0L
               }
             }
+          }
 
-            val committed = subsystem.executeOperationResponseInContext(request(4100L, 7L), observer).TAKE
-            committed shouldBe OperationResponse.Json(Json.fromLong(8L))
-            subsystem.executeOperationResponseInContext(request(4100L, 7L), observer).TAKE shouldBe committed
-            subsystem.executeOperationResponseInContext(request(5000L, 7L), observer).toOption shouldBe None
-            subsystem.executeOperationResponseInContext(request(5000L, 6L, "stale"), observer).toOption shouldBe None
-            subsystem.executeOperationResponseInContext(request(4100L, 8L, "noop"), observer).TAKE shouldBe committed
-            _stored(database, orderid, "revision") shouldBe (4100L, 8L)
-            subsystem.executeOperationResponseInContext(history, app).toOption shouldBe None
-            val expected = OperationResponse.Json(Json.arr(Json.arr(Json.fromLong(1L),
-              Json.fromString(orderid), Json.fromString("8"))))
-            subsystem.executeOperationResponseInContext(history, observer).TAKE shouldBe expected
-          }
-          _with_subsystem(car) { reopened =>
-            reopened.componentEventDomainStorageC(owner, install = false)(using observer).TAKE.lastSequence shouldBe 1L
-            _stored(database, orderid, "revision") shouldBe (4100L, 8L)
-            val expected = OperationResponse.Json(Json.arr(Json.arr(Json.fromLong(1L),
-              Json.fromString(orderid), Json.fromString("8"))))
-            reopened.executeOperationResponseInContext(history, observer).TAKE shouldBe expected
-            reopened.executeOperationResponseInContext(request(5000L, 8L, "after-noop"), observer).TAKE shouldBe
-              OperationResponse.Json(Json.fromLong(9L))
-            reopened.executeOperationResponseInContext(request(4100L, 7L), observer).TAKE shouldBe
-              OperationResponse.Json(Json.fromLong(8L))
-            _stored(database, orderid, "revision") shouldBe (5000L, 9L)
-            reopened.componentEventDomainStorageC(owner, install = false)(using observer).TAKE.lastSequence shouldBe 2L
-          }
+          val committed = subsystem.executeOperationResponseInContext(_request_(4100L, 7L), observer).TAKE
+          committed shouldBe OperationResponse.Json(Json.fromLong(8L))
+          subsystem.executeOperationResponseInContext(_request_(4100L, 7L), observer).TAKE shouldBe committed
+          subsystem.executeOperationResponseInContext(_request_(5000L, 7L), observer).toOption shouldBe None
+          subsystem.executeOperationResponseInContext(_request_(5000L, 6L, "stale"), observer).toOption shouldBe None
+          subsystem.executeOperationResponseInContext(_request_(4100L, 8L, "noop"), observer).TAKE shouldBe committed
+          _stored(database, orderid, "revision") shouldBe (4100L, 8L)
+          subsystem.executeOperationResponseInContext(history, app).toOption shouldBe None
+          val expected = OperationResponse.Json(Json.arr(Json.arr(Json.fromLong(1L),
+            Json.fromString(orderid), Json.fromString("8"))))
+          subsystem.executeOperationResponseInContext(history, observer).TAKE shouldBe expected
         }
+        And("a second start reopens the retained stream and receipt")
+        _with_configured_subsystem(car) { reopened =>
+          reopened.componentEventDomainStorageC(owner, install = false)(using observer).TAKE.lastSequence shouldBe 1L
+          _stored(database, orderid, "revision") shouldBe (4100L, 8L)
+          val expected = OperationResponse.Json(Json.arr(Json.arr(Json.fromLong(1L),
+            Json.fromString(orderid), Json.fromString("8"))))
+          reopened.executeOperationResponseInContext(history, observer).TAKE shouldBe expected
+          reopened.executeOperationResponseInContext(_request_(5000L, 8L, "after-noop"), observer).TAKE shouldBe
+            OperationResponse.Json(Json.fromLong(9L))
+          reopened.executeOperationResponseInContext(_request_(4100L, 7L), observer).TAKE shouldBe
+            OperationResponse.Json(Json.fromLong(8L))
+          _stored(database, orderid, "revision") shouldBe (5000L, 9L)
+          reopened.componentEventDomainStorageC(owner, install = false)(using observer).TAKE.lastSequence shouldBe 2L
+        }
+        And("a configuration with a different epoch fails without rewriting durable history")
+        val wrongepoch = ComponentEventDomain.createC(owner, domain.storeName, "different-epoch", domain.roots,
+          domain.cursorCollection, domain.eventCollection, domain.deliveryIndexCollection, domain.receiptCollection).TAKE
+        _runtime_config(car, wrongepoch)
+        Consequence(_with_configured_subsystem(car)(_ => ())) match {
+          case Consequence.Failure(conclusion) => conclusion.display should include("owner and epoch")
+          case _ => fail("startup accepted a different event domain epoch")
+        }
+        _stored(database, orderid, "revision") shouldBe (5000L, 9L)
       }
     }
 
@@ -379,6 +400,15 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
       }
     }
 
+  private def _with_aliased_stream[A](database: Path, collection: DataStore.CollectionId)(run: => A): A =
+    Using.resource(DriverManager.getConnection(s"jdbc:sqlite:$database")) { connection =>
+      Using.resource(connection.createStatement()) { statement =>
+        val alias = collection.collectionName.toUpperCase(java.util.Locale.ROOT)
+        statement.execute(s"""CREATE TABLE "$alias" (id TEXT PRIMARY KEY)""")
+        try run finally statement.execute(s"""DROP TABLE "$alias"""")
+      }
+    }
+
   private def _with_abort_on_write[A](
     database: Path, collection: DataStore.CollectionId, operation: String
   )(run: => A): A =
@@ -401,6 +431,56 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
         }
       }
     }
+
+  private def _runtime_config(car: Path, domain: ComponentEventDomain): Unit = {
+    val plan = SubsystemStoragePlan.forComponentDomainsC(Vector(domain)).TAKE
+    val ConfigurationValue.StringValue(storage) = SubsystemStoragePlanCodec.encode(plan).TAKE: @unchecked
+    val directory = Files.createDirectories(car.getParent.resolve(".textus"))
+    Files.writeString(car.getParent.resolve("assembly.yaml"),
+      """subsystem: packaged-entity-fixture
+        |version: 0.1.0
+        |components:
+        |  - namespace: org.example
+        |    id: PackagedEntityFixture
+        |    version: 0.1.0
+        |""".stripMargin)
+    Files.writeString(car.getParent.resolve("runtime-test.yaml"),
+      """kind: test-descriptor
+        |execution:
+        |  profile: controlled
+        |  key: packaged-entity-fixture
+        |  time:
+        |    mode: manual
+        |    start-at: '2026-12-26T00:00:00Z'
+        |  random:
+        |    mode: seeded
+        |    seed: packaged-entity-fixture
+        |  ids:
+        |    mode: deterministic
+        |  scheduler:
+        |    mode: manual
+        |  ordering:
+        |    mode: deterministic
+        |""".stripMargin)
+    Files.writeString(directory.resolve("config.json"), Json.obj(
+      CncfConfigurationParameterCatalog.SUBSYSTEM_STORAGE_PLAN_KEY -> Json.fromString(storage),
+      "textus.component.datastores.application.policy" -> Json.fromString("external-required"),
+      "textus.datastore.kind" -> Json.fromString("sqlite"),
+      "textus.datastore.sqlite.path" -> Json.fromString(_database(car).toString)
+    ).noSpaces)
+  }
+
+  private def _with_configured_subsystem[A](car: Path)(run: Subsystem => A): A = {
+    val runtime = new CncfRuntime()
+    try {
+      val subsystem = runtime.initializeForEmbedding(car.getParent,
+        Array("--no-default-components", s"--textus.component.file=$car",
+          s"--textus.assembly.descriptor=${car.getParent.resolve("assembly.yaml")}",
+          s"--textus.test.descriptor=${car.getParent.resolve("runtime-test.yaml")}"), Some(RunMode.Command)).TAKE
+      try run(subsystem)
+      finally Subsystem.shutdownOwned(subsystem)
+    } finally runtime.closeEmbedding()
+  }
 
   private def _with_subsystem[A](car: Path)(run: Subsystem => A): A = {
     val subsystem = _start(car)
