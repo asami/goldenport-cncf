@@ -1,5 +1,12 @@
 # docs/phase — Engineering Work Management
 
+[Phase 127 — Scala 3.9 LTS and CAR ABI compatibility](phase-127.md) /
+[checklist](phase-127-checklist.md) /
+[migration journal](../journal/2026/12/2026-12-26-phase-127-scala-39-car-abi.md).
+Planned for the first CNCF platform upgrade after the official NICT release
+(R5). Establish Java 17 as the runtime floor and migrate existing CARs on
+their next change. Execution has not started.
+
 Information and rule evidence planned 2026-12-23: [Phase 114.2](phase-114.2.md) / [checklist](phase-114.2-checklist.md). KnowledgeHub design drafts precede implementation after [Phase 114.1](phase-114.1.md).
 
 Component data integration foundation planned 2026-12-19: [Phase 126](phase-126.md) / [checklist](phase-126-checklist.md). Components publish Document (OLTP: reports, printing) and Data Product (OLAP/BI) projections derived from CML/SimpleObject, alongside Display. Phase 126 is in progress. Its closure is part of the CNCF 0.5.10 release scope.

@@ -58,15 +58,14 @@ private[cncf] object SubsystemStoragePlan {
         Vector(p.cursorCollection, p.eventCollection, p.deliveryIndexCollection) ++
           p.workflowGrants.flatMap(g => Vector(g.rootCollection, g.continuationCollection))
       }
-      val streams = domains.flatMap(d => Vector(d.cursorCollection, d.eventCollection,
-        d.deliveryIndexCollection, d.receiptCollection))
+      val streams = domains.flatMap(_.infrastructureCollections)
       val owned = streams ++ domains.flatMap(_.roots.map(_.collection))
-      val names = owned.map(_sqlite_table_key)
-      val reserved = legacy.map(_sqlite_table_key).toSet
-      val streamnames = streams.map(_sqlite_table_key).toSet
+      val names = owned.map(ComponentEventDomain.sqliteTableKey)
+      val reserved = legacy.map(ComponentEventDomain.sqliteTableKey).toSet
+      val streamnames = streams.map(ComponentEventDomain.sqliteTableKey).toSet
       val collision = names.distinct.size != names.size ||
         names.exists(reserved.contains) ||
-        records.exists(_.grants.exists(g => streamnames.contains(_sqlite_table_key(g.collection)))) ||
+        records.exists(_.grants.exists(g => streamnames.contains(ComponentEventDomain.sqliteTableKey(g.collection)))) ||
         domains.map(_.owner).distinct.size != domains.size
       if (collision)
         Consequence.configurationInvalid("Component event domains collide with another domain or legacy storage")
@@ -75,9 +74,6 @@ private[cncf] object SubsystemStoragePlan {
         validation.map(_ => new SubsystemStoragePlan(service, records, domains))
       }
     }
-  // SQLite compares ASCII identifier characters without regard to case.
-  private def _sqlite_table_key(collection: DataStore.CollectionId): String =
-    collection.collectionName.map(c => if (c >= 'A' && c <= 'Z') (c + ('a' - 'A')).toChar else c)
 }
 
 /** Construction data only; capturing it does not grant access to a stream. */

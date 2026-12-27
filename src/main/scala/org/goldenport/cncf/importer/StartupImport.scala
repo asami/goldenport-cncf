@@ -40,6 +40,9 @@ object StartupImport {
 
   trait EntityCollectionResolver {
     def entityCollection(collectionId: EntityCollectionId): Option[EntityCollection[?]]
+
+    private[cncf] def withEntitySeedStoreC(collectionId: EntityCollectionId)(use: => Consequence[Unit]): Consequence[Unit] =
+      use
   }
 
   def run(
@@ -572,7 +575,9 @@ object StartupImport {
       case None =>
         Consequence.resourceNotFound(s"startup entity import collection is not registered: ${entry.collection.print}")
       case Some(collection) =>
-        _import_entity_collection(path, entitystorespace, collection, entry.entity)
+        entitycollectionresolver.withEntitySeedStoreC(entry.collection) {
+          _import_entity_collection(path, entitystorespace, collection, entry.entity)
+        }
     }
 
   private def _import_entity_collection[E](

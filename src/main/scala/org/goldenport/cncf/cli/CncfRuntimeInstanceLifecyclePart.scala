@@ -533,7 +533,7 @@ private[cli] trait CncfRuntimeInstanceLifecyclePart {
       _verify_descriptor_components_available(subsystem, runtimespecs)
       _resolve_runtime_spi(subsystem)
       if (storageconfiguration.nonEmpty)
-        subsystem.prepareConfiguredComponentEventDomainsC().TAKE
+        subsystem.prepareConfiguredComponentEventDomainsC(runconfig).TAKE
       subsystem._run_startup_import_c(cwd, runconfig) match {
         case Consequence.Success(_) =>
           ()

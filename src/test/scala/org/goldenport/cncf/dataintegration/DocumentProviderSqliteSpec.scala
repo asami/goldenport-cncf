@@ -96,6 +96,11 @@ object SnapshotFixtureBoundary {
     DataProductSnapshot.resolveBoundary(handle, token)(using context).isSuccess
 }
 
+/*
+ * @since   Dec. 26, 2026
+ * @version Dec. 27, 2026
+ * @author  ASAMI, Tomoharu
+ */
 @ValidationSpecification(declaration = classOf[SalesOrderExchangeAdmission])
 final class DocumentProviderSqliteSpec extends AnyWordSpec with Matchers {
   import DocumentProvider.*
@@ -934,7 +939,7 @@ final class DocumentProviderSqliteSpec extends AnyWordSpec with Matchers {
     val created = _plan.withConstruction(GenericSubsystemFactory.default(descriptor, configuration = configuration))
     Subsystem.withStartupCleanup(created) {
       val admitted = RuntimeBindingAdmissionFixture.admit(created)
-      admitted.prepareConfiguredComponentEventDomainsC().TAKE
+      admitted.prepareConfiguredComponentEventDomainsC(RuntimeConfig.create(configuration).TAKE).TAKE
       admitted
     }
   }

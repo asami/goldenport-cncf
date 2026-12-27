@@ -36,6 +36,10 @@ class DataStoreSpace private (
   private var _configured_default: Option[() => DataStore] = None
   private val _inject_sequence = new AtomicLong(0L)
   private val _scoped_entity_store = new ThreadLocal[DataStore]()
+  @volatile private var _component_event_infrastructure = Set.empty[String]
+
+  private[cncf] def protectComponentEventInfrastructure(collections: Vector[DataStore.CollectionId]): Unit =
+    _component_event_infrastructure = collections.map(org.goldenport.cncf.component.ComponentEventDomain.sqliteTableKey).toSet
 
   def addDataStore(ds: DataStore): DataStoreSpace = {
     _entity_stores = _entity_stores :+ ds
@@ -134,7 +138,9 @@ class DataStoreSpace private (
 
   def dataStore(cid: DataStore.CollectionId): Consequence[DataStore] =
     ComponentMutationArguments.verifyOutsideResolutionC.flatMap { _ =>
-      Consequence {
+      if (_component_event_infrastructure.contains(org.goldenport.cncf.component.ComponentEventDomain.sqliteTableKey(cid)))
+        Consequence.operationInvalid("Component event infrastructure requires its domain operation")
+      else Consequence {
         Option(_scoped_entity_store.get()).filter(_.isAccept(cid))
           .orElse(_entity_stores.find(_.isAccept(cid)))
           .orElse(_configured_default_store().filter(_.isAccept(cid)))

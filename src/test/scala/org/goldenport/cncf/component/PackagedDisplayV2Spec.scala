@@ -30,6 +30,11 @@ import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 
+/*
+ * @since   Dec. 22, 2026
+ * @version Dec. 27, 2026
+ * @author  ASAMI, Tomoharu
+ */
 @ValidationSpecification(declaration = classOf[DisplayProjectionV2Admission])
 final class PackagedDisplayV2Spec extends AnyWordSpec with Matchers with GivenWhenThen {
   private val _id = ComponentId("org.example.DisplayFixture")
@@ -437,7 +442,7 @@ final class PackagedDisplayV2Spec extends AnyWordSpec with Matchers with GivenWh
     val created = plan.fold(create())(_.withConstruction(create()))
     Subsystem.withStartupCleanup(created) {
       val admitted = RuntimeBindingAdmissionFixture.admit(created)
-      if (plan.nonEmpty) admitted.prepareConfiguredComponentEventDomainsC().TAKE
+      if (plan.nonEmpty) admitted.prepareConfiguredComponentEventDomainsC(RuntimeConfig.create(configuration).TAKE).TAKE
       admitted
     }
   }
