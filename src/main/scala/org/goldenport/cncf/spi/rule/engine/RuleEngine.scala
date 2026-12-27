@@ -59,8 +59,7 @@ object RuleEngine {
       "rule_version" -> result.ruleSet.version.value,
       "agenda_count" -> result.agenda.entries.size.toString,
       "explanation_count" -> result.explanations.size.toString,
-      "decision_table_count" -> result.decisionTables.size.toString,
-      "planned_action_count" -> result.actionPlans.size.toString
+      "decision_table_count" -> result.decisionTables.size.toString
     )
 }
 

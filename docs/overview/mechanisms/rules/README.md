@@ -6,8 +6,9 @@ Component Framework integration.
 Theme-specific detail:
 
 - `rule-engine.svg`: pure Rule Engine inputs, families, evaluation, and result.
-- `component-rule-integration.svg`: activation, binding, outcome handling, and
-  optional ActionPlan admission.
+- `component-rule-integration.svg`: activation, binding, and outcome handling.
+  Its production and ActionPlan parts show withdrawn Phase 32 behavior; the Rule
+  Engine no longer has a production family.
 
 Authoritative evidence:
 

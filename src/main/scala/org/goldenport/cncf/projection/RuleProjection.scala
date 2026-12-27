@@ -1,14 +1,15 @@
 package org.goldenport.cncf.projection
 
 import org.goldenport.record.Record
-import org.goldenport.cncf.rule.{Fact, Rule, RuleActionOutcome, RuleActionPlan, RuleEvaluationResult, RuleExplanation, RuleFireResult, RuleSet}
+import org.goldenport.cncf.rule.{Fact, Rule, RuleEvaluationResult, RuleExplanation, RuleSet}
 
 /*
  * Read-only projection for descriptor and help surfaces. It intentionally
  * exposes declaration metadata, not fact values, actions, or provider state.
  *
  * @since   Jul. 16, 2026
- * @version Jul. 16, 2026
+ *  version Jul. 16, 2026
+ * @version Dec. 24, 2026
  * @author  ASAMI, Tomoharu
  */
 object RuleProjection {
@@ -59,17 +60,7 @@ object RuleProjection {
           "sourceFactIds" -> violation.sourceFactIds.map(_.value)
         )
       },
-      "derivedFacts" -> result.derivedFacts.map(_fact_record),
-      "plannedActions" -> result.actionPlans.map(_action_plan_record)
-    )
-
-  def projectFiring(result: RuleFireResult): Record =
-    Record.data(
-      "ruleSet" -> Record.data(
-        "id" -> result.ruleSet.id.value,
-        "version" -> result.ruleSet.version.value
-      ),
-      "outcomes" -> result.outcomes.map(_action_outcome_record)
+      "derivedFacts" -> result.derivedFacts.map(_fact_record)
     )
 
   private def _rule_record(rule: Rule): Record =
@@ -99,38 +90,4 @@ object RuleProjection {
       "sourceRuleId" -> value.provenance.sourceRuleId.map(_.value).getOrElse(""),
       "sourceFactIds" -> value.provenance.sourceFactIds.map(_.value)
     )
-
-  private def _action_plan_record(value: RuleActionPlan): Record = {
-    val kind = value match {
-      case _: RuleActionPlan.Operation => "operation"
-      case _: RuleActionPlan.Event => "event"
-      case _: RuleActionPlan.Job => "job"
-      case _: RuleActionPlan.Recommendation => "recommendation"
-    }
-    Record.data(
-      "id" -> value.id.value,
-      "ruleId" -> value.ruleId.value,
-      "kind" -> kind
-    )
-  }
-
-  private def _action_outcome_record(value: RuleActionOutcome): Record = {
-    val (kind, attributes) = value match {
-      case RuleActionOutcome.OperationCompleted(_, _) =>
-        "operation" -> Map.empty[String, Any]
-      case RuleActionOutcome.EventPublished(_, dispatched, persisted) =>
-        "event" -> Map("dispatchedCount" -> dispatched, "persistent" -> persisted)
-      case RuleActionOutcome.JobSubmitted(_, jobid) =>
-        "job" -> Map("jobId" -> jobid.value)
-      case RuleActionOutcome.RecommendationRecorded(_) =>
-        "recommendation" -> Map.empty[String, Any]
-    }
-    val plan = value.plan
-    Record.data(
-      "id" -> plan.id.value,
-      "ruleId" -> plan.ruleId.value,
-      "kind" -> kind,
-      "metadata" -> Record.data(attributes.toVector*)
-    )
-  }
 }
