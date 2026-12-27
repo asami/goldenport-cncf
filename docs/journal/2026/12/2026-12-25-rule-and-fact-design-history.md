@@ -68,7 +68,8 @@ run; findings about the present code come from reading it.
    for a location (path name) as a separate way to find the rule. The two have different
    uses: the identifier survives a rename or move, and the path is readable. The owner
    then defined the path as a logical name in the component space. On 2026-12-27 the
-   owner accepted the path form, the row name and generation by a Cozy tool.
+   owner accepted the path form, the row name and generation by a Cozy tool, and then the
+   RULESET section in CML with the version of the Component.
 
 ## Facts
 

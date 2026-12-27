@@ -69,7 +69,8 @@ Rule definition
 - A UniversalId identifies the rule that causes an error, and a location (path name)
   identifies it separately. The path is a logical name in the component
   space, written like an Operation path. A table row is pointed to by its name. A Cozy tool
-  generates the UniversalId once and writes it into the CML (2026-12-27). The range of a value and the
+  generates the UniversalId once and writes it into the CML. In CML, a RULESET section
+  holds its RULE sections and has the version of the Component (2026-12-27). The range of a value and the
   kind of deviation are structure, and string-only messages are deprecated (2026-12-25).
 - The standard rule model is the CML description of rules as objects. The
   Component manages it.
@@ -149,7 +150,6 @@ P114-04 answers these.
 | Applicability condition is unknown | Do not call the Function; the result is unknown. A Constraint also stops processing, with a separate reason | Treat it as not matched |
 | Optional attribute used without an existence check | CCL is unchanged. Rule evaluation, outside the expression, returns unknown when the attribute is missing | An error when the expression is checked |
 | Labels of the rule identifier | Kind `rule` with the fixed labels `cncf` and `rule` | The Component name in the labels |
-| RuleSet in CML | A RULESET section that holds RULE sections, with the version of the Component | An attribute on a top-level RULE, or a VERSION in each RULESET |
 | Lookup of a rule path | Complete match among the loaded rules | Extend CanonicalPath, which is fixed to component, service and operation |
 | Rule identification in an error | Definition kind, identifier, path and version in `Facet.Definitions` | `appCode`, a number for the application |
 | Definitions in the Conclusion | The engine records every Function that the rule depends on, known when the RuleSet is loaded | Only the Functions that were called |

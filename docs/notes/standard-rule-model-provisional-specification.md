@@ -526,23 +526,23 @@ referenced from others. Giving both or neither is an error.
 - FUNCTION :: publishedAfterSource(book, source)
 ```
 
-**Proposed: RuleSet in CML**
+**RuleSet in CML.** The owner decided the points marked so on 2026-12-27. The others are proposals.
 
-- A RULESET section holds its RULE sections, as a COMPONENT holds SERVICE sections. The
+- **Decided:** a RULESET section holds its RULE sections, as a COMPONENT holds SERVICE sections. The
   path follows the nesting: the rule above is `/<component>/publication/published-after-source`.
-- Every rule is written in a RULESET. A RULE at the top level is an error, so no default
-  RuleSet with a hidden name is needed. This replaces the top-level `# RULE` that the CML
+- **Decided:** every rule is written in a RULESET. A RULE outside a RULESET is an error, so no
+  default RuleSet with a hidden name is needed. This replaces the top-level `# RULE` that the CML
   grammar of Cozy names as a target and has not implemented.
 - The name of a RULESET is unique in the Component. The same name in two places is an
   error, not a merge.
-- A RULESET has no version of its own. Its version is the version of the Component, which
+- **Decided:** a RULESET has no version of its own. Its version is the version of the Component, which
   releases its rules together. The version in an error is therefore the Component
   version. A Function whose body was replaced from outside has its own version or digest.
 - A RuleSet has no UniversalId. The caller selects it by its path.
 - FUNCTION stays at the top level, because rules in several RuleSets can use one Function.
   Its path is `/<component>/<function>`, and the definition kind tells it from a rule.
 
-| Alternative | Why it is not proposed |
+| Alternative | Why it was not chosen |
 | --- | --- |
 | Top-level RULE with an attribute `RULESET :: publication` | The name is repeated in each rule, and a typing error makes a new RuleSet |
 | A VERSION in each RULESET | It must be raised by hand, and a forgotten change gives two contents with one version |
