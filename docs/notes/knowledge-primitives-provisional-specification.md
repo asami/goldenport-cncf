@@ -1,184 +1,92 @@
-# CNCF Knowledge Primitives — Provisional Specification
+# CNCF Idea Primitives — Provisional Specification
 
 status=provisional
 planned_at=2026-09-15
-consumer=KnowledgeHub Phase 1
-phase=[Phase 79 - Knowledge Primitives Foundation](../phase/phase-79.md)
+revised_at=2026-12-27
+consumers=textus-knowledge-workbench, SIE, textus-fact-lens
+phase=[Phase 79 - Idea Primitives Foundation](../phase/phase-79.md)
 
 ## Purpose
 
-Define the domain-independent knowledge representation primitives that belong in CNCF while keeping knowledge-processing policy and orchestration in KnowledgeHub.
+Define the domain-independent types that represent an Idea in CNCF. An Idea is the abstraction
+over Information, BoK terms and Entities. It was first called Knowledge, and the CNCF types
+keep that name in the source for now.
 
-The primary architectural rule is:
-
-> CNCF owns reusable information / knowledge state and result vocabulary. KnowledgeHub owns knowledge-processing behavior such as semantic grounding, formation, distillation, context shift, analogy, and abduction.
-
-CNCF already owns canonical `Information`; the new knowledge primitives extend that foundation instead of introducing a parallel KnowledgeHub-only information model.
+> CNCF owns the representation of Ideas, and makes and manages the Ideas for Information.
+> Other Components own the decisions about meaning, the joining of Ideas and the making of Facts.
 
 ## Boundary
 
 ```text
-Reference Applications
-  Editing Studio / Commons / Atelier / ...
-              |
-              v
-KnowledgeHub Knowledge Processing Framework
-  Semantic Context / Grounding / Formation
-  Distillation / Context Shift / Abduction
-              |
-              v
-CNCF Knowledge Primitives
-  Information / Knowledge / Context
-  Provenance / Evidence / Interpretation / Mapping
+Applications, generative AI
+              ^
+textus-fact-lens             Fact: FactSpace, FactScene
+              ^
+SIE                          Idea: candidates for matching, joined IdeaSpace
+              ^
+CNCF                         Idea: assembles, stores and versions the Ideas for Information
+              ^
+textus-knowledge-workbench   Information: a person confirms it and its meaning, then calls CNCF
 ```
 
-## Candidate primitives
+The types in this note are used at the Idea stage and carry no behavior of these Components.
+The owner of distillation, context shift, structural analogy, abductive projection and
+exploration of knowledge gaps is not decided, and they are outside Phase 79.
 
-Phase 79 should inventory existing CNCF types before adding anything. Candidate reusable concepts are:
+## Result and process
 
-- `Information` — existing canonical CNCF foundation; do not duplicate.
-- `InformationFragment` — source-bounded information subset if not already represented canonically.
-- `Context` / interpretation context representation — reusable conditions under which meaning or a claim is established.
-- `Provenance` — source / actor / operation / time trace for derived information and knowledge.
-- `Evidence` — reusable support / contradiction reference without KnowledgeHub-specific evaluation policy.
-- `Annotation` — attached descriptive contribution where a generic primitive is justified.
-- `Interpretation` — result of interpreting information in a context.
-- `SemanticMapping` — committed mapping result between source and target semantic objects.
-- `Knowledge` — reusable knowledge representation linked to source information, context, evidence, and provenance.
-- `SemanticRole` or equivalent — generic claim role such as Fact, Observation, Interpretation, Hypothesis, Prediction, Recommendation, Opinion, Question when the existing Information/Knowledge model supports this cleanly.
+A durable result is kept apart from the process that creates it. These types hold results: an
+Idea, its approved meaning, its grounds and its source. A candidate for a match, a search, a
+prompt or a review is a process and is not represented here.
 
-`Hypothesis` should preferably be represented through generic Knowledge + semantic role unless implementation evidence requires a distinct runtime type.
+## Types
 
-## Result versus process rule
+| Concept | State in CNCF | Direction |
+| --- | --- | --- |
+| Information | Canonical since Phase 61 | Do not duplicate |
+| Idea | `KnowledgeNode`, `KnowledgeRelationship`, `KnowledgeFrame` | Use as they are |
+| Stored Idea | `KnowledgeMaterialization` | Use. Versions and the state of approval belong to Phase 114 |
+| Evidence, provenance | `KnowledgeEvidence`, `KnowledgeProvenance` | Use as they are |
+| Part of a source | Only a kind, a value and a URI | Missing. Add a reference to a field or a passage |
+| Context | Only a reference to its owner, identity and revision | Decide whether the reference is enough |
+| Interpretation, mapping | No type of their own. Semantic types and correspondences exist | Try the existing types first |
+| Role | Plain text on a node | Define the values or keep the text |
 
-A key boundary is to distinguish a durable result from the process that creates it.
+Two existing names need care. `KnowledgeFact` is a statement inside the graph and is not a Fact
+of the Fact stage. The Component Knowledge types carry documentation and resources of a
+Component and are not Ideas.
 
-CNCF candidates:
+## Rules
+
+- A role is not named Fact. A hypothesis or prediction of generative AI is not an Idea until a
+  person confirms it and it is registered as Information.
+- A generic context may hold actor, time, place, purpose, conditions and references. The choice
+  of BoK used to interpret Information is not part of it.
+- An Idea identifies its origin well enough for a person to review it. The existing journal,
+  execution and Entity identity are used, and no second history is created.
+- There is no second Information model, graph, store or identity.
+- CNCF depends on none of the Workbench, SIE, `textus-fact-lens` or an application BoK.
+
+## Trace
 
 ```text
-Information
-Interpretation
-SemanticMapping
-Knowledge
-Evidence
-Provenance
+Idea
+ -> approved meaning and its grounds
+ -> Information, and the part of it
+ -> source of the Information
 ```
 
-KnowledgeHub-owned processes:
+The existing repository finds a stored result by an exact source version or by a node. The trace
+to a part of a source, and from that part back to the Ideas, is missing.
 
-```text
-SemanticContext selection
-SemanticGrounding
-GroundingCandidate generation
-KnowledgeFormation
-KnowledgeDistillation
-ContextShift / Reframing
-StructuralAnalogy discovery
-AbductiveProjection
-KnowledgeGap exploration
-```
+## Open
 
-For example, CNCF may own a committed `SemanticMapping` result, while KnowledgeHub owns the grounding operation that proposes, reviews, and commits that mapping.
-
-## Traceability contract
-
-The primitives must support bidirectional traceability without depending on KnowledgeHub classes:
-
-```text
-Knowledge
- -> Interpretation / SemanticMapping
- -> Information / InformationFragment
- -> Source identity / locator
-```
-
-Where CaptureSession / CaptureItem are owned is intentionally not frozen by this note. Phase 79 should only pull them into CNCF if inventory confirms that they are domain-independent runtime primitives rather than KnowledgeHub acquisition-framework concepts.
-
-## Context rule
-
-CNCF may own a generic `Context` representation. It must not own the KnowledgeHub-specific meaning of `SemanticContext` as an SIE / BoK knowledge set selected to interpret information.
-
-```text
-CNCF Context
-  actor / time / place / purpose / conditions / references
-
-KnowledgeHub SemanticContext
-  SIE-managed Knowledge / BoK / ConceptScheme / interpretation framework
-```
-
-## Provenance rule
-
-Provenance is part of the model, not an optional audit afterthought. Derived Information, Interpretation, SemanticMapping, and Knowledge must be able to identify their origin sufficiently for later KnowledgeHub traceability and human review.
-
-The first implementation should reuse existing CNCF journal / execution / entity identity mechanisms rather than create a second history subsystem.
-
-## Compatibility with Information
-
-Phase 61 established canonical Information runtime behavior. Phase 79 must begin with an inventory of that model and extend it compatibly.
-
-Do not:
-
-- create a second Information hierarchy;
-- fork persisted Information semantics for KnowledgeHub;
-- make KnowledgeHub-specific packages canonical owners of reusable primitives;
-- add a second persistence or identity mechanism just for Knowledge.
-
-## Minimal Phase 1 target
-
-KnowledgeHub Phase 1 needs enough CNCF support for this server-side path:
-
-```text
-Information
- -> Interpretation / SemanticMapping result
- -> Knowledge candidate / Knowledge
-```
-
-with Context / Provenance traceability.
-
-The first slice does not require structural analogy, abduction, Commons communication semantics, or SIE integration inside CNCF.
-
-## API / runtime expectations
-
-The implementation should provide stable model / wire / persistence behavior consistent with existing CNCF conventions.
-
-At minimum:
-
-- canonical IDs / references;
-- serialization / projection required by Component APIs;
-- persistence where the corresponding CNCF model is persistent;
-- trace references to source Information;
-- executable specifications for lifecycle and round-trip behavior;
-- no dependency from CNCF to KnowledgeHub, SIE, or application-specific BoKs.
-
-## Non-goals
-
-- Semantic grounding algorithms.
-- SIE / BoK integration.
-- Knowledge Formation workflow.
-- Knowledge Distillation.
-- Context Shift.
-- Structural Analogy.
-- Abductive Projection.
-- Knowledge Commons communication extraction.
-- Editing Studio book-specific concepts.
-- Agriculture- or museum-specific vocabulary.
-
-## Open questions for inventory
-
-- Which Context / Provenance / Evidence types already exist and are canonical?
-- Does `Information` already provide a fragment / locator model sufficient for KnowledgeHub?
-- Is existing Knowledge support present in Phase 61 migration work and should it be promoted rather than recreated?
-- Should Annotation / Interpretation be generic CNCF entities, values attached to Information, or semantic-role Knowledge instances?
-- What is the minimum generic mapping-result type that does not import ontology policy into CNCF?
-- Does generic CaptureSession belong in CNCF acquisition primitives or KnowledgeHub Knowledge Processing Framework?
+- Whether a generic context type is needed.
+- Whether an interpretation or a mapping needs a type of its own.
+- Which roles are allowed.
+- Whether CaptureSession belongs in CNCF or in the Workbench.
 
 ## Acceptance direction
 
-Phase 79 is complete when a KnowledgeHub consumer can use CNCF types to represent and persist the generic result side of:
-
-```text
-source Information
- -> contextual Interpretation / Mapping
- -> Knowledge
-```
-
-with provenance and traceability, while all KnowledgeHub-specific processing remains outside CNCF.
+Phase 79 is complete when a caller can represent Information, its approved meaning and the
+resulting Idea with only CNCF types, and can trace the Idea to the part of the source it came from.
