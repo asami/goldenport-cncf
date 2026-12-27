@@ -17,7 +17,8 @@ import org.scalatest.wordspec.AnyWordSpec
 
 /*
  * @since   Oct. 20, 2026
- * @version Oct. 20, 2026
+ *  version Oct. 20, 2026
+ * @version Dec. 25, 2026
  */
 final class ConclusionDisclosureSpec extends AnyWordSpec with Matchers with GivenWhenThen {
   import ConclusionDisclosure.Detail
@@ -160,6 +161,39 @@ final class ConclusionDisclosureSpec extends AnyWordSpec with Matchers with Give
         }
         nested.getString("password") shouldBe Some("password-value")
         original.cause.descriptor.facets(2) shouldBe Facet.Value("value-secret")
+      }
+
+      "redact the values that follow a declared attribute named by a FieldPath or a Parameter" in {
+        Given("a personal attribute, and values that are ordinary numbers")
+        val confidentiality = Map("income" -> DataConfidentiality.Personal, "name" -> DataConfidentiality.Personal)
+        val targets = Vector(Facet.FieldPath("income"), Facet.FieldPath("applicants[0].income.amount"),
+          Facet.Key("income"), Facet.Parameter(Facet.Parameter.Kind.Property, "income"))
+        targets.foreach { target =>
+          val original = _conclusion(Vector(target, Facet.Limit(BigDecimal(987651)), Facet.Expected(987652),
+            Facet.Actual(BigDecimal(987653)), Facet.RecordData(Record.data("amount" -> 987654))))
+          When("HTTP, log and message project the failure")
+          val outputs = Vector(_encoded(ConclusionDisclosure.http(original, Detail.Full, confidentiality)),
+            _encoded(ConclusionDisclosure.log(original, confidentiality)),
+            ConclusionDisclosure.message(original, confidentiality = confidentiality))
+          Then("no value remains")
+          outputs.foreach(output => output should not include "98765")
+          And("an undeclared attribute keeps its values")
+          _encoded(ConclusionDisclosure.http(original)) should include ("987653")
+        }
+      }
+
+      "keep the name of a Parameter and the values of the next target" in {
+        Given("a personal attribute called name, followed by an ordinary parameter")
+        val confidentiality = Map("name" -> DataConfidentiality.Personal)
+        val original = _conclusion(Vector(Facet.Parameter.argument("name"), Facet.FieldPath("first"),
+          Facet.Actual("private-text"), Facet.Parameter.argument("revision"), Facet.Actual(1L)))
+        When("the failure is projected")
+        val facets = _json(ConclusionDisclosure.http(original, Detail.Full, confidentiality)).hcursor
+          .downField("observation").downField("cause").get[Vector[Json]]("facets").toOption.get
+        Then("the parameter is identified, its value is redacted, and the next target is not affected")
+        facets(0).hcursor.downField("parameter").get[String]("name") shouldBe Right("name")
+        facets(2).hcursor.get[String]("actual") shouldBe Right("[redacted]")
+        facets(4).hcursor.get[Long]("actual") shouldBe Right(1L)
       }
 
       "sanitize labeled JSON YAML form Bearer Basic and literal physical credentials in innocent text" in {

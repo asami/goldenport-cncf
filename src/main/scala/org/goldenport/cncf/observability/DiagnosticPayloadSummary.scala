@@ -9,7 +9,8 @@ import org.goldenport.schema.DataConfidentiality
 
 /*
  * @since   May. 11, 2026
- * @version May. 11, 2026
+ *  version May. 11, 2026
+ * @version Dec. 25, 2026
  * @author  ASAMI, Tomoharu
  */
 final case class DiagnosticPayloadReference(
@@ -293,9 +294,7 @@ object DiagnosticPayloadSummary {
     confidentiality: Map[String, DataConfidentiality] = Map.empty
   ): Boolean = {
     val normalized = normalizeKey(key)
-    confidentiality.get(key)
-      .orElse(confidentiality.find { case (k, _) => normalizeKey(k) == normalized }.map(_._2))
-      .exists(_.shouldRedactByDefault) ||
+    isDeclaredSensitive(key, confidentiality) ||
     normalized.contains("password") ||
       normalized.contains("passwd") ||
       normalized.contains("secret") ||
@@ -306,6 +305,16 @@ object DiagnosticPayloadSummary {
       normalized.contains("credential") ||
       normalized.contains("apikey") ||
       normalized.contains("privatekey")
+  }
+
+  def isDeclaredSensitive(
+    key: String,
+    confidentiality: Map[String, DataConfidentiality]
+  ): Boolean = {
+    val normalized = normalizeKey(key)
+    confidentiality.get(key)
+      .orElse(confidentiality.find { case (k, _) => normalizeKey(k) == normalized }.map(_._2))
+      .exists(_.shouldRedactByDefault)
   }
 
   def normalizeKey(key: String): String =

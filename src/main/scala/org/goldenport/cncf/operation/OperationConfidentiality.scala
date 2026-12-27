@@ -3,12 +3,14 @@ package org.goldenport.cncf.operation
 import scala.util.Try
 import org.goldenport.cncf.component.Component
 import org.goldenport.cncf.naming.NamingConventions
+import org.goldenport.cncf.observability.DiagnosticPayloadSummary
 import org.goldenport.protocol.spec.OperationDefinition
 import org.goldenport.schema.{DataConfidentiality, DataType, Schema}
 
 /*
  * @since   May.  8, 2026
- * @version May.  8, 2026
+ *  version May.  8, 2026
+ * @version Dec. 25, 2026
  * @author  ASAMI, Tomoharu
  */
 object OperationConfidentiality {
@@ -47,6 +49,36 @@ object OperationConfidentiality {
     operation: Option[OperationDefinition] = None
   ): Map[String, DataConfidentiality] =
     request(component, operationName) ++ response(component, operationName, operation)
+
+  /** Adds the Entity attributes, for the disclosure of a failure. */
+  def withEntities(
+    component: Component,
+    fields: Map[String, DataConfidentiality]
+  ): Map[String, DataConfidentiality] =
+    _strictest(fields.toVector ++ entities(component))
+
+  /**
+   * The confidentiality of the Entity attributes that an Operation of the
+   * component can read, also when they are not in its parameters or result.
+   * Attribute names are not qualified, so the stricter declaration wins.
+   */
+  def entities(component: Component): Map[String, DataConfidentiality] =
+    _strictest(
+      component.effectiveComponentDescriptors
+        .flatMap(_.entityRuntimeDescriptors)
+        .flatMap(_.schema)
+        .flatMap(_.columns)
+        .map(column => column.name.value -> _effective_confidentiality(column.confidentiality, column.web.confidentiality))
+    )
+
+  private def _strictest(
+    fields: Vector[(String, DataConfidentiality)]
+  ): Map[String, DataConfidentiality] =
+    // Spellings such as postal_code and postalCode name the same attribute.
+    fields.groupBy(field => DiagnosticPayloadSummary.normalizeKey(field._1)).values.flatMap { same =>
+      val strictest = same.map(_._2).maxBy(_.ordinal)
+      same.map(_._1 -> strictest)
+    }.toMap
 
   private def _cml_operation(
     component: Component,
