@@ -35,7 +35,8 @@ are not included.
 **Decided:** a Rule is a Function and Metadata. A decision table is a form of the
 Function body, not a kind of rule. Only the body can be replaced from outside.
 
-**Proposed:** the type names, and evaluating this model directly.
+**Decided** on 2026-12-27: the engine evaluates this model directly, without RuleProgram and
+without a separate InferenceEngine. **Proposed:** the type names.
 
 ```text
 RuleSet             identifier, version, Rules
@@ -55,13 +56,12 @@ What changes the computed result belongs to the Function. What only changes how
 the result is used belongs to the Metadata. One Function can serve a Constraint in
 one rule and a Guideline in another.
 
-The accepted Metadata also contains a rule priority. Removing it is proposed: it
-only orders processing, and has no effect on the result once all violations are
-collected and a derivation cannot overwrite. **The owner has not confirmed this.**
+**Decided** on 2026-12-27: the Metadata has no rule priority. This replaces the earlier
+accepted Metadata, which had one. It only orders processing, and has no effect on the
+result once all violations are collected and a derivation cannot overwrite.
 
-RuleProgram, RuleDefinition, RuleFamily, RuleExplanation, the result types for each
-kind, Agenda, the Subsystem RuleSet descriptor and the separate InferenceEngine SPI are
-removed in this proposal. The planning
+RuleDefinition, RuleFamily, RuleExplanation, the result types for each kind, Agenda and the
+Subsystem RuleSet descriptor are also removed, as proposals. The planning
 journal gives the reason for each.
 
 ## Kinds and results
@@ -69,7 +69,8 @@ journal gives the reason for each.
 **Decided:** the kinds are Constraint, Guideline, Calculation and Derivation. A
 Guideline only warns.
 
-**Proposed:** the result types and handling.
+**Decided** on 2026-12-27: the result types, and no report-only Constraint. A rule that should
+only report is a Guideline. **Proposed:** the rest of the handling.
 
 | Kind | Function result | Handling |
 | --- | --- | --- |
@@ -78,8 +79,7 @@ Guideline only warns.
 | Calculation | Any type | Returned as a value. No Fact is added |
 | Derivation | Any type, at most one | The Metadata names the target and attribute, and the value becomes that Fact. No value derives nothing |
 
-A report-only Constraint is removed in this proposal, which also needs the
-owner's confirmation. A mismatch between kind and result type is an error during
+A mismatch between kind and result type is an error during
 generation, or when an external body is loaded.
 
 ## Unknown
@@ -89,6 +89,8 @@ unknown. Unknown is kept apart from not matched.
 
 **Decided for tables:** when a row has a condition on an unknown column, the result
 is unknown and no other row is selected. A row can state that it accepts unknown.
+
+**Decided** on 2026-12-27: when the result is unknown, a Constraint stops processing.
 
 **Proposed:** the applicability condition decides whether the Function is called.
 
@@ -101,8 +103,7 @@ is unknown and no other row is selected. A row can state that it accepts unknown
 - A conjunction is false as soon as one part is false, even if another is unknown.
 - The validity period is compared with a reference date given as a condition, not
   with the current time.
-- On unknown, a Constraint also stops processing, with a reason separate from a
-  violation. A Guideline reports it and continues. A Calculation or Derivation
+- When a Constraint stops on unknown, the reason is separate from a violation. A Guideline reports it and continues. A Calculation or Derivation
   produces neither a value nor a Fact.
 
 ## Value and result metadata
@@ -467,18 +468,21 @@ an abstraction with two forms.
 A Fact is either data or derived. A conclusion of generative AI is not a Fact; it is
 unconfirmed AI explicit knowledge.
 
+**Decided** on 2026-12-27
+
+- An object enters as a copy that does not change during evaluation.
+- A derived result is a triple by default.
+- An association with several values needs an explicit quantifier, all or any.
+
 **Proposed**
 
 - No name-and-value form remains. A condition such as a base year is an attribute of
   a condition Value Object.
-- An object enters as an immutable copy with its identifier and version, taken
-  before evaluation. `EntityRecordSnapshot` is a possible base. The caller also
+- The copy has the identifier and version of the object and is taken before evaluation. `EntityRecordSnapshot` is a possible base. The caller also
   supplies the related objects; the engine reads no database.
 - Premises bind variables. The same variable means the same term, and a term and an
   object are joined by identifier.
-- An association with several values needs an explicit quantifier.
-- A derived result is a triple by default, or an object when the rule declares a
-  Value Object. The source object is never changed.
+- A derived result is an object when the rule declares a Value Object. The source object is never changed.
 - Class and grounds are held for each attribute, because one object can mix data and
   derived values.
 - A typed literal counts as a term.
@@ -488,8 +492,8 @@ unconfirmed AI explicit knowledge.
 **Decided:** a Function body can be written as an expression in CML, and should be
 projectable to Scala.
 
-**Proposed:** separate FUNCTION and RULE sections. A RULE refers to a Function by
-name. A body used by one rule can be written inside that RULE and cannot be
+**Decided** on 2026-12-27: FUNCTION is separate from RULE and stays outside the RULESET. A
+RULE refers to a Function by name. A body used by one rule can be written inside that RULE and cannot be
 referenced from others. Giving both or neither is an error.
 
 ```text
@@ -539,7 +543,7 @@ referenced from others. Giving both or neither is an error.
   releases its rules together. The version in an error is therefore the Component
   version. A Function whose body was replaced from outside has its own version or digest.
 - A RuleSet has no UniversalId. The caller selects it by its path.
-- FUNCTION stays at the top level, because rules in several RuleSets can use one Function.
+- **Decided:** FUNCTION stays outside the RULESET, because rules in several RuleSets can use one Function.
   Its path is `/<component>/<function>`, and the definition kind tells it from a rule.
 
 | Alternative | Why it was not chosen |

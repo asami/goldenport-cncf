@@ -68,7 +68,7 @@ Architectural input:
 
 The provisional provider names are not an ABI commitment. Implementation must
 first reuse or adapt the rule evaluation SPI that is current when it starts: the
-Phase 32 RuleEngine/InferenceEngine pair, or the single RuleEngine SPI proposed
+Phase 32 RuleEngine/InferenceEngine pair, or the single RuleEngine SPI decided
 for Phase 114 Stage 2.
 
 ## Evidence Prototype

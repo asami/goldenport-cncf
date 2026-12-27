@@ -76,6 +76,15 @@ Rule definition
   Component manages it.
 - Rules are not in operation yet, so incompatible changes are acceptable. Do not
   consider compatibility, and keep the structure simple (2026-12-25).
+- Decided on 2026-12-27:
+  - A Constraint stops processing when its result is unknown.
+  - FUNCTION is outside the RULESET, and rules refer to it by name. A body used by one
+    rule can be written inside the RULE.
+  - Constraint and Guideline return a Boolean. Calculation and Derivation return any type.
+  - An object enters evaluation as a copy that does not change. A derived result is a
+    triple by default. An association with several values states all or any.
+  - The rule priority, the report-only Constraint, RuleProgram and InferenceEngine are
+    removed. The priority was in the Metadata accepted earlier.
 
 Inference and Facts
 - Connect RDF inference, Fact inference by rules and generative AI. Process
@@ -144,10 +153,7 @@ P114-04 answers these.
 | Database unreachable after startup | Continue with the definitions already loaded and report the failure | Stop evaluation |
 | Guideline form | A separate kind with its own warning result | A severity on Constraint |
 | Form of external expressions and tables | Load them into the same standard rule model form, check them, then replace the default | A separate form for external definitions |
-| Types in CNCF | Rework Rule and RuleSet into the standard rule model, add RuleFunction and RuleMetadata, and evaluate that model directly | Add a second set of types |
-| Writing a Rule in CML | FUNCTION and RULE sections, with a RULE referring to a Function by name. A body used by one rule can be written inside the RULE | Separate sections only |
-| Result type for each kind | Boolean for Constraint and Guideline, any type for Calculation and Derivation. A Derivation Function returns a value, and the Metadata declares the target and attribute of the Fact | A Derivation Function returns Facts |
-| Applicability condition is unknown | Do not call the Function; the result is unknown. A Constraint also stops processing, with a separate reason | Treat it as not matched |
+| Applicability condition is unknown | Do not call the Function; the result is unknown | Treat it as not matched |
 | Optional attribute used without an existence check | CCL is unchanged. Rule evaluation, outside the expression, returns unknown when the attribute is missing | An error when the expression is checked |
 | Labels of the rule identifier | Kind `rule` with the fixed labels `cncf` and `rule` | The Component name in the labels |
 | Lookup of a rule path | Complete match among the loaded rules | Extend CanonicalPath, which is fixed to component, service and operation |
@@ -162,10 +168,9 @@ P114-04 answers these.
 | Authority for external expressions and tables | The configured file or database. CNCF records the version and digest it uses and holds no authoritative copy | — |
 | Approval of external definitions in a database | The database is authoritative, a CNCF Operation approves a version, and only approved versions are loaded | Treat the database content as approved and only record it |
 | Content held as name-and-value Facts | A value of a target is an attribute of its object. A condition such as a base year is an attribute of a condition Value Object | — |
-| How an object enters evaluation | An immutable copy with its identifier and version, taken before evaluation. The engine reads no database | Pass the live object |
+| How an object enters evaluation | The copy (decided) has the identifier and version and is taken before evaluation. The engine reads no database | — |
 | Rules across objects and triples | Premises bind variables; a term and an object are joined by identifier. Syntax not decided | Object navigation only |
-| Form of a derived result | A triple by default, or an object when the rule declares a Value Object as its result type. The source object is never changed. A Value Object enters the FactSpace whole, as the value of one attribute of the target that the rule declares | Always one form |
-| Associations with several values | The expression states the quantifier; comparing one directly with a single value is a check error | Implicit matching |
+| Form of a derived result | A triple by default (decided), or an object when the rule declares a Value Object as its result type. The source object is never changed. A Value Object enters the FactSpace whole, as the value of one attribute of the target that the rule declares | Always one form |
 | Class and grounds of an object | Held per attribute, because one object can mix data and derived values. The version is the Entity revision, or the FactSpace version for an object assembled from the FactSpace | Held per object |
 | Literal values in a triple | A typed value counts as a term | Terms are identifiers only |
 | CML Rule conversion | To be drafted | — |
@@ -177,9 +182,9 @@ replaces them. The owner still has to confirm this reading.
 ### Simplification without compatibility
 
 The owner decided to keep the structure simple without considering
-compatibility. These are the proposed consequences. Removing the priority and
-the report-only Constraint needs the owner's confirmation, because the priority
-is in the accepted Metadata and the other changes how a violation is handled.
+compatibility. On 2026-12-27 the owner accepted removing RuleProgram, the
+InferenceEngine SPI, the report-only Constraint and the rule priority. The other rows are
+proposed consequences.
 
 | Removed | Reason |
 | --- | --- |
