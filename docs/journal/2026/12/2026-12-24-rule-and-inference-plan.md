@@ -138,9 +138,8 @@ Inference and Facts
 - Cooperation with the Textus Workbench and the layers above it is likely needed.
   The owner sees the Workbench as handling Information, so approving rule
   versions there is not proposed.
-- KnowledgeHub is a framework separate from Textus and cannot be used as a basic
-  Textus function. The authoritative rule versions and Information that Textus
-  needs therefore require an owner within Textus.
+- The authoritative rule versions and Information that Textus needs have an owner
+  within Textus.
 
 ## Open questions — rule definition
 

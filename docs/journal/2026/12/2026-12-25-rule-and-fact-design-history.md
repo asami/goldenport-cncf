@@ -106,8 +106,6 @@ run; findings about the present code come from reading it.
    keeps the function that connects RDF information to derive new Facts.
 4. **Names.** The layer is `textus-fact-lens`. The fact model for a context is
    FactScene.
-5. **KnowledgeHub.** It is a framework separate from Textus and is not a basic function
-   that this design can use.
 
 ## Planning
 

@@ -5,10 +5,10 @@ Plan: [Phase 114.2](phase-114.2.md)
 
 ## P114.2-01 — Inputs and fixture
 
-- [ ] Record the revisions of KnowledgeHub drafts 01–06 available at the start, distinguish draft choices from adopted runtime contracts, and identify omissions affecting the fixture.
+- [ ] Record the revisions of the design notes used, distinguish provisional choices from adopted runtime contracts, and identify omissions affecting the fixture.
 - [ ] Confirm Phase 114.1 results and document which adapters and evidence types are reusable.
 - [ ] Freeze a synthetic edition, ordered chapters, source fragments, a shared external reference, two contexts, and distinct rule and Information revisions. Include a co-author link with its own attributes.
-- [ ] Fix one Idea snapshot covering a term, an Entity and an Information record, under the Textus knowledge architecture rules, without using KnowledgeHub at runtime. Obtain the owner's acceptance of the specification needed for the example before implementation.
+- [ ] Fix one Idea snapshot covering a term, an Entity and an Information record, under the Textus knowledge architecture rules. Obtain the owner's acceptance of the specification needed for the example before implementation.
 
 ## P114.2-02 — Direct Fact projection
 
@@ -59,5 +59,5 @@ Plan: [Phase 114.2](phase-114.2.md)
 
 - [ ] Demonstrate both input routes, isolated contexts and the author counterexample. Verify that a restricted source cannot be recovered through the explanation.
 - [ ] Run focused projection/inference tests and rule evaluation regressions. Record reproducible inputs, observed outcomes and any unavailable integrations.
-- [ ] Share the prototype findings with the KnowledgeHub draft owners for reference; their review is not a closure condition. Record decisions, OPEN items and follow-up owners in the design journal. Reconcile checklist and plan before closure.
+- [ ] Record decisions, OPEN items and follow-up owners in the design journal. Reconcile checklist and plan before closure.
 - [ ] Hand the representation, generation, disclosure and conditional-evaluation findings to SIE, the planned `textus-fact-lens` and the Phase 114 Stage 3 SPI.

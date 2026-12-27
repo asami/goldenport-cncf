@@ -26,11 +26,10 @@ MCP access and enforcement of permissions.
 
 ## Sequence and boundaries
 
-Use the rule and evidence drafts in bok-knowledgehub, listed under
-`docs/phase/information-rule-evidence-plan.md`, as a design reference. Their
-completion is not a condition for starting or closing this phase. Record the
-draft revisions used and the decisions needed for the example. Other questions
-can remain OPEN.
+Use the [standard rule model](../notes/standard-rule-model-provisional-specification.md)
+and the [Idea and Fact architecture](../notes/idea-and-fact-space-architecture.md) as the
+design input. Record the revisions used and the decisions needed for the example. Other
+questions can remain OPEN.
 
 The owner accepts the specification needed for the example in P114.2-01 before
 implementation starts. Schedule implementation after [Phase 114.1](phase-114.1.md). Reuse its HDR-01
@@ -53,9 +52,6 @@ explicitly supplied Fact with a fixed version.
 
 The RDF inference in P114.2-03 demonstrates work that SIE performs in the
 product, and making Facts in P114.2-02 work on the FactSpace. They are not a CNCF product implementation.
-
-KnowledgeHub is a framework separate from Textus. Its drafts are design input
-here. The fixture, both routes and the SPI run without KnowledgeHub.
 
 ## Provider roles and common Rule Model study
 
@@ -86,7 +82,7 @@ invalidation across runs. Automatic cross-engine chaining is out of scope.
 
 ## Work items
 
-- [ ] P114.2-01 — Pin the draft inputs, synthetic book fixture and expected evidence.
+- [ ] P114.2-01 — Pin the design inputs, synthetic book fixture and expected evidence.
 - [ ] P114.2-02 — Project typed Idea values and links directly to Facts and generate a fixture FactSpace and one FactScene.
 - [ ] P114.2-03 — Compare the RDF route, Jena inference via SIE and shared Statement options.
 - [ ] P114.2-04 — Prototype scoped rule records, resolve an approved RuleSet and assess a common Rule Model.
