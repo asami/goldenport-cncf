@@ -1,5 +1,12 @@
 # docs/phase — Engineering Work Management
 
+[Phase 127 — Scala 3.9 LTS and CAR ABI compatibility](phase-127.md) /
+[checklist](phase-127-checklist.md) /
+[migration journal](../journal/2026/12/2026-12-26-phase-127-scala-39-car-abi.md).
+Planned for the first CNCF platform upgrade after the official NICT release
+(R5). Establish Java 17 as the runtime floor and migrate existing CARs on
+their next change. Execution has not started.
+
 Rules and inference replanned 2026-12-24: [Phase 114](phase-114.md) / [checklist](phase-114-checklist.md) now has three Stages: typed evaluation, rule definition (functions, tables, external definitions, Guideline, CML Rules) and the IdeaSpace SPI. [Phase 114.1](phase-114.1.md) and [Phase 114.2](phase-114.2.md) remain demonstrators with a wider scope. SIE manages the IdeaSpace, and the planned `textus-fact-lens` holds the FactSpace and provides FactScenes from it. Specification precedes implementation; no Session or implementation starts.
 
 Idea-based FactScene and rule evidence planned 2026-12-23: [Phase 114.2](phase-114.2.md) / [checklist](phase-114.2-checklist.md). Implementation follows [Phase 114.1](phase-114.1.md); KnowledgeHub design drafts are a reference, not a prerequisite.

@@ -36,6 +36,7 @@ import org.goldenport.cncf.display.PresentationContextIngress.Origin
 import org.goldenport.cncf.entity.{
   ChildEntityBindingSummary,
   ChildEntityBindingWorkflow,
+  EntityConcurrencyPolicy,
   EntityMutationAdapterDefaults,
   EntityRevisionTransport
 }
@@ -84,7 +85,7 @@ import org.goldenport.bag.Bag
  *  version Sep.  8, 2026
  *  version Oct. 31, 2026
  *  version Nov. 21, 2026
- * @version Dec.  4, 2026
+ * @version Dec. 26, 2026
  * @author  ASAMI, Tomoharu
  */
 final class Subsystem(
@@ -401,24 +402,67 @@ final class Subsystem(
     )(bindings => ConfigurationBindingTrace.from(bindings).flatMap(CncfConfigurationBindingDiagnosticCodec.encode))
   }
 
-  private[cncf] def startupImportEntityCollectionResolver: StartupImport.EntityCollectionResolver =
-    new StartupImport.EntityCollectionResolver {
-      override def entityCollection(collectionId: org.simplemodeling.model.datatype.EntityCollectionId): Option[org.goldenport.cncf.entity.runtime.EntityCollection[?]] =
-        components.iterator.flatMap(_.entitySpace.entityOption(collectionId)).toSeq.headOption
-    }
-
   private[cncf] def _run_startup_import_c(cwd: Path, runtimeconfig: RuntimeConfig): Consequence[Unit] =
     runtimeStartupImportConfigurationC.flatMap { startup =>
-      StartupImport._run_with_store_c(cwd, startup, runtimeconfig, startupImportEntityCollectionResolver,
-        (collection, use) =>
-          _component_record_storage_declaration.toVector.flatMap(_.grants).find(_.collection == collection) match {
-            case Some(grant) => _with_managed_datastore_lease_c { _ =>
-              _component_record_storage_binding._with_startup_store_c(
-                grant.componentId, grant.storeName, grant.collection)(use)
+      val resolver = new StartupImport.EntityCollectionResolver {
+        override def entityCollection(collectionId: org.simplemodeling.model.datatype.EntityCollectionId):
+            Option[org.goldenport.cncf.entity.runtime.EntityCollection[?]] = {
+          val registered = _startup_event_domain_for_root(DataStore.CollectionId.EntityStore(collectionId)) match {
+            case Some(domain) => components.filter(_.core.instanceId == domain.owner)
+            case None => components
+          }
+          registered.iterator.flatMap(_.entitySpace.entityOption(collectionId)).nextOption()
+        }
+
+        override private[cncf] def withEntitySeedStoreC(collectionId: org.simplemodeling.model.datatype.EntityCollectionId)
+          (use: => Consequence[Unit]): Consequence[Unit] = {
+          val collection = DataStore.CollectionId.EntityStore(collectionId)
+          _startup_event_domain_for_root(collection) match {
+            case Some(domain) => _with_startup_event_domain_store_c(domain, collection) { store =>
+              val space = runtimeconfig.dataStoreSpace
+              val saved = space.captureBinding()
+              space.bindDataStore(store)
+              try use
+              finally space.restoreBinding(saved)
             }
-            case None => runtimeconfig.dataStoreSpace.dataStore(collection).flatMap(use)
+            case None => use
+          }
+        }
+      }
+      StartupImport._run_with_store_c(cwd, startup, runtimeconfig, resolver,
+        (collection, use) =>
+          _startup_event_domain_for_root(collection) match {
+            case Some(domain) => _with_startup_event_domain_store_c(domain, collection)(use)
+            case None =>
+              _component_record_storage_declaration.toVector.flatMap(_.grants).find(_.collection == collection) match {
+                case Some(grant) => _with_managed_datastore_lease_c { _ =>
+                  _component_record_storage_binding._with_startup_store_c(
+                    grant.componentId, grant.storeName, grant.collection)(use)
+                }
+                case None => runtimeconfig.dataStoreSpace.dataStore(collection).flatMap(use)
+              }
           })
     }
+
+  private def _startup_event_domain_for_root(collection: DataStore.CollectionId): Option[ComponentEventDomain] =
+    componentEventDomains.find(_.roots.exists(_.collection == collection))
+
+  private def _with_startup_event_domain_store_c(domain: ComponentEventDomain, collection: DataStore.CollectionId)
+    (use: DataStore => Consequence[Unit]): Consequence[Unit] = {
+    given ExecutionContext = ExecutionContext.create()
+    components.filter(_.core.instanceId == domain.owner) match {
+      case Vector(component) => _with_component_event_domain_c(component, Some(collection), preparinghost = true) { (_, store) =>
+        _component_record_storage_declaration.toVector.flatMap(_.grants).find(_.collection == collection) match {
+          case Some(grant) => _component_record_storage_binding._with_startup_store_c(
+            grant.componentId, grant.storeName, grant.collection) { selected =>
+              _check_component_event_resource_c(store, selected).flatMap(_ => use(store))
+            }
+          case None => use(store)
+        }
+      }
+      case _ => Consequence.configurationInvalid("Component domain requires one registered instance")
+    }
+  }
 
   private def _web_execution_resolution_policy(
     bindings: ConfigurationBindingCollection[CncfConfigurationTarget]
@@ -1029,6 +1073,31 @@ final class Subsystem(
     }
   }
 
+  /** After component assembly and before startup import or request dispatch. */
+  private[cncf] def prepareConfiguredComponentEventDomainsC(runtimeconfig: RuntimeConfig): Consequence[Unit] = {
+    given ExecutionContext = ExecutionContext.create()
+    val streams = componentEventDomains.flatMap(_.infrastructureCollections)
+    val reserved = streams.map(ComponentEventDomain.sqliteTableKey).toSet
+    val registered = components.flatMap(_.entitySpace.entityCollectionIds.map(DataStore.CollectionId.EntityStore.apply))
+    if (registered.exists(collection => reserved.contains(ComponentEventDomain.sqliteTableKey(collection))))
+      Consequence.configurationInvalid("Component domain infrastructure aliases a registered Entity collection")
+    else {
+      _system_node.protectComponentEventInfrastructure(streams)
+      runtimeconfig.dataStoreSpace.protectComponentEventInfrastructure(streams)
+      componentEventDomains.foldLeft(Consequence.unit) { (previous, domain) =>
+        previous.flatMap { _ =>
+          components.filter(_.core.instanceId == domain.owner) match {
+            case Vector(component) =>
+              _with_component_event_domain_c(component, None, preparinghost = true) { (selected, store) =>
+                store.prepareComponentEventDomainC(selected).map(_ => ())
+              }
+            case _ => Consequence.configurationInvalid("Component domain requires one registered instance")
+          }
+        }
+      }
+    }
+  }
+
   private[cncf] def hasComponentEventDomain(component: Component, root: DataStore.CollectionId): Boolean =
     componentEventDomains.exists(d => d.owner == component.core.instanceId && d.roots.exists(_.collection == root))
 
@@ -1069,7 +1138,8 @@ final class Subsystem(
 
   private def _with_component_event_domain_c[A](
     component: Component,
-    selectedRoot: Option[DataStore.CollectionId]
+    selectedRoot: Option[DataStore.CollectionId],
+    preparinghost: Boolean = false
   )(f: (ComponentEventDomain, SqlDataStore) => Consequence[A])(using context: ExecutionContext): Consequence[A] = {
     val owner = component.core.instanceId
     val owners = components.filter(_.core.instanceId == owner)
@@ -1079,24 +1149,35 @@ final class Subsystem(
           if (registered eq component) && selectedRoot.forall(id => domain.roots.exists(_.collection == id)) =>
         val bindings = domain.roots.flatMap { root => root.collection match {
           case DataStore.CollectionId.EntityStore(id) =>
-            component.entitySpace.entityOption(id).flatMap(_.descriptor.revisionBinding).map(root.collection -> _)
+            component.entitySpace.entityOption(id)
+              .filter(collection => !preparinghost ||
+                collection.descriptor.plan.concurrencyPolicy == EntityConcurrencyPolicy.Optimistic)
+              .flatMap(_.descriptor.revisionBinding).map(root.collection -> _)
           case _ => None
         }}
         for {
           _ <- domain.admitC(owner, bindings.toMap)
           result <- _with_managed_datastore_lease_c { _ =>
-            val environment = ComponentDataStore.componentEnvironment(Some(component), context.runtime.resolvedParameters)
+            val params = if (preparinghost) ResolvedParameters.fromResolvedConfiguration(configuration)
+              else context.runtime.resolvedParameters
+            val environment = ComponentDataStore.componentEnvironment(Some(component), params)
+            val domainenvironment = if (preparinghost)
+              ComponentDataStore.Environment(params, Some(configuration))
+            else environment
             val request = ComponentDataStore.Request.forComponent(owner.componentId, domain.storeName)
-            resolveManagedComponentDataStoreC(environment, request).flatMap {
+            resolveManagedComponentDataStoreC(domainenvironment, request).flatMap {
               case sql: SqlDataStore =>
                 for {
-                  _ <- selectedRoot.fold(Consequence.unit) { id =>
-                    context.dataStoreSpace.dataStore(id).flatMap {
-                      case actual: SqlDataStore if sql.managedResourceOption.exists(resource =>
-                        actual.managedResourceOption.exists(_ eq resource)) =>
-                        actual.managedMultiGuardVerifiedViewC().map(_ => ())
-                      case _ => Consequence.configurationInvalid("Component Aggregate and event domain require the same managed SQLite resource")
-                    }
+                  _ <- if (preparinghost) {
+                    val application = ComponentDataStore.Request.forComponent(owner.componentId, "application")
+                    for {
+                      configured <- resolveManagedComponentDataStoreC(environment, request)
+                      _ <- _check_component_event_resource_c(sql, configured)
+                      rootstore <- resolveManagedComponentDataStoreC(environment, application)
+                      _ <- _check_component_event_resource_c(sql, rootstore)
+                    } yield ()
+                  } else selectedRoot.fold(Consequence.unit) { id =>
+                    context.dataStoreSpace.dataStore(id).flatMap(_check_component_event_resource_c(sql, _))
                   }
                   verified <- sql.managedMultiGuardVerifiedViewC()
                   value <- f(domain, verified)
@@ -1108,6 +1189,14 @@ final class Subsystem(
       case _ => Consequence.configurationInvalid("Component domain requires its captured declaration, exact instance and admitted root")
     }
   }
+
+  private def _check_component_event_resource_c(domain: SqlDataStore, actual: DataStore): Consequence[Unit] =
+    actual match {
+      case sql: SqlDataStore if domain.managedResourceOption.exists(resource =>
+        sql.managedResourceOption.exists(_ eq resource)) =>
+        sql.managedMultiGuardVerifiedViewC().map(_ => ())
+      case _ => Consequence.configurationInvalid("Component Aggregate and event domain require the same managed SQLite resource")
+    }
 
   /** Explicit trusted bootstrap only. Duplicate Create fails; never reset/upsert. */
   private[cncf] def initializeEventCursorC(

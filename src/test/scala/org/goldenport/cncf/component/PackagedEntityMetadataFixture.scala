@@ -24,16 +24,33 @@ package fixture.packagedentity {
   /** Has the shape of generated code: the class overrides componentDescriptors
     * with model metadata only and does not know the packaged collection policy.
     */
-  final class PackagedEntityComponent extends Component {
+  final class PackagedEntityComponent(embedded: Boolean, registerProjection: Boolean = false) extends Component {
     private var _limit: Option[Int] = None
     def packagedLimit: Int = _limit.getOrElse(0)
 
     override protected def initialize_component_c(params: ComponentInit): Consequence[Unit] =
       params.initializationParameters.resolve(PackagedEntityFactory.LIMIT_KEY).map { resolution =>
         _limit = resolution.value
+        if (registerProjection) {
+          import cats.~>
+          import cats.effect.{Ref, SyncIO}
+          import org.goldenport.cncf.entity.EntityPersistent
+          import org.goldenport.cncf.entity.runtime.{EntityCollection, EntityDescriptor, EntityLoader, EntityRealm, EntityRealmState,
+            EntityRuntimePlan, EntityStorage}
+          import SalesOrder.given
+          val id = org.simplemodeling.model.datatype.EntityCollectionId("major", "minor", "order_projection")
+          val sync = new (SyncIO ~> cats.Id) {
+            def apply[A](io: SyncIO[A]): A = io.unsafeRunSync()
+          }
+          val state = Ref.of[SyncIO, EntityRealmState[SalesOrder]](EntityRealmState[SalesOrder](Map.empty))
+            .unsafeRunSync().mapK(sync)
+          val realm = new EntityRealm[SalesOrder](id.name, EntityLoader[SalesOrder](_ => None), state)
+          val plan = EntityRuntimePlan[SalesOrder](id.name, EntityMemoryPolicy.StoreOnly, None,
+            partitionStrategy = PartitionStrategy.byOrganizationMonthUTC, maxPartitions = 1, maxEntitiesPerPartition = 1)
+          entitySpace.registerEntity(id.name, new EntityCollection(
+            EntityDescriptor(id, plan, summon[EntityPersistent[SalesOrder]]), EntityStorage(realm)))
+        }
       }
-
-    private def _embedded = artifactMetadata.exists(_.effectiveConfig.get("fixture.embedded").contains("true"))
 
     override def componentDescriptors: Vector[ComponentDescriptor] =
       Vector(ComponentDescriptor(
@@ -47,8 +64,8 @@ package fixture.packagedentity {
           maxPartitions = 64,
           maxEntitiesPerPartition = 10000,
           viewNames = Vector("summary"),
-          revisionRepresentation = Option.when(_embedded)(EntityRevisionRepresentation.Embedded),
-          revisionModelKind = Some(if (_embedded) EntityRevisionModelKind.SimpleEntity else EntityRevisionModelKind.NonSimpleEntity)
+          revisionRepresentation = Option.when(embedded)(EntityRevisionRepresentation.Embedded),
+          revisionModelKind = Some(if (embedded) EntityRevisionModelKind.SimpleEntity else EntityRevisionModelKind.NonSimpleEntity)
         ))
       ))
 
@@ -69,7 +86,8 @@ package fixture.packagedentity {
       Vector(PackagedEntityFactory.LIMIT_KEY)
 
     protected def create_Component(params: ComponentCreate): Component =
-      new PackagedEntityComponent
+      new PackagedEntityComponent(params.componentDescriptors.exists(_.config.get("fixture.embedded").contains("true")),
+        params.componentDescriptors.exists(_.config.get("fixture.register-projection").contains("true")))
 
     protected def create_Core(params: ComponentCreate, comp: Component): Component.Core = {
       val id = ComponentId("org.example.PackagedEntityFixture")

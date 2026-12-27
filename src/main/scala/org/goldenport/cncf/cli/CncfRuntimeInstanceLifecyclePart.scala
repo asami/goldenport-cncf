@@ -94,7 +94,8 @@ import org.goldenport.cncf.spi.SpiResolver
  *  version Aug. 19, 2026
  *  version Sep.  8, 2026
  *  version Oct. 26, 2026
- * @version Nov. 17, 2026
+ *  version Nov. 17, 2026
+ * @version Dec. 26, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cli] trait CncfRuntimeInstanceLifecyclePart {
@@ -531,6 +532,8 @@ private[cli] trait CncfRuntimeInstanceLifecyclePart {
       }
       _verify_descriptor_components_available(subsystem, runtimespecs)
       _resolve_runtime_spi(subsystem)
+      if (storageconfiguration.nonEmpty)
+        subsystem.prepareConfiguredComponentEventDomainsC(runconfig).TAKE
       subsystem._run_startup_import_c(cwd, runconfig) match {
         case Consequence.Success(_) =>
           ()

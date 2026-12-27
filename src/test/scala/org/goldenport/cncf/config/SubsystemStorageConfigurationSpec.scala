@@ -5,8 +5,9 @@ import org.goldenport.Consequence
 import org.goldenport.configuration.*
 import org.goldenport.configuration.source.ConfigurationSource
 import org.goldenport.configuration.source.file.FileConfigLoader
-import org.goldenport.cncf.component.{ComponentId, ComponentInstanceId}
+import org.goldenport.cncf.component.{ComponentEventDomain, ComponentId, ComponentInstanceId}
 import org.goldenport.cncf.datastore.DataStore
+import org.goldenport.cncf.entity.{EntityRevisionBinding, EntityRevisionRepresentation}
 import org.goldenport.cncf.event.*
 import org.goldenport.cncf.subsystem.*
 import org.simplemodeling.model.datatype.EntityCollectionId
@@ -16,7 +17,8 @@ import org.scalatest.wordspec.AnyWordSpec
 
 /**
  * @since   Oct.  2, 2026
- * @version Oct.  8, 2026
+ *  version Oct.  8, 2026
+ * @version Dec. 26, 2026
  */
 final class SubsystemStorageConfigurationSpec extends AnyWordSpec with Matchers with GivenWhenThen {
   private def take[A](result: Consequence[A]): A = result match {
@@ -121,6 +123,27 @@ final class SubsystemStorageConfigurationSpec extends AnyWordSpec with Matchers 
       results.foreach(_ shouldBe a[Consequence.Failure[?]])
     }
 
+    "require a host file even when a CAR default targets the selected Subsystem" in {
+      Given("the same component domain declared by a CAR default and a host file")
+      val domain = take(ComponentEventDomain.createC(ComponentInstanceId.default(owner), "application", "admission-v1",
+        Vector(ComponentEventDomain.Root(collection("domain_root"), EntityRevisionBinding(EntityRevisionRepresentation.Embedded))),
+        collection("domain_cursor"), collection("domain_event"), collection("domain_index"), collection("domain_receipt")))
+      val domainraw = take(witness.codec.encode(take(SubsystemStoragePlan.forComponentDomainsC(Vector(domain)))))
+      val domaintext = domainraw.asInstanceOf[ConfigurationValue.StringValue].value
+      val descriptor = take(CncfAssemblyConfigurationProjection.componentDefaultCandidates(
+        Map(storageKey -> domaintext), "fixture.car", selected))
+      val context = take(CncfConfigurationResolutionContext.forSubsystem(selected))
+      val defaults = take(ConfigurationBindingResolver.resolve(descriptor, context.generic))
+      val host = snapshot(source(values = Map(storageKey -> domainraw)))
+
+      When("the selected Subsystem admits each effective binding")
+      val packaged = SubsystemStorageConfiguration.admitC(defaults, selected, host)
+      val file = SubsystemStorageConfiguration.admitC(bindings(host), selected, host)
+      Then("only the selected host file supplies a component domain")
+      packaged shouldBe a[Consequence.Failure[?]]
+      take(file).isDefined shouldBe true
+    }
+
     "reject a different selected Subsystem or retained source" in {
       Given("an effective binding from one Subsystem and source identity")
       val first = snapshot(source())
@@ -177,7 +200,7 @@ final class SubsystemStorageConfigurationSpec extends AnyWordSpec with Matchers 
       (SystemNodeConstruction.current, EventStoreConstruction.current,
         EventStorePersistenceConstruction.current, ComponentRecordStorageConstruction.current) shouldBe before
       admitted.withConstruction {
-        EventStorePersistenceConstruction.current shouldBe Some(admitted.binding.value.persistence)
+        EventStorePersistenceConstruction.current shouldBe admitted.binding.value.eventService.map(_.persistence)
         EventStoreConstruction.current.isDefined shouldBe true
         SystemNodeConstruction.current shouldBe before._1
       }

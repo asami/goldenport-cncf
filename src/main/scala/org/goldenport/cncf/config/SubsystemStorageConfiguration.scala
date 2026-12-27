@@ -7,7 +7,8 @@ import org.goldenport.cncf.subsystem.{SubsystemStoragePlan, SubsystemStoragePlan
 /**
  * Internal owning-host admission, not actor authentication or sender authority.
  * @since   Oct.  2, 2026
- * @version Oct. 27, 2026
+ *  version Oct. 27, 2026
+ * @version Dec. 26, 2026
  */
 private[cncf] final class SubsystemStorageConfiguration private[config] (
   val binding: ConfigurationBinding[SubsystemStoragePlan, CncfConfigurationTarget]
@@ -26,7 +27,9 @@ private[cncf] object SubsystemStorageConfiguration {
     else collection.binding(CncfConfigurationParameterCatalog.subsystemStoragePlan).flatMap {
       case None => Consequence.success(None)
       case Some(binding) if _selected_component_default(binding, selected) =>
-        Consequence.success(Some(new SubsystemStorageConfiguration(binding)))
+        if (binding.value.domains.isEmpty)
+          Consequence.success(Some(new SubsystemStorageConfiguration(binding)))
+        else Consequence.configurationInvalid("Component event domains require a selected Subsystem file binding")
       case Some(binding) if !_selected_file(binding, selected) =>
         Consequence.configurationInvalid("Host storage requires a selected Subsystem file binding")
       case Some(binding) =>

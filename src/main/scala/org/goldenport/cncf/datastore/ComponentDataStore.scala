@@ -277,7 +277,7 @@ object ComponentDataStore {
         SqlDataStore.Sqlite,
         () => binding.inheritLeaseC(lease).map(_ => ()),
         config = config
-      ))
+      ).withComponentEventInfrastructure(lease.node.isComponentEventInfrastructure))
     }
   }
 
@@ -311,7 +311,7 @@ object ComponentDataStore {
             dialect,
             () => binding.inheritLeaseC(lease).map(_ => ()),
             config = config
-          )))
+          ).withComponentEventInfrastructure(lease.node.isComponentEventInfrastructure)))
         }
     }
 

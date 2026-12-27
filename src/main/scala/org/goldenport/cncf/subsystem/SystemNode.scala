@@ -3,10 +3,12 @@ package org.goldenport.cncf.subsystem
 import java.security.SecureRandom
 import java.util.UUID
 import org.goldenport.Consequence
+import org.goldenport.cncf.component.ComponentEventDomain
 import org.goldenport.cncf.config.SystemNodeShutdownConfiguration
 import org.goldenport.cncf.config.RuntimeConfig
 import org.goldenport.cncf.workarea.WorkAreaSpace
 import org.goldenport.cncf.datastore.sql.{ManagedSqlDataStoreResource, SqlDataStoreIdentity, SystemNodeSqlDataStoreRegistry}
+import org.goldenport.cncf.datastore.DataStore
 
 /*
  * @since   Aug.  2, 2026
@@ -30,6 +32,14 @@ final class SystemNode private (
   private var _shutdown_result: Option[Consequence[Unit]] = None
   private var _runtime_resources: Vector[AutoCloseable] = Vector.empty
   private val _registry = new SystemNodeSqlDataStoreRegistry(_is_lease_admitted, onflightwait)
+  @volatile private var _component_event_infrastructure = Set.empty[String]
+
+  private[cncf] def protectComponentEventInfrastructure(collections: Vector[DataStore.CollectionId]): Unit = synchronized {
+    _component_event_infrastructure = _component_event_infrastructure ++ collections.map(ComponentEventDomain.sqliteTableKey)
+  }
+
+  private[cncf] def isComponentEventInfrastructure(collection: DataStore.CollectionId): Boolean =
+    _component_event_infrastructure.nonEmpty && _component_event_infrastructure.contains(ComponentEventDomain.sqliteTableKey(collection))
 
   def state: State = synchronized(_state)
 

@@ -18,6 +18,9 @@ final class ComponentEventDomain private (
   val deliveryIndexCollection: DataStore.CollectionId,
   val receiptCollection: DataStore.CollectionId
 ) {
+  private[cncf] def infrastructureCollections: Vector[DataStore.CollectionId] =
+    Vector(cursorCollection, eventCollection, deliveryIndexCollection, receiptCollection)
+
   /** Checks exact declaration against trusted bootstrap observations, not caller input. */
   private[cncf] def admitC(
     actualOwner: ComponentInstanceId,
@@ -31,6 +34,10 @@ final class ComponentEventDomain private (
 
 object ComponentEventDomain {
   final case class Root(collection: DataStore.CollectionId, revisionBinding: EntityRevisionBinding)
+
+  // SQLite identifier equivalence folds ASCII case only.
+  private[cncf] def sqliteTableKey(collection: DataStore.CollectionId): String =
+    collection.collectionName.map(c => if (c >= 'A' && c <= 'Z') (c + ('a' - 'A')).toChar else c)
 
   def createC(
     owner: ComponentInstanceId,

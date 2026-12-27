@@ -11,7 +11,8 @@ import org.scalatest.wordspec.AnyWordSpec
 
 /**
  * @since   Oct.  2, 2026
- * @version Oct.  8, 2026
+ *  version Oct.  8, 2026
+ * @version Dec. 26, 2026
  */
 final class SubsystemStoragePlanSpec extends AnyWordSpec with Matchers with GivenWhenThen {
   private def take[A](result: Consequence[A]): A = result match {
@@ -40,8 +41,8 @@ final class SubsystemStoragePlanSpec extends AnyWordSpec with Matchers with Give
       When("the host creates a validated plan without assembling a Subsystem")
       val plan = take(SubsystemStoragePlan.createC(policy, persistence, Some(record)))
       Then("exact data is retained and no construction capture or node is changed")
-      plan.policy shouldBe policy
-      plan.persistence shouldBe persistence
+      plan.eventService.map(_.policy) shouldBe Some(policy)
+      plan.eventService.map(_.persistence) shouldBe Some(persistence)
       plan.records shouldBe Some(record)
       (SystemNodeConstruction.current, EventStoreConstruction.current,
         EventStorePersistenceConstruction.current, ComponentRecordStorageConstruction.current) shouldBe before
