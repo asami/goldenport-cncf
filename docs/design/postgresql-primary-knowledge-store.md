@@ -46,7 +46,7 @@ Japanese search configuration or deployment.
 | --- | --- |
 | PostgreSQL persistence provider | Native storage, transactions and authoritative readback under CNCF contracts. |
 | CNCF Entity/Aggregate, UnitOfWork and Display boundaries | Identity, authorization, revision, domain/lifecycle admission, committed outcomes and selected reload. |
-| Textus knowledge Components | Semantics and admission of each stage: Lake for Material, `textus-knowledge-workbench` for Information Candidate -> Information, SIE for Ideas and `textus-fact-lens` for Facts. These stages are not database schemas. |
+| Textus knowledge Components | Semantics and admission of each stage: Lake for Material, `textus-knowledge-workbench` for Information Candidate -> Information, CNCF for the Ideas made from Information, SIE for the joined Ideas and `textus-fact-lens` for Facts. These stages are not database schemas. |
 | RDF integration | Semantic representation, Knowledge Graph and external knowledge connections. |
 | Later specialized-store decision | Admit dedicated vector/graph storage only when demonstrated requirements exceed the selected solution. |
 
