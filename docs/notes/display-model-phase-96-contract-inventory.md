@@ -255,7 +255,7 @@ public API nor a physical route/media-type/codec decision.
 
 The [ESS2-01 sample journal](../../../../Project2026/nict-editing-studio/docs/journal/2026/10/2026-10-01-display-model-phase-96-sample.md)
 records `ess.display-reference.v1`, revision `1`, a development-only fixture,
-not production Knowledge Candidate/KnowledgeHub admission. IDs such as
+not production Knowledge Candidate/Information admission. IDs such as
 `capture:book-1` remain opaque. List snapshot labels such as `snapshot-1` are
 not Entity revisions. Sample data remains journal/non-normative.
 

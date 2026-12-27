@@ -1,7 +1,7 @@
 # PostgreSQL primary Knowledge Store
 
-Document role: stable architecture decision for the CNCF / KnowledgeHub
-integration line, adopted on 2026-10-14. This decision selects the practical
+Document role: stable architecture decision for the CNCF / Textus
+knowledge integration line, adopted on 2026-10-14. This decision selects the practical
 primary store; it does not claim implemented backend support or acceptance.
 The [shared rules](../../RULE.md), [repository rules](../rules/repository-rules.md)
 and [document lifecycle](../../ai/directive/core/document-lifecycle.md) govern
@@ -11,7 +11,7 @@ defines the required native behavior and evidence.
 ## Scope
 
 The decision applies to practical persistence and knowledge operations in this
-CNCF / KnowledgeHub integration line. It does not migrate every CNCF consumer,
+CNCF / Textus knowledge integration line. It does not migrate every CNCF consumer,
 change global datastore defaults or assign application semantics to a database.
 Phase 96 requires real PostgreSQL persistence before its current mutation and
 reference handoffs can be accepted. MySQL may coexist; SQLite and memory retain
@@ -46,7 +46,7 @@ Japanese search configuration or deployment.
 | --- | --- |
 | PostgreSQL persistence provider | Native storage, transactions and authoritative readback under CNCF contracts. |
 | CNCF Entity/Aggregate, UnitOfWork and Display boundaries | Identity, authorization, revision, domain/lifecycle admission, committed outcomes and selected reload. |
-| KnowledgeHub domain | Material -> Information Candidate -> Information -> Knowledge semantics and admission. These stages are not database schemas. |
+| Textus knowledge Components | Semantics and admission of each stage: Lake for Material, `textus-knowledge-workbench` for Information Candidate -> Information, SIE for Ideas and `textus-fact-lens` for Facts. These stages are not database schemas. |
 | RDF integration | Semantic representation, Knowledge Graph and external knowledge connections. |
 | Later specialized-store decision | Admit dedicated vector/graph storage only when demonstrated requirements exceed the selected solution. |
 

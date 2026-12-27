@@ -245,7 +245,7 @@ workflowState and has no inverse mapping.
 The fixture admits read/query/update and unsupported create/delete. Unsupported
 responses do not satisfy positive create/delete proof; a separately declared
 development fixture must admit and prove those paths. No silent ESS2-01
-expansion or production Entity/app/KnowledgeHub admission occurs here. The
+expansion or production Entity/app/Information admission occurs here. The
 journal's KnowledgeCandidate-like example is a distinct proposal, not a
 replacement fixture. Business `request-review` remains separately admitted,
 directly invoked and followed by reload. Raw sample payloads remain in their
