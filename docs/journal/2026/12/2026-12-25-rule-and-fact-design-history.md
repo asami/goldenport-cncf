@@ -73,7 +73,9 @@ run; findings about the present code come from reading it.
 10. **Remaining main points.** On the same day the owner accepted five points together: a
     Constraint stops on unknown, FUNCTION is outside the RULESET, the result types, the
     handling of Facts, and the removal of the rule priority, the report-only Constraint,
-    RuleProgram and InferenceEngine. The planning journal lists them.
+    RuleProgram and InferenceEngine. The planning journal lists them. The owner then
+    accepted the last main proposals: the default language, external definitions, their
+    approval, and who sees a reason.
 
 ## Facts
 

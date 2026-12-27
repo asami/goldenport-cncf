@@ -387,7 +387,8 @@ errors get a data type for confidential values, and the gaps found below are to 
 That work covers goldenport-core and ConclusionDisclosure, and is separate from the rule
 implementation. The Rule Engine is a user of the type.
 
-**Proposed:** the Conclusion holds the values that decided the result, in `Facet.Actual`
+**Decided** on 2026-12-27: the Conclusion holds the values that decided the result, and
+confidential ones are masked. They are held in `Facet.Actual`
 and `Facet.Expected`, beside the references in `Facet.Evidence`. The earlier proposal to
 hold references only is withdrawn. Masking is left to the data type and to the existing
 disclosure policy.
@@ -445,12 +446,13 @@ name, so two Facts with the same attribute name but different classes cannot be 
 ### Facts that a user may not read
 
 Masking does not solve this. A value can be Public or Internal and still belong to a Fact
-that this user may not read. This question stays **open**. The proposal:
+that this user may not read. **Decided** on 2026-12-27: the detailed reason is shown only to
+someone who can read every Fact used. Others get the message and the identifier, path and
+version of the rule only. The proposal for the details:
 
 - The Rule Engine does not check permission. The Operation, or `textus-fact-lens` for a
   FactScene, decides before it returns a result.
-- The reason, values and evidence are shown only to someone who can read every Fact used.
-  Others get the message and the identification of the rule only, with no sign that a hidden premise exists.
+- Someone who gets the short form sees no sign that a hidden premise exists.
 - The conversion to a failure removes the evidence, range and values, because a failure goes
   to the response without this decision. An Operation that has confirmed the permission can
   keep them.
@@ -562,12 +564,12 @@ release of the Component, even when its rules did not change.
 - The expression language is selectable.
 - A Function follows the Strategy pattern. Ideally, loading an external definition
   adds an implementation.
+- CCL is the default language, and FEEL can be selected (2026-12-27). CCL is a
+  [design note](ccl-constraint-execution-model.md) without an implementation, and
+  CNCF does not redefine its syntax or types.
 
 **Proposed**
 
-- CCL is the default language and FEEL the first alternative. CCL is a
-  [design note](ccl-constraint-execution-model.md) without an implementation, and
-  CNCF does not redefine its syntax or types.
 - A Function has no side effects and no access to the execution context. The current
   time and database values are passed as arguments.
 - Rounding happens only in `round` and `divide`, which state scale and mode. `and`
@@ -599,9 +601,16 @@ configuration file or a database.
 configured definition that does not work is an error and the default is not used;
 removing the setting restores the default.
 
-**Proposed**
+**Decided** on 2026-12-27
 
 - Functions follow the same rule as tables.
+- A wrong setting is an error at startup. If the database cannot be reached after
+  startup, the definitions already loaded stay in use and the failure is reported.
+- Only a version that a CNCF Operation approved is loaded from a database. Changing the
+  database alone does not change a decision.
+
+**Proposed**
+
 - One setting selects the source for each Function, under
   `textus.rule.function.<name>`, with `source` as `file`, `db` or `bundled`.
 - An external definition is loaded into the standard rule model form, checked, and
@@ -609,9 +618,7 @@ removing the setting restores the default.
   passes. A failed load changes nothing.
 - It can hold a CCL or FEEL expression, table rows, or the name of a Scala
   implementation already deployed. It cannot hold Scala or JavaScript code.
-- A wrong setting is reported at startup. After a later failure, the definitions
-  already loaded stay in use and the failure is reported. The CML default never
-  replaces them.
+- After a later failure, the CML default never replaces the loaded definitions.
 - Loading is a CNCF function outside the engine. A change of the active definition
   raises an Event.
 

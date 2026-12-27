@@ -85,6 +85,14 @@ Rule definition
     triple by default. An association with several values states all or any.
   - The rule priority, the report-only Constraint, RuleProgram and InferenceEngine are
     removed. The priority was in the Metadata accepted earlier.
+  - CCL is the default expression language, and FEEL can be selected.
+  - External functions follow the rule for tables. A wrong setting is an error at startup.
+    If the database cannot be reached later, the loaded definitions stay in use and the
+    failure is reported.
+  - A definition in a database is used only in a version that a CNCF Operation approved.
+  - A reason holds the values that decided the result, with confidential ones masked. The
+    details go only to someone who can read every Fact used. Others get the message and
+    the identifier, path and version of the rule.
 
 Inference and Facts
 - Connect RDF inference, Fact inference by rules and generative AI. Process
@@ -140,17 +148,13 @@ P114-04 answers these.
 
 | Question | Proposal | Main alternative |
 | --- | --- | --- |
-| Default expression language | CCL for rules, functions and guards | FEEL, which has JVM implementations but by default returns null on failure |
-| Further languages | FEEL first, others on demand | Decide them all at the start |
+| Further languages after FEEL | On demand | Decide them all at the start |
 | Function side effects | None; the current time is passed as an argument | Allow declared effects |
-| Rules for external functions | The same as for tables: error when unusable, default when unset | Separate rules for functions |
 | What an external function may contain | An expression, or the name of a Scala implementation already deployed | Compile code when loading |
 | Running an external expression | Evaluate the checked expression tree | Generate and compile Scala when loading |
 | Replacing a table | Replace all rows | Add or override single rows |
 | Overlapping table rows | Error when loading | Priority or first match |
 | External formats | YAML and JSON files first, plus one dedicated database form | CSV or arbitrary queries from the start |
-| When a wrong setting is reported | At startup | At the first evaluation |
-| Database unreachable after startup | Continue with the definitions already loaded and report the failure | Stop evaluation |
 | Guideline form | A separate kind with its own warning result | A severity on Constraint |
 | Form of external expressions and tables | Load them into the same standard rule model form, check them, then replace the default | A separate form for external definitions |
 | Applicability condition is unknown | Do not call the Function; the result is unknown | Treat it as not matched |
@@ -163,10 +167,8 @@ P114-04 answers these.
 | Conclusion of a rule result | A Conclusion with a Success interpretation. A false rule is a Deviation, and severity follows the rule kind. The engine makes the reason for expressions and tables | DomainFailure for a false rule |
 | Where unknown and not matched are held | As cases of the rule result value, `Determination[RuleOutcome[T]]` | As a status in the metadata, with no value |
 | How an external implementation gives its reason | It returns `Determination[T]`, value and metadata from one computation | A separate `reason` operation |
-| Fact values in the Conclusion | Held with the references. A confidential value is in the masked type that goldenport-core is to introduce (decided), and the existing disclosure policy applies. Facts that a user may not read are a separate question | References only, withdrawn after the owner pointed to the existing rule for confidential data |
 | Library that holds the model | CNCF; Cozy generates Scala that builds it | A library shared by Cozy and CNCF |
 | Authority for external expressions and tables | The configured file or database. CNCF records the version and digest it uses and holds no authoritative copy | — |
-| Approval of external definitions in a database | The database is authoritative, a CNCF Operation approves a version, and only approved versions are loaded | Treat the database content as approved and only record it |
 | Content held as name-and-value Facts | A value of a target is an attribute of its object. A condition such as a base year is an attribute of a condition Value Object | — |
 | How an object enters evaluation | The copy (decided) has the identifier and version and is taken before evaluation. The engine reads no database | — |
 | Rules across objects and triples | Premises bind variables; a term and an object are joined by identifier. Syntax not decided | Object navigation only |
@@ -174,10 +176,6 @@ P114-04 answers these.
 | Class and grounds of an object | Held per attribute, because one object can mix data and derived values. The version is the Entity revision, or the FactSpace version for an object assembled from the FactSpace | Held per object |
 | Literal values in a triple | A typed value counts as a term | Terms are identifiers only |
 | CML Rule conversion | To be drafted | — |
-
-Continuing after a later database failure does not contradict the owner's
-decision, provided the loaded external rows stay in use: the CML default never
-replaces them. The owner still has to confirm this reading.
 
 ### Simplification without compatibility
 
