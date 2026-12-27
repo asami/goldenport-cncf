@@ -40,7 +40,7 @@ Information, Entities, terms          FactSpace ──────────> 
 | Question | Answer |
 | --- | --- |
 | What does the Rule Engine take? | Facts, not Ideas. `textus-fact-lens` makes Facts from the IdeaSpace first |
-| What does it add? | Facts derived by rules. They extend the FactSpace and do not go back into the IdeaSpace |
+| What does it add? | Facts derived by rules. They extend the FactSpace. As a proposal, they do not go back into the IdeaSpace |
 | Who uses it? | `textus-fact-lens`, the main user on the path from Knowledge to a FactScene, and CNCF Operations for business decisions |
 | Who does not? | SIE. It builds and searches the IdeaSpace and connects RDF information |
 | Where are the rules? | In the Component that owns them, as the standard rule model. They are neither Ideas nor Facts |
