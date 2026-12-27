@@ -116,7 +116,7 @@ Stage Status:
 
 - [ ] P114-13: The decision follows the current user's permission on every call, including after a change. Without an answer the Fact is withheld.
 - [ ] P114-13.b: Class, typed value, role, position, premises and definition versions round-trip. Existing Knowledge materializations are read unchanged, and an unknown version is rejected.
-- [ ] P114-13.c: A test caller in the place of the Workbench drives the function of P114-11.h. CNCF makes the Ideas from approved Information, stores them and passes them through the SPI to the test implementation. A revision and a withdrawal are passed with their versions, Candidate and Material are never included, and a repeated handover changes nothing.
+- [ ] P114-13.c: A test caller in the place of the Workbench drives the function of P114-11.h. CNCF makes the Ideas from approved Information, stores them and passes them through the SPI to the test implementation. A revision and a withdrawal are passed with their versions, Candidate, Material and an unapproved candidate for a meaning are never included, and a repeated handover changes nothing.
 - [ ] P114-13.d: A change of the IdeaSpace or rule version raises one rebuild request to a test receiver. A repeated Event raises no second rebuild, and a failed request is reported and can be retried.
 - [ ] P114-13.e: CNCF converts declared Entities into Ideas through one conversion shared by Components and passes them with their revisions. An update and a deletion are passed, an undeclared Entity or attribute is never included, and a repeated handover changes nothing.
 

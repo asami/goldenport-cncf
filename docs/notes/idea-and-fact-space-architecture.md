@@ -112,11 +112,16 @@ The points about the Workbench come from reading its source at `41056be`, withou
 ### Ideas before and after approval of their meaning
 
 The owner sees a need both for using Ideas before their meaning is approved and for not using
-them (2026-12-27). Everything below is a **proposal**.
+them (2026-12-27).
+
+**Decided:** an Idea whose meaning is not approved holds only the content of the registered
+Information. Candidates for its meaning, which no person has confirmed, are not part of it,
+so they do not reach a Fact.
+
+**Proposed**
 
 - **When.** CNCF makes a basic Idea when Information is registered, and a new version when a
-  person approves its meaning. The basic Idea holds only the content of the confirmed
-  Information. Candidates for its meaning are not part of it.
+  person approves its meaning.
 - **State.** An Idea carries whether its meaning is approved. SIE keeps the state in the
   IdeaSpace and returns it. A Fact carries the state of its premises, and a derived Fact
   counts as approved only when every premise is approved.

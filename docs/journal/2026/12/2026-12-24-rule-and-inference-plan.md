@@ -119,8 +119,9 @@ Inference and Facts
   and manages them, and the Workbench drives it. The owner sees Idea as a rename of
   Knowledge.
 - The owner sees a need both for using Ideas before their meaning is approved and
-  for not using them (2026-12-27). When an Idea is made, how the state is carried
-  and the default are proposals.
+  for not using them (2026-12-27). Before approval, an Idea holds only the content
+  of the registered Information, without candidates for its meaning. When an Idea
+  is made, how the state is carried and the default are proposals.
 - A separate layer makes a fact model from the application context, including
   security, authentication and authorization, and provides it for processing. It
   has no update operations. Its name is `textus-fact-lens` (decided 2026-12-25).
