@@ -91,12 +91,32 @@ The points about the Workbench come from reading its source at `41056be`, withou
 
 **Open**
 
-- When an Idea is made. One proposal makes a basic Idea when Information is registered and a
-  new version when its meaning is approved. The other makes it only on approval.
 - The input of the function, so that Workbench Information is accepted without a second
   Information model.
 - Revision and withdrawal. Registered Information cannot be changed in the Workbench, and no
   Operation for either was found there.
+
+### Ideas before and after approval of their meaning
+
+The owner sees a need both for using Ideas before their meaning is approved and for not using
+them (2026-12-27). Everything below is a **proposal**.
+
+- **When.** CNCF makes a basic Idea when Information is registered, and a new version when a
+  person approves its meaning. The basic Idea holds only the content of the confirmed
+  Information. Candidates for its meaning are not part of it.
+- **State.** An Idea carries whether its meaning is approved. SIE keeps the state in the
+  IdeaSpace and returns it. A Fact carries the state of its premises, and a derived Fact
+  counts as approved only when every premise is approved.
+- **Choice.** A search in SIE takes the state as a condition. The default is approved only,
+  and using Ideas before approval has to be chosen explicitly.
+- **FactSpace.** `textus-fact-lens` builds a separate FactSpace for each choice, and the
+  request for a FactScene selects one. Filtering one mixed FactSpace afterwards is not
+  enough: a calculation, a condition over all values or an unknown result can change with
+  the Ideas that were included.
+
+The existing `KnowledgeMaterialization` requires a semantic target and a reference to a
+decision, so it cannot hold a basic Idea as it is. P114-11 decides whether these become
+optional or the state gets a form of its own.
 
 ### Ideas for Entities
 
@@ -148,7 +168,8 @@ translation and RDF inference belong to SIE.
 ## Open
 
 - Operations, names and form of the handover in the IdeaSpace SPI.
-- When and from what input the function makes Ideas for Information, and how they are revised and withdrawn.
+- Whether the proposals on Ideas before and after approval are accepted.
+- From what input the function makes Ideas for Information, and how they are revised and withdrawn.
 - Which Knowledge types are renamed to Idea, and when.
 - Whether the IdeaSpace SPI replaces the existing `KnowledgeEngineProvider` SPI, in which
   a provider receives Information and converts it itself, and how it relates to the
