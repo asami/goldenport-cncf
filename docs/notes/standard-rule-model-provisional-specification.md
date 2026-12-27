@@ -285,7 +285,16 @@ the overall list and in the result for each kind. One result for each Rule repla
 - The range of a value and the kind of deviation are described as structure, not in a
   string message. String-only messages are deprecated and kept for compatibility only.
 
-**Proposed: the identifier**
+**Decided** by the owner on 2026-12-27:
+
+- The path of a rule is written as the path of an Operation is, for example
+  `/event-component/registration/within-capacity`.
+- A row of a decision table is pointed to by its name, for example `.../rows/gold`.
+- A Cozy tool generates the UniversalId once and writes it into the CML.
+
+The details below that go beyond these points are proposals.
+
+**The identifier**
 
 - `RuleId` extends UniversalId with the kind `rule`. It is generated once and written in the
   CML RULE as `ID`. It stays the same when the rule is renamed, moved or changed.
@@ -303,7 +312,7 @@ the overall list and in the result for each kind. One result for each Rule repla
   when the RuleSet is loaded. A copied RULE section is the likely cause of a duplicate.
   Two Components with the same identifier are found when both are loaded in one Subsystem.
 
-**Proposed: the path**
+**The path**
 
 - The path starts at a Component in the ComponentSpace and follows the logical names:
   `/component/rule-set/rule`, for example `/event-component/registration/within-capacity`.
@@ -498,9 +507,13 @@ referenced from others. Giving both or neither is an error.
 | book   | Book | 1            |
 | source | Book | 1            |
 
-# RULE
+# RULESET
 
-## PublishedAfterSource
+## publication
+
+### RULE
+
+#### PublishedAfterSource
 
 - ID :: cncf-rule-rule-1798186712345-3kTMd9XzQ1vRb7LwYp2HsA
 - KIND :: constraint
@@ -512,6 +525,30 @@ referenced from others. Giving both or neither is an error.
 - MESSAGE :: The publication year is earlier than that of the source book.
 - FUNCTION :: publishedAfterSource(book, source)
 ```
+
+**Proposed: RuleSet in CML**
+
+- A RULESET section holds its RULE sections, as a COMPONENT holds SERVICE sections. The
+  path follows the nesting: the rule above is `/<component>/publication/published-after-source`.
+- Every rule is written in a RULESET. A RULE at the top level is an error, so no default
+  RuleSet with a hidden name is needed. This replaces the top-level `# RULE` that the CML
+  grammar of Cozy names as a target and has not implemented.
+- The name of a RULESET is unique in the Component. The same name in two places is an
+  error, not a merge.
+- A RULESET has no version of its own. Its version is the version of the Component, which
+  releases its rules together. The version in an error is therefore the Component
+  version. A Function whose body was replaced from outside has its own version or digest.
+- A RuleSet has no UniversalId. The caller selects it by its path.
+- FUNCTION stays at the top level, because rules in several RuleSets can use one Function.
+  Its path is `/<component>/<function>`, and the definition kind tells it from a rule.
+
+| Alternative | Why it is not proposed |
+| --- | --- |
+| Top-level RULE with an attribute `RULESET :: publication` | The name is repeated in each rule, and a typing error makes a new RuleSet |
+| A VERSION in each RULESET | It must be raised by hand, and a forgotten change gives two contents with one version |
+
+The cost of using the Component version is that a RuleSet gets a new version with each
+release of the Component, even when its rules did not change.
 
 ## Functions
 
@@ -581,7 +618,6 @@ removing the setting restores the default.
 
 ## Open
 
-- How a RuleSet is named and versioned in CML. The path of a rule needs the name.
 - How Cozy (Scala 2.12) generates a UniversalId, which goldenport-core (Scala 3) defines.
 - An expression that uses an optional attribute without checking that it exists. CCL asks
   the author to state how absence is read, while the decision for rules is unknown. As a
