@@ -6,9 +6,34 @@ The provider Component owns its Aggregate, committed state, reads, issuance, pub
 
 A single typed declaration connects source SimpleObject schema and Record to operation bindings, Document and Product projections, Import/Export, OpenAPI, MCP, CAR admission and consumer resolution. It identifies provider, projection and kind, exchange schema version, source schema and provenance, ordered fields and cardinality, keys and grain, types and units, sensitivity, time/history, access, limits and retention. Component release version, source revision, issuance identity, snapshot boundary and stream position are independent. Compatible optional additions require compatibility checks; removal, incompatible types, grain or meaning changes require a new major. CAR lint checks structure, while semantic changes require human review. Required consumer dependencies bind provider, projection and major; assembly does not grant access.
 
+## Standard execution from CML
+
+CML and its model defaults determine the standard behavior. Cozy resolves
+declarations and emits typed bindings and metadata in the CAR. Ordinary CNCF
+bootstrap admits them and connects framework services automatically. Component
+authors supply no registration calls, handler tables, provider factories or
+projection callbacks for the standard path. Generated adapters and internal
+provider discovery may implement this contract without user wiring.
+
+| Declaration | Behavior supplied by the framework |
+|---|---|
+| View and Display | Authorized reads and presentation from the selected fields and query bindings |
+| State document attribute or external Document binding | Transactional capture of the selected structured facts on entry, without a renderer |
+| Data Product | Resolve Aggregate scope and apply the projection to a Full Snapshot |
+| Incremental Snapshot | Derive Entity event persistence and bind the authorized pull operation using the same projection |
+
+The Component remains the ownership and authorization boundary. Keep
+application-specific business commands separate. Optional typed extensions
+may refine declared behavior under the same authorization and consistency
+rules. Missing required capabilities or unresolved declarations produce
+diagnostics at generation or admission. Never ask the application to repair
+standard behavior with a handler. See the [qualification plan](../phase/phase-126-checklist.md#p126-06--verify-integrated-delivery).
+
 ## Decisions and ownership
 
-The following resolves proposal §9; each decision requires the implementation and fixtures named in the specification before it can be claimed as supported.
+Each output operation selects a generated projection policy under the caller's existing authority; selecting a policy never grants access.
+
+The following resolves proposal §9. The [specification’s qualification and evidence requirements](../spec/component-data-integration.md#qualification-and-evidence) distinguish the revised contract from verified support. Each decision requires implementation and fixture evidence before it can be claimed as supported.
 
 | # | Decision, reason, owner and constraint |
 |---|---|
@@ -24,9 +49,18 @@ The following resolves proposal §9; each decision requires the implementation a
 | 10 | Preserve decimal plus currency or unit, date versus instant, code system and typed reference. Presentation applies locale and explicit timezone. CNCF and Cozy must reject ambiguous or lossy conversion. |
 | 11 | One ordered child schema with parent-scoped key feeds Display group, frozen Document rows and keyed Product facts. Layout stays with presentation consumer. |
 | 12 | Preserve v1 admission exactly; select v2 explicitly. Producer derives from declared relationships with typed overrides, never name guessing; ambiguity fails admission. |
-| 13 | Provider must atomically commit durable event-time facts and state, capture stable snapshot cuts and retain advertised replay history. Unsupported capability blocks exposure; expired history requires resnapshot. |
+| 13 | Commit eligible Entity mutation events and their managed position with source state. Use the retained interval to identify affected roots and a new consistent cut for values. Require a new baseline on retention gaps. |
 | 14 | Provider guards root revision at issue and captures each required external observation and its time/revision. No cross-component simultaneous-read guarantee; missing required observation fails issuance. |
 | 15 | Provider applies row and elapsed-work limits, reauthorizes every request and advances only through completed work. Scope change invalidates continuation and requires rebuilding. |
+
+## Full Snapshot before Incremental Snapshot
+
+Qualify generic DataStore copy-on-write before Full Snapshot, with Aggregate scope by default. The owning writer serializes capture with managed writes and retains the first pre-image or absence marker per covered key and active cut. Enumeration merges live and history keys consistently; failed writes roll back capture. Overlap must be supported independently or rejected before admission. Expiry, cancellation and restart fence handles and reclaim temporary history without discarding durable event positions.
+Resolve CML scope and explicit extensions before capture. A line-grain Product
+still reads every selected order and its owned lines at the same B. External
+Aggregates contribute IDs unless included explicitly. Apply the selected projection to reconstructed
+values and stream bounded pages. Consumer publication waits for completion.
+Temporary history ends with the export. Incremental Snapshot uses durable Entity events only to select affected roots between completed positions, including both owners of a move. It projects complete replacements at a fresh cut and delegates atomic replacement and checkpointing to consumers such as textus-olap. A separately versioned event-time feed retains its own semantics; intermediate payload replay is not required for replacements.
 
 ## SO-001 and Display boundary
 
@@ -47,3 +81,14 @@ CNCF supplies a synthetic fixture and handoff to Cozy P98-03; Cozy P98-04 suppli
 ## Migration and recovery
 
 The storage owner inventories owners and retained facts in the legacy shared stream, quiesces writes, verifies backup and partitioning, bootstraps component domains, reconciles ordering and counts, then switches generation. Old continuations are invalidated and consumers rebaseline. On failure the prior domain remains authoritative and restoration is rehearsed in isolation. No automatic production migration is authorized here. Consumer checkpoints advance atomically with applied changes; on uncertainty read committed result before retry. Reporting, printing, SCD2, exports and analytics remain downstream responsibilities.
+
+## Recording a business milestone
+
+A generated CML binding connects a State entry to transactional issuance. The Document preserves selected structured facts at a business milestone. A Data Product snapshot instead provides a consistent baseline for a collection. Phase 126 excludes XML/PDF creation and file storage. A downstream component obtains the original structured record for rendering.
+
+
+## Evidence and qualification boundaries
+
+The retained typed schema, access and command contracts and the Display v2 CAR boundary are contracts and implementation anchors, not proof that the revised sequence is qualified. The packaged CNCF fixture is synthetic; Cozy-generated CAR observations and Toolchain released-pair observations have separate inputs and must not be substituted for it. P126-01-model must identify the exact CML, generator, CAR and runtime versions, exercise ordinary admission and authorized reads with row-matched revisions, and distinguish absent producer declarations from runtime admission failure. A second model with renamed fields and three children tests generality.
+
+State-entry capture, atomic persistent storage, bounded CoW and Full/Incremental equivalence at a common cut remain downstream qualification requirements. Compile and test-admission alone do not prove them. Existing v1 behavior and explicit v2 admission, same-main-JAR discovery and current caller authorization remain requirements; none may be inferred from assembly or a synthetic fixture.

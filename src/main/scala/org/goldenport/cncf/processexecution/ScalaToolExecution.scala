@@ -2425,6 +2425,7 @@ private[cncf] object ScalaToolApplication {
     var discovery = Option.empty[ScalaToolBspDiscoveryObservation]
     val receipts = scala.collection.mutable.ArrayBuffer.empty[ProcessExecutionResult]
     var protocolfailure = Option.empty[Conclusion]
+    var timedoutPrimaryEof = Option.empty[Stop]
     var observed = ScalaToolObservation(ScalaToolDisposition.Failed, "application-not-started")
     var project = Option.empty[ScalaToolProjectEvidence]
     var inputevidence = Option.empty[ScalaToolDirectInputEvidence]
@@ -2533,10 +2534,11 @@ private[cncf] object ScalaToolApplication {
     def _dialogue_[A](command: ResolvedProcessExecution, shutdown: String, exit: String)(body: Rpc => A): A = {
       var answer = Option.empty[A]
       var primary = Option.empty[Throwable]
+      var bodyfailure = Option.empty[Throwable]
       val native = _record_(command, Some { channel =>
         val rpc = new Rpc(channel, parser, execution.effectiveLimits.stdoutBytes.get,
           execution.effectiveLimits.stdinBytes.get)
-        try answer = Some(body(rpc)) catch { case NonFatal(e) => primary = Some(e) }
+        try answer = Some(body(rpc)) catch { case NonFatal(e) => bodyfailure = Some(e); primary = Some(e) }
         try { rpc.call(shutdown, Json.Null); rpc.notify(exit, Json.Null) }
         catch { case NonFatal(e) =>
           val conclusion = Conclusion.from(e)
@@ -2547,6 +2549,11 @@ private[cncf] object ScalaToolApplication {
         // If shutdown failed, return its real failure so the driver cancels/awaits the child.
         if (protocolfailure.nonEmpty) Consequence.Failure(protocolfailure.get) else Consequence.unit
       })
+      // Only the result of this exact dialogue can qualify its primary EOF.
+      bodyfailure.collect { case stop: Stop if stop.reason == "rpc-eof" &&
+        native.termination == ProcessExecutionTermination.TimedOut => stop }.foreach { stop =>
+        timedoutPrimaryEof = Some(stop)
+      }
       primary.foreach(throw _)
       _complete_(native)
       answer.getOrElse(_stop("missing-protocol-result"))
@@ -3187,7 +3194,9 @@ private[cncf] object ScalaToolApplication {
         observed = ScalaToolObservation(ScalaToolDisposition.Unverified, stop.reason, project = project)
       case stop: Stop =>
         failure = stop.causeConclusion.orElse(Some(Conclusion.from(stop)))
-        observed = ScalaToolObservation(stop.disposition, stop.reason, engineVersion = formatterversion,
+        val timedout = timedoutPrimaryEof.exists(_ eq stop)
+        observed = ScalaToolObservation(if (timedout) ScalaToolDisposition.TimedOut else stop.disposition,
+          if (timedout) "tool-protocol-timeout" else stop.reason, engineVersion = formatterversion,
           project = project, configurationSha256 = formatterdigest)
       case NonFatal(e) =>
         failure = Some(Conclusion.from(e))

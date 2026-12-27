@@ -269,6 +269,58 @@ final class ScalaToolExecutionDslSpec extends AnyWordSpec with Matchers with Giv
   }
 
   "Read-only BSP target discovery" should {
+    "reconcile only the primary EOF with its own dialogue termination" in {
+      Given("an admitted discovery and deterministic dialogue results")
+      val fixture = new ScalaToolSpecFixture(application = true)
+      try {
+        val reference = fixture.evaluate(UnitOfWorkOp.ScalaToolBind(ScalaToolWorkspaceTarget(fixture.workspaceId, "candidate")))
+        val target = ScalaToolBspDiscoveryTarget(reference, "local", _path("src/main/scala/Main.scala"))
+        val execution = ScalaToolExecutionAdmission.resolveC(fixture.context, target, ScalaToolOperation.BspTargetDiscovery).toOption.get
+        val capture = ProcessExecutionCapture(Vector.empty, 0L, false)
+        def attempt(termination: ProcessExecutionTermination, failFirstWrite: Boolean = false) = {
+          var writes = 0
+          val channel = new ProcessExecutionDialogue {
+            def writeC(bytes: Vector[Byte]): Consequence[Unit] = {
+              writes += 1
+              if (failFirstWrite && writes == 1) throw new IllegalStateException("distinct primary failure")
+              Consequence.unit
+            }
+            def readC(maximumBytes: Int): Consequence[Vector[Byte]] = Consequence.success(Vector.empty)
+            def closeInputC: Consequence[Unit] = Consequence.unit
+          }
+          val native = ProcessExecutionResult(termination, capture, capture, Vector.empty, 1L, "deterministic-dialogue")
+          ScalaToolApplication.executeAttemptC(target, ScalaToolOperation.BspTargetDiscovery, execution, (_, protocol) => {
+            val outcome = protocol.get(channel)
+            val failure = outcome match {
+              case Consequence.Failure(c) => Some(c)
+              case _ => None
+            }
+            Consequence.success(ProcessExecutionDialogueResult(native, failure))
+          }).toOption.get
+        }
+        When("EOF is paired with the same dialogue's confirmed timeout")
+        val timeout = _observed(attempt(ProcessExecutionTermination.TimedOut))
+        timeout.observation.disposition shouldBe ScalaToolDisposition.TimedOut
+        timeout.observation.reason shouldBe "tool-protocol-timeout"
+        timeout.processResult.termination shouldBe ProcessExecutionTermination.TimedOut
+        timeout.protocolFailure should not be empty
+        When("EOF accompanies an ordinary exit or unconfirmed termination")
+        val ordinary = _observed(attempt(ProcessExecutionTermination.Exited(0)))
+        ordinary.observation.disposition shouldBe ScalaToolDisposition.Failed
+        ordinary.observation.reason shouldBe "rpc-eof"
+        val uncertain = _observed(attempt(ProcessExecutionTermination.TerminationUnconfirmed))
+        uncertain.targetDiscovery.get.disposition shouldBe ScalaToolBspDiscoveryDisposition.Unverified
+        When("a distinct primary failure precedes shutdown EOF and a timeout")
+        val distinct = _observed(attempt(ProcessExecutionTermination.TimedOut, failFirstWrite = true))
+        distinct.observation.disposition shouldBe ScalaToolDisposition.Failed
+        distinct.observation.reason shouldBe "direct-tool-protocol-failure"
+        val missing = ScalaToolApplication.executeAttemptC(target, ScalaToolOperation.BspTargetDiscovery, execution,
+          (_, _) => Consequence.serviceUnavailable("terminal result unavailable")).toOption.get
+        missing shouldBe a[ScalaToolExecutionAttempt.Uncertain]
+        ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe true
+      } finally fixture.close()
+    }
+
     "reject application-wrapped discovery through the public UoW before either driver entry starts" in {
       Given("an admitted discovery workspace and a driver that records starts without launching a child")
       var starts = 0
@@ -986,9 +1038,11 @@ final class ScalaToolExecutionDslSpec extends AnyWordSpec with Matchers with Giv
         val result = _observed(fixture.evaluate(UnitOfWorkOp.ScalaToolExecAttempt(target, ScalaToolOperation.MetalsApply)))
         Then("the actual timeout, unchanged source and confirmed owned-process termination remain observable")
         result.observation.disposition shouldBe ScalaToolDisposition.TimedOut
+        result.observation.reason shouldBe "tool-protocol-timeout"
         result.processResult.termination shouldBe ProcessExecutionTermination.TimedOut
         result.processReceipts.last.termination shouldBe ProcessExecutionTermination.TimedOut
         result.effectReceipt.get.changes shouldBe empty
+        ScalaToolWorkspaceSnapshot.verifyC(reference).isSuccess shouldBe true
         fixture.driver.terminationConfirmed shouldBe true
       } finally fixture.close()
     }
