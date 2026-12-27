@@ -62,7 +62,15 @@ need a FactSpace.
 ### Ideas for Information
 
 CNCF converts registered Information and passes it to SIE. The base is the existing
-`InformationToKnowledgeProjection`.
+`InformationToKnowledgeProjection`, which starts from the CNCF `Information` model.
+
+The Information of `textus-knowledge-workbench` is an Entity that the Workbench defines and
+that the CNCF data store persists. This comes from reading its source at `41056be`, without
+running it. Two points follow and are open:
+
+- How CNCF recognizes this Entity as Information and converts it into Ideas.
+- What raises the change Event. Registered Information cannot be changed there, and no
+  Operation for revision or withdrawal was found.
 
 ### Ideas for Entities
 
@@ -114,6 +122,7 @@ translation and RDF inference belong to SIE.
 ## Open
 
 - Operations, names and form of the handover in the IdeaSpace SPI.
+- How Workbench Information becomes Ideas, and what raises its change Event.
 - Whether the IdeaSpace SPI replaces the existing `KnowledgeEngineProvider` SPI, in which
   a provider receives Information and converts it itself, and how it relates to the
   [Phase 73](../phase/phase-73.md) Component Knowledge contribution.

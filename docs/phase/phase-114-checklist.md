@@ -103,6 +103,7 @@ Stage Status:
 - [ ] P114-11.e: Handover of Ideas from their owners to SIE specified, including the Event and Job that start it, versions, deletion and permission. The conversion of Entities specified, including how a Component declares the Entities and attributes that become Ideas.
 - [ ] P114-11.f: The request to rebuild the FactSpace specified, including the Event and Job that start it and the behavior while the IdeaSpace and FactSpace versions differ.
 - [ ] P114-11.g: Relation to the existing paths decided: the `KnowledgeEngineProvider` SPI, whose `publishInformation` already passes Information to a provider, and the [Phase 73](phase-73.md) Component Knowledge contribution. One path carries each kind of Idea, and a path that is replaced is named.
+- [ ] P114-11.h: Conversion of Workbench Information specified. It is an Entity that the Workbench defines, while `InformationToKnowledgeProjection` starts from the CNCF `Information` model. Decide how CNCF recognizes it as Information, without a second Information model, and what raises an Event for a revision or withdrawal, for which the Workbench has no Operation yet.
 
 ### P114-12 — SPI and test implementation
 
@@ -114,7 +115,7 @@ Stage Status:
 
 - [ ] P114-13: The decision follows the current user's permission on every call, including after a change. Without an answer the Fact is withheld.
 - [ ] P114-13.b: Class, typed value, role, position, premises and definition versions round-trip. Existing Knowledge materializations are read unchanged, and an unknown version is rejected.
-- [ ] P114-13.c: CNCF converts approved Information into Ideas and passes them through the SPI to the test implementation. A revision and a withdrawal are passed with their versions, Candidate and Material are never included, and a repeated handover changes nothing.
+- [ ] P114-13.c: CNCF converts approved Information, including an Entity recognized as Information under P114-11.h, into Ideas and passes them through the SPI to the test implementation. A revision and a withdrawal are passed with their versions, Candidate and Material are never included, and a repeated handover changes nothing.
 - [ ] P114-13.d: A change of the IdeaSpace or rule version raises one rebuild request to a test receiver. A repeated Event raises no second rebuild, and a failed request is reported and can be retried.
 - [ ] P114-13.e: CNCF converts declared Entities into Ideas through one conversion shared by Components and passes them with their revisions. An update and a deletion are passed, an undeclared Entity or attribute is never included, and a repeated handover changes nothing.
 
