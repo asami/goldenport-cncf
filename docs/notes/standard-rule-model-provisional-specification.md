@@ -198,7 +198,7 @@ severity, message and rule definition from the outcome and the kind.
 **When processing stops:** a successful Conclusion must not go into `Consequence.Failure`
 as it is, because the failure would have web code 200. One conversion in CNCF sets the
 interpretation to DomainFailure and the disposition to FixInput, and removes the evidence and the values.
-`Conclusion.combine` joins several violations.
+Several violations are kept in parallel, each with its own reason.
 
 ### Extensions of Conclusion
 
@@ -355,13 +355,14 @@ is a number for the application and is not used.
 - An evaluation that fails, such as a failed calculation, also identifies the rule, and so
   does a Constraint that stops because its result is unknown. A failure before a rule is
   known, such as an unreadable RuleSet, does not.
-- **To be aligned:** PR 2 says that each Rule in a failure is a rule that was violated. The
-  two cases above are not violations. The request is to say that it is a rule that caused
-  the failure, and that the cause kind Policy marks a violation.
-- When several Constraints are violated, the outer Conclusion of the failure lists all the
-  violated rules in `Facet.Definitions`. `Conclusion.combine` links the others as previous
-  Conclusions, and the standard HTTP response omits previous Conclusions, so it would
-  otherwise show one rule only.
+- A Rule in a failure is a rule that caused the failure. The cause kind Policy marks a
+  violation.
+- When several Constraints are violated, the failure holds one Conclusion for each in
+  `Conclusion.parallel` (goldenport-core PR 2). Each keeps its own rule, range and
+  deviation. `Conclusion.errors` gives all of them, and the standard response is to list
+  them all. The change of the response in CNCF waits for the goldenport-core release.
+- A program tells the kind of an error from the taxonomy, the cause kind and the reason
+  code, not from the text of a message.
 - Logs and responses keep the identifier, path and version even when the details of the reason are withheld.
 
 **Proposed: range and deviation.** The reason uses the structure of goldenport-core (PR 2):
@@ -419,8 +420,8 @@ The first three changes belong to that separate work and are in goldenport-core 
 merged yet. The type is `org.goldenport.datatype.Confidential`. The last two belong to the
 Rule Engine and are proposed. The Rule Engine wraps a value with
 `Confidential.protect(value, confidentiality)`, which wraps only when the class requires it.
-That ConclusionDisclosure keeps `Facet.Definitions` is still to be tested, after a
-goldenport-core release that CNCF can use.
+The separate work on structured errors reports that `Facet.Definitions` passes
+ConclusionDisclosure unmasked in a test. That CNCF change is not published yet.
 
 | Needed change | Where |
 | --- | --- |
