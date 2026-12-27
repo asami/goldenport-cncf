@@ -87,12 +87,25 @@ CNCF already has three pieces, which are not connected into one function:
 | `KnowledgeMaterialization` | Holds the graph with its source, semantic target, context and the reference to the decision | It receives a finished graph and does not assemble one |
 | `KnowledgeMaterializationRepository` | Creates and reads the stored result. A result cannot be changed | A relation between versions of one Idea, and withdrawal |
 
+Today the Workbench assembles the graph itself, in `KnowledgeFormation`, from an approved
+semantic target. That part moves to CNCF. The function has to keep what the Workbench relies
+on:
+
+- It accepts an identity that the caller has reserved and saved before the call.
+- It receives the identity and version of the Information, the record of the decision (person,
+  time and reason) and the version of the work.
+- When a result is uncertain, the caller can check it by reading only, without sending the
+  request again.
+
 The points about the Workbench come from reading its source at `41056be`, without running it.
 
 **Open**
 
 - The input of the function, so that Workbench Information is accepted without a second
   Information model.
+- Where the Ideas are stored. They are in the data store of the Workbench today. The place
+  under CNCF management and the treatment of stored data are not decided.
+- Where proposing and validating a semantic target belong.
 - Revision and withdrawal. Registered Information cannot be changed in the Workbench, and no
   Operation for either was found there.
 
