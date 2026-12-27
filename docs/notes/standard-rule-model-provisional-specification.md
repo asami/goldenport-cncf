@@ -20,6 +20,36 @@ CML grammar, expression checking and Scala generation. The CML shown here is
 provisional. Authorization stays outside the Rule Engine, and Production rules
 are not included.
 
+## Place in the Fact and Knowledge architecture
+
+The architecture has a Knowledge side and a Fact side. Rules belong to the Fact side,
+which `textus-fact-lens` represents.
+
+```text
+Knowledge side                        Fact side
+Information, Entities, terms          FactSpace ──────────> FactScene ──> applications,
+  └ Ideas ──> IdeaSpace (SIE) ──────>   (textus-fact-lens)                generative AI
+                                          │ asks for derivation
+                                          v
+                                      Rule Engine (CNCF) <── standard rule model
+                                          ^                  (managed by the Component)
+                                          │ asks for a decision, passes its own objects
+                                      Operation (CNCF)
+```
+
+| Question | Answer |
+| --- | --- |
+| What does the Rule Engine take? | Facts, not Ideas. `textus-fact-lens` makes Facts from the IdeaSpace first |
+| What does it add? | Facts derived by rules. They extend the FactSpace and do not go back into the IdeaSpace |
+| Who uses it? | `textus-fact-lens`, the main user on the path from Knowledge to a FactScene, and CNCF Operations for business decisions |
+| Who does not? | SIE. It builds and searches the IdeaSpace and connects RDF information |
+| Where are the rules? | In the Component that owns them, as the standard rule model. They are neither Ideas nor Facts |
+| Who applies the user context? | `textus-fact-lens`, when it makes a FactScene, and the Operation. The Rule Engine does not check permission |
+
+An Operation does not need the IdeaSpace or the FactSpace to use rules. The
+[Idea and Fact architecture](idea-and-fact-space-architecture.md) describes both sides and
+the contracts between them.
+
 ## Principles
 
 **Decided**

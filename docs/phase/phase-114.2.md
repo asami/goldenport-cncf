@@ -24,6 +24,15 @@ The example obtains the snapshot through the [Phase 114](phase-114.md) Stage 3 S
 its test implementation, and makes the Facts itself. In the product, the planned `textus-fact-lens` builds and holds the FactSpace, and owns
 MCP access and enforcement of permissions.
 
+## Place in the Fact and Knowledge architecture
+
+This phase tries, on one example, the path from the Knowledge side to the Fact side that
+`textus-fact-lens` represents: IdeaSpace, FactSpace, derivation by rules and FactScene. It
+tests the CNCF contracts on that path and stands in for SIE and `textus-fact-lens` with
+fixtures. It does not implement either of them. The
+[standard rule model](../notes/standard-rule-model-provisional-specification.md#place-in-the-fact-and-knowledge-architecture)
+shows where the Rule Engine stands.
+
 ## Sequence and boundaries
 
 Use the [standard rule model](../notes/standard-rule-model-provisional-specification.md)
