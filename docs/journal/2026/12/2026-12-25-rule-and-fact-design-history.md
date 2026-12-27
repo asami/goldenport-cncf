@@ -5,7 +5,7 @@ Status: History of the discussion on 2026-12-24 and 2026-12-25
 
 This entry records why the design changed. The current content is in the
 [standard rule model](../../../notes/standard-rule-model-provisional-specification.md)
-and the [Idea and Fact architecture](../../../notes/idea-and-fact-space-architecture.md).
+and the [Fact, Idea and Information architecture](../../../notes/idea-and-fact-space-architecture.md).
 Decisions, open questions and their alternatives are in the
 [planning journal](2026-12-24-rule-and-inference-plan.md). Nothing was implemented or
 run; findings about the present code come from reading it.

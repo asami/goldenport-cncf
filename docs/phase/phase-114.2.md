@@ -24,19 +24,21 @@ The example obtains the snapshot through the [Phase 114](phase-114.md) Stage 3 S
 its test implementation, and makes the Facts itself. In the product, the planned `textus-fact-lens` builds and holds the FactSpace, and owns
 MCP access and enforcement of permissions.
 
-## Place in the Fact and Knowledge architecture
+## Place in the Fact, Idea and Information architecture
 
-This phase tries, on one example, the path from the Knowledge side to the Fact side that
-`textus-fact-lens` represents: IdeaSpace, FactSpace, derivation by rules and FactScene. It
-tests the CNCF contracts on that path and stands in for SIE and `textus-fact-lens` with
-fixtures. It does not implement either of them. The
-[standard rule model](../notes/standard-rule-model-provisional-specification.md#place-in-the-fact-and-knowledge-architecture)
+This phase tries, on one example, the path through three stages: confirmed Information, the
+Ideas made from it, and the Facts that reach a FactScene. `textus-knowledge-workbench` stands
+at the Information end and `textus-fact-lens` at the Fact end. The phase tests the CNCF
+contracts on the path. It stands in for the Workbench, SIE and `textus-fact-lens` with
+fixtures and implements none of them. The proposed Information change that the example
+returns is what a person would confirm in the Workbench. The
+[standard rule model](../notes/standard-rule-model-provisional-specification.md#place-in-the-fact-idea-and-information-architecture)
 shows where the Rule Engine stands.
 
 ## Sequence and boundaries
 
 Use the [standard rule model](../notes/standard-rule-model-provisional-specification.md)
-and the [Idea and Fact architecture](../notes/idea-and-fact-space-architecture.md) as the
+and the [Fact, Idea and Information architecture](../notes/idea-and-fact-space-architecture.md) as the
 design input. Record the revisions used and the decisions needed for the example. Other
 questions can remain OPEN.
 

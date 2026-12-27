@@ -1,4 +1,4 @@
-# Idea and Fact Architecture
+# Fact, Idea and Information Architecture
 
 Status: design note, no implementation\
 Date: 2026-12-25\
@@ -10,19 +10,22 @@ what it hands over and which contracts it defines. Decisions by the owner are ma
 [standard rule model](standard-rule-model-provisional-specification.md) covers rules
 and the forms of a Fact.
 
-## Two stages
+## Three stages: Information, Idea and Fact
 
-**Decided**
+**Decided.** `textus-knowledge-workbench` and `textus-fact-lens` stand at the two ends. The
+Workbench is where people confirm and register Information. `textus-fact-lens` is where
+applications and generative AI receive Facts.
 
 ```text
-Information (CNCF) ─┐
-Entities    (CNCF) ─┼─ Ideas ─> IdeaSpace ── common criteria ──> FactSpace ── user context ──> FactScene
-Terms   (textus-bok)┘           (SIE)                      (textus-fact-lens)                      │
-                                                                                                  MCP
+Workbench ─> Information (CNCF) ─┐
+             Entities    (CNCF) ─┼─ Ideas ─> IdeaSpace ── common criteria ──> FactSpace ── user context ──> FactScene
+             Terms   (textus-bok)┘           (SIE)                      (textus-fact-lens)                      │
+                                                                                                               MCP
 ```
 
 | Name | Meaning |
 | --- | --- |
+| Information | Knowledge that a person has confirmed and registered through the Workbench. CNCF stores it |
 | Idea | The abstraction over Information, BoK terms and Entities |
 | IdeaSpace | The whole of the joined Ideas |
 | Fact | The basic unit of meaning that the Rule Engine handles |
@@ -31,7 +34,8 @@ Terms   (textus-bok)┘           (SIE)                      (textus-fact-lens) 
 
 Facts are a stage above Ideas. Rules extend Facts. A group of Facts is the base for
 generative AI, whose conclusions are unconfirmed AI explicit knowledge. A conclusion
-becomes an Idea only after a person confirms it and it is registered as Information.
+becomes an Idea only after a person confirms it and it is registered as Information in the
+Workbench. This closes the cycle from Fact back to Information.
 
 The existing CNCF Knowledge types keep their names and represent Ideas. The relation
 of the IdeaSpace to the existing `KnowledgeSpace` is open.
@@ -46,7 +50,8 @@ of the IdeaSpace to the existing `KnowledgeSpace` is open.
 | textus-bok | Makes the Ideas for terms |
 | `textus-semantic-integration-engine` (SIE) | Builds and searches the IdeaSpace. Connects RDF information to derive new Facts. Does not use the Rule Engine |
 | [`textus-fact-lens`](https://github.com/asami/textus-fact-lens) (repository created, no implementation) | Builds the FactSpace internally, makes a FactScene and provides it through MCP. Read-only |
-| Lake and Workbench | Lake manages Material. The Workbench manages Candidates and Information operations. Neither passes Material or Candidates on as Ideas |
+| `textus-knowledge-workbench` | Manages Candidates, and the approval, registration and revision of Information. Does not edit terms, Entities or rules. Candidates are not Ideas |
+| Lake | Manages Material, which is not an Idea |
 
 The Rule Engine has two uses: business decisions in CNCF Operations, and deriving
 Facts in `textus-fact-lens`. An Operation passes its own objects as Facts and does not

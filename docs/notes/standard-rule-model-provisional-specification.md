@@ -10,7 +10,7 @@ Each section marks its content as **Decided** (by the owner), **Proposed** or
 the questions with their alternatives, and the
 [design history](../journal/2026/12/2026-12-25-rule-and-fact-design-history.md)
 tells how the decisions were reached. The
-[Idea and Fact architecture](idea-and-fact-space-architecture.md) covers where
+[Fact, Idea and Information architecture](idea-and-fact-space-architecture.md) covers where
 Facts come from.
 
 ## Scope
@@ -20,35 +20,42 @@ CML grammar, expression checking and Scala generation. The CML shown here is
 provisional. Authorization stays outside the Rule Engine, and Production rules
 are not included.
 
-## Place in the Fact and Knowledge architecture
+## Place in the Fact, Idea and Information architecture
 
-The architecture has a Knowledge side and a Fact side. Rules belong to the Fact side,
-which `textus-fact-lens` represents.
+The architecture has three stages: Information, Idea and Fact. `textus-knowledge-workbench`
+is the entrance, where people confirm Information. `textus-fact-lens` is the exit, where
+applications and generative AI receive Facts. The Rule Engine works at the Fact stage.
 
 ```text
-Knowledge side                        Fact side
-Information, Entities, terms          FactSpace ──────────> FactScene ──> applications,
-  └ Ideas ──> IdeaSpace (SIE) ──────>   (textus-fact-lens)                generative AI
-                                          │ asks for derivation
-                                          v
-                                      Rule Engine (CNCF) <── standard rule model
-                                          ^                  (managed by the Component)
-                                          │ asks for a decision, passes its own objects
-                                      Operation (CNCF)
+Information                    Idea               Fact
+textus-knowledge-workbench ──> IdeaSpace ───────> FactSpace ──> FactScene ──> applications,
+  confirms and registers       (SIE)              (textus-fact-lens)          generative AI
+  (stored by CNCF)                                  │ asks for derivation
+       ^                                            v
+       │                                          Rule Engine (CNCF) <── standard rule model
+       │                                            ^                    (managed by the Component)
+       │                                            │ asks for a decision, passes its own objects
+       │                                          Operation (CNCF)
+       └── a conclusion of generative AI, after a person confirms it
 ```
 
-| Question | Answer |
-| --- | --- |
-| What does the Rule Engine take? | Facts, not Ideas. `textus-fact-lens` makes Facts from the IdeaSpace first |
-| What does it add? | Facts derived by rules. They extend the FactSpace. As a proposal, they do not go back into the IdeaSpace |
-| Who uses it? | `textus-fact-lens`, the main user on the path from Knowledge to a FactScene, and CNCF Operations for business decisions |
-| Who does not? | SIE. It builds and searches the IdeaSpace and connects RDF information |
-| Where are the rules? | In the Component that owns them, as the standard rule model. They are neither Ideas nor Facts |
-| Who applies the user context? | `textus-fact-lens`, when it makes a FactScene, and the Operation. The Rule Engine does not check permission |
+Terms from textus-bok and the Entities that a Component declares also become Ideas.
 
-An Operation does not need the IdeaSpace or the FactSpace to use rules. The
-[Idea and Fact architecture](idea-and-fact-space-architecture.md) describes both sides and
-the contracts between them.
+| Stage | Main Component | Relation to rules |
+| --- | --- | --- |
+| Information | `textus-knowledge-workbench`, with storage in CNCF | Rules do not take Information directly from here. The Workbench does not edit or approve rules |
+| Idea | SIE | None. SIE builds and searches the IdeaSpace without the Rule Engine |
+| Fact | `textus-fact-lens` | The Rule Engine takes Facts and adds the Facts that rules derive. They extend the FactSpace. As a proposal, they do not go back into the IdeaSpace |
+
+- CNCF Operations also use the Rule Engine, for business decisions. They pass their own
+  objects as Facts and need neither the IdeaSpace nor the FactSpace.
+- Rules are neither Information, Ideas nor Facts. The Component that owns them manages them
+  as the standard rule model.
+- `textus-fact-lens` applies the user context when it makes a FactScene. The Rule Engine does
+  not check permission.
+
+The [Fact, Idea and Information architecture](idea-and-fact-space-architecture.md) describes
+the stages and the contracts between them.
 
 ## Principles
 
