@@ -114,6 +114,7 @@ class SqlDataStore(
   @volatile private var _managed_resource: Option[ManagedSqlDataStoreResource] = None
   @volatile private var _managed_borrow_resource: Option[ManagedSqlDataStoreResource] = None
   @volatile private var _managed_borrow_admission: Option[() => Consequence[Unit]] = None
+  private var _component_event_infrastructure: CollectionId => Boolean = _ => false
 
   /**
    * Closes a datasource only when its ownership was explicitly transferred by
@@ -229,6 +230,16 @@ class SqlDataStore(
         case _ => Consequence.stateConflict("Component domain infrastructure is partial")
       }
     }
+
+  private[cncf] def withComponentEventInfrastructure(reserved: CollectionId => Boolean): SqlDataStore = {
+    _component_event_infrastructure = reserved
+    this
+  }
+
+  private def _ordinary_component_table_c(collection: CollectionId): Consequence[Unit] =
+    if (dialect.name == SqliteDialectDriver.name && _component_event_infrastructure(collection))
+      Consequence.operationInvalid("Component event infrastructure requires its domain operation")
+    else Consequence.unit
 
   private def _install_component_domain(connection: Connection, domain: ComponentEventDomain): Consequence[EventCursorRecordV1] = {
     val schemas = _component_domain_schemas(domain)
@@ -603,6 +614,7 @@ class SqlDataStore(
               readbackMultiGuardSnapshotC(invocation)
           }
           view.useManagedResource(resource, admission)
+          view.withComponentEventInfrastructure(_component_event_infrastructure)
           view
         }
       case _ => Consequence.configurationInvalid("Verified multi-guard requires borrowed managed SQLite")
@@ -3186,7 +3198,7 @@ class SqlDataStore(
     }
 
   private def _guard_exact_owner_write(collection: CollectionId, id: EntryId, record: Record,
-    ownerMutation: Boolean = false): Consequence[Unit] = {
+    ownerMutation: Boolean = false): Consequence[Unit] = _ordinary_component_table_c(collection).flatMap { _ =>
     import org.goldenport.cncf.entity.EntityOwnerReference
     val fields = record.fields.filter(f => EntityOwnerReference.isField(f.key))
     val physicalAlias = collection match {
@@ -3226,7 +3238,7 @@ class SqlDataStore(
     columns: Vector[(String, Any)],
     forceExactOwner: Boolean = false
   ): Consequence[Unit] =
-    _table_exists(conn, collection).flatMap { exists =>
+    _ordinary_component_table_c(collection).flatMap(_ => _table_exists(conn, collection)).flatMap { exists =>
       val physicalAlias = collection match {
         case CollectionId.Instance(name) => dialect.name == SqliteDialectDriver.name &&
           org.goldenport.cncf.entity.EntityOwnerReference.selectedPhysicalTable(name, config.exactOwnerCollections)
@@ -3563,15 +3575,17 @@ class SqlDataStore(
     collection: CollectionId,
     id: EntryId
   ): Consequence[Unit] =
-    Consequence {
-      val sql = if (_postgresql) PostgreSqlDialectDriver._delete_at_sql(_pg_table_sql(conn, collection))
-        else dialect.deleteSql(_table_name(collection))
-      val stmt = _prepare_statement(conn, sql)
-      try {
-        stmt.setString(1, id.print)
-        stmt.executeUpdate()
-      } finally {
-        stmt.close()
+    _ordinary_component_table_c(collection).flatMap { _ =>
+      Consequence {
+        val sql = if (_postgresql) PostgreSqlDialectDriver._delete_at_sql(_pg_table_sql(conn, collection))
+          else dialect.deleteSql(_table_name(collection))
+        val stmt = _prepare_statement(conn, sql)
+        try {
+          stmt.setString(1, id.print)
+          stmt.executeUpdate()
+        } finally {
+          stmt.close()
+        }
       }
     }
 

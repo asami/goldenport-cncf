@@ -35,6 +35,9 @@ revisions. The named event store must resolve to the same managed SQLite
 resource as that Component's application datastore. Use four distinct private
 collections with SQLite-distinct names. The plan rejects ASCII case variants
 that alias roots, other domains, or reserved Workflow and record storage.
+Infrastructure names are reserved across the subsystem. Startup rejects a
+registered Entity with an aliasing name before initializing any domain.
+Ordinary startup seeds and datastore writes cannot target those tables.
 Startup also refuses a stream selected by a different case spelling in the
 existing database. Arguments, environment overrides of the plan and
 CAR defaults do not supply domain grants.
@@ -56,6 +59,9 @@ persisted root ID and the resulting revision.
 
 Provision SalesOrder's demo seed on the first start only. Move the seed file
 out of the startup import directory before reopening the same SQLite database.
+Entity seeds and data seeds that use the exact `entity:major.minor.name`
+collection route to the registered root's managed application database, including
+when it is separate from the runtime default datastore.
 Startup import reapplies any seeds it finds, including fields on existing rows.
 Keep the domain plan, the CARs, the epoch and the datastore path for restart.
 

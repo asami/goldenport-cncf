@@ -13,7 +13,7 @@ import org.goldenport.cncf.component.testutil.CarArchiveFixture
 import org.goldenport.cncf.cli.{CncfRuntime, RunMode}
 import org.goldenport.cncf.config.{CncfConfigurationParameterCatalog, RuntimeConfig}
 import org.goldenport.cncf.context.{Capability, ExecutionContext, Principal, PrincipalId, SecurityContext}
-import org.goldenport.cncf.datastore.DataStore
+import org.goldenport.cncf.datastore.{ComponentDataStore, DataStore}
 import org.goldenport.cncf.entity.{EntityConcurrencyPolicy, EntityRevisionBinding, EntityRevisionModelKind, EntityRevisionRepresentation}
 import org.goldenport.cncf.entity.runtime.{EntityKind, EntityMemoryPolicy, EntityRuntimeDescriptor, PartitionStrategy, WorkingSetPolicy}
 import org.goldenport.cncf.security.{EntityApplicationDomain, EntityOperationKind, EntityUsageKind}
@@ -25,6 +25,7 @@ import org.goldenport.configuration.{Configuration, ConfigurationTrace, Configur
 import org.goldenport.observation.{Descriptor, Taxonomy}
 import org.goldenport.protocol.{Property, Request}
 import org.goldenport.protocol.operation.OperationResponse
+import org.goldenport.record.Record
 import org.scalacheck.{Gen, Prop, Test}
 import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
@@ -237,6 +238,77 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
       }
     }
 
+    "seed event roots into the dedicated SQLite store and refuse ordinary infrastructure writes" in {
+      Given("a distinct application SQLite file and startup inputs for the registered root")
+      def stream(name: String) = DataStore.CollectionId.EntityStore(EntityCollectionId("major", "minor", name))
+      val root = DataStore.CollectionId.EntityStore(_collection)
+      val domain = ComponentEventDomain.createC(ComponentInstanceId.default(_id), "application", "seed-test",
+        Vector(ComponentEventDomain.Root(root, EntityRevisionBinding(EntityRevisionRepresentation.Embedded))),
+        stream("seed_cursor"), stream("seed_events"), stream("seed_index"), stream("seed_receipts")).TAKE
+      val embedded = _optimistic.updated("revisionRepresentation", Json.fromString("embedded"))
+      _with_car(embedded) { car =>
+        val database = _database(car)
+        val shared = car.getParent.resolve("shared.db")
+        val typedid = EntityIdFixtureBridge.fromParts("single", "global", _collection, entropy = "seed01").value
+        val rawid = EntityIdFixtureBridge.fromParts("single", "global", _collection, entropy = "seed02").value
+        _runtime_config(car, domain, Some(shared))
+        def writeSeed(directory: String, key: String, collection: String, record: Json): Path = {
+          val file = Files.createDirectories(car.getParent.resolve(directory)).resolve("order.json")
+          Files.writeString(file, Json.obj(key -> Json.arr(Json.obj(
+            "collection" -> Json.fromString(collection), "records" -> Json.arr(record)))).noSpaces)
+        }
+        def order(id: String, total: Int): Json = Json.obj(
+          "id" -> Json.fromString(id), "number" -> Json.fromString("SO-Seed"), "total" -> Json.fromInt(total))
+        val typedseed = writeSeed("entity.d", "entitystore", "major.minor.sales_order", order(typedid, 200))
+        val rawseed = writeSeed("data.d", "datastore", "entity:major.minor.sales_order",
+          order(rawid, 300).deepMerge(Json.obj("revision" -> Json.fromInt(7))))
+
+        When("the runtime imports the data and entity records")
+        _with_configured_subsystem(car) { subsystem =>
+          Then("both seeds are in the application provider, with their expected revisions")
+          _stored(database, typedid, "revision") shouldBe (200L, 1L)
+          _stored(database, rawid, "revision") shouldBe (300L, 7L)
+          _sqlite_table_count(shared, root.collectionName) shouldBe 0L
+          val environment = ComponentDataStore.Environment(
+            org.goldenport.cncf.config.ResolvedParameters.fromResolvedConfiguration(subsystem.configuration), Some(subsystem.configuration))
+          val request = ComponentDataStore.Request.forComponent(_id, "application")
+          val alternate = ComponentDataStore.Request.forComponent(_id, "fixture-peer")
+          val rejected = subsystem.withManagedNamedDataStoreC(environment, request) { primary =>
+            subsystem.withManagedNamedDataStoreC(environment, alternate) { store =>
+              val left = primary.asInstanceOf[org.goldenport.cncf.datastore.sql.SqlDataStore].managedResourceOption.get
+              val right = store.asInstanceOf[org.goldenport.cncf.datastore.sql.SqlDataStore].managedResourceOption.get
+              (left eq right) shouldBe false
+              store.save(DataStore.CollectionId("SEED_EVENTS"), DataStore.StringEntryId("invalid"),
+                Record.dataAuto("unexpected" -> "ordinary write"))(using _caller)
+            }
+          }
+          _assert_startup_failure(rejected, "Component event infrastructure requires its domain operation")
+          _stream_count(database, Vector(domain.eventCollection)) shouldBe Vector(0L)
+        }
+        Files.delete(typedseed)
+        Files.delete(rawseed)
+        writeSeed("data.d", "datastore", "SEED_EVENTS", order(rawid, 300))
+        And("a raw startup seed targeting a case alias is rejected")
+        _assert_startup_failure(Consequence(_with_configured_subsystem(car)(_ => ())),
+          "Component event infrastructure requires its domain operation")
+        _stream_count(database, Vector(domain.eventCollection)) shouldBe Vector(0L)
+      }
+    }
+
+    "reject registered Entity names that alias infrastructure before installing tables" in {
+      def stream(name: String) = DataStore.CollectionId.EntityStore(EntityCollectionId("major", "minor", name))
+      val domain = ComponentEventDomain.createC(ComponentInstanceId.default(_id), "application", "collision-test",
+        Vector(ComponentEventDomain.Root(DataStore.CollectionId.EntityStore(_collection),
+          EntityRevisionBinding(EntityRevisionRepresentation.Embedded))),
+        stream("collision_cursor"), stream("ORDER_PROJECTION"), stream("collision_index"), stream("collision_receipts")).TAKE
+      _with_car(_optimistic.updated("revisionRepresentation", Json.fromString("embedded")), registerProjection = true) { car =>
+        _runtime_config(car, domain)
+        _assert_startup_failure(Consequence(_with_configured_subsystem(car)(_ => ())),
+          "Component domain infrastructure aliases a registered Entity collection")
+        _sqlite_table_count(_database(car), domain.cursorCollection.collectionName) shouldBe 0L
+      }
+    }
+
     "refuse optimistic concurrency without a managed revision representation" in {
       Given("a non-SimpleEntity whose CAR selects only the concurrency policy")
       _with_car(_optimistic - "revisionRepresentation") { car =>
@@ -432,7 +504,23 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
       }
     }
 
-  private def _runtime_config(car: Path, domain: ComponentEventDomain): Unit = {
+  private def _sqlite_table_count(database: Path, name: String): Long =
+    Using.resource(DriverManager.getConnection(s"jdbc:sqlite:$database")) { connection =>
+      Using.resource(connection.prepareStatement("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ? COLLATE NOCASE")) { statement =>
+        statement.setString(1, name)
+        Using.resource(statement.executeQuery()) { rows =>
+          rows.next() shouldBe true
+          rows.getLong(1)
+        }
+      }
+    }
+
+  private def _assert_startup_failure(result: Consequence[Unit], message: String): Unit = result match {
+    case Consequence.Failure(conclusion) => conclusion.display should include(message)
+    case _ => fail(s"expected startup or datastore rejection: $message")
+  }
+
+  private def _runtime_config(car: Path, domain: ComponentEventDomain, shared: Option[Path] = None): Unit = {
     val plan = SubsystemStoragePlan.forComponentDomainsC(Vector(domain)).TAKE
     val ConfigurationValue.StringValue(storage) = SubsystemStoragePlanCodec.encode(plan).TAKE: @unchecked
     val directory = Files.createDirectories(car.getParent.resolve(".textus"))
@@ -462,12 +550,22 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
         |  ordering:
         |    mode: deterministic
         |""".stripMargin)
-    Files.writeString(directory.resolve("config.json"), Json.obj(
+    val settings = Vector(
       CncfConfigurationParameterCatalog.SUBSYSTEM_STORAGE_PLAN_KEY -> Json.fromString(storage),
       "textus.component.datastores.application.policy" -> Json.fromString("external-required"),
       "textus.datastore.kind" -> Json.fromString("sqlite"),
-      "textus.datastore.sqlite.path" -> Json.fromString(_database(car).toString)
-    ).noSpaces)
+      "textus.datastore.sqlite.path" -> Json.fromString(shared.getOrElse(_database(car)).toString)
+    )
+    val dedicated = shared.toVector.flatMap { _ =>
+      val selector = ComponentDataStore.Request.forComponent(_id, "application").canonicalComponentSelector.get
+      Vector(
+        s"textus.component.$selector.datastores.application.policy" -> Json.fromString("local-only"),
+        s"textus.local-data.$selector.application.path" -> Json.fromString(_database(car).toString),
+        s"textus.component.$selector.datastores.fixture-peer.policy" -> Json.fromString("local-only"),
+        s"textus.component.$selector.datastores.fixture-peer.sql.normalize-column-names" -> Json.fromBoolean(true),
+        s"textus.local-data.$selector.fixture-peer.path" -> Json.fromString(_database(car).toString))
+    }
+    Files.writeString(directory.resolve("config.json"), Json.obj((settings ++ dedicated)*).noSpaces)
   }
 
   private def _with_configured_subsystem[A](car: Path)(run: Subsystem => A): A = {
@@ -502,7 +600,7 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
     Subsystem.withStartupCleanup(created) { RuntimeBindingAdmissionFixture.admit(created) }
   }
 
-  private def _with_car[A](entity: Map[String, Json])(run: Path => A): A = {
+  private def _with_car[A](entity: Map[String, Json], registerProjection: Boolean = false)(run: Path => A): A = {
     val packagepath = "fixture/packagedentity"
     val root = Files.createTempDirectory(Files.createDirectories(Paths.get("target", "packaged-entity-car")), "fixture-")
       .toAbsolutePath
@@ -545,6 +643,7 @@ final class PackagedEntityMetadataSpec extends AnyWordSpec with Matchers with Gi
         ),
         "extensions" -> Json.obj("fixture" -> Json.fromString("packaged")),
         "config" -> Json.obj("fixture.limit" -> Json.fromString("17"),
+          "fixture.register-projection" -> Json.fromString(registerProjection.toString),
           "fixture.embedded" -> Json.fromString(entity.get("revisionRepresentation").flatMap(_.asString).contains("embedded").toString)),
         "entities" -> Json.arr(entities)
       ).noSpaces)
