@@ -2,10 +2,15 @@
 
 Decision date: 2026-10-29. Candidate implementation; validation/review pending.
 
+This document describes the storage boundary as implemented, where the caller passes a
+finished graph. The direction of 2026-12-27 places the function that makes the Ideas for
+Information in CNCF, driven by `textus-knowledge-workbench`. Phase 114 plans that function,
+and it will be the caller of this boundary.
+
 CNCF owns a generic immutable canonical graph result and native Entity persistence.
 Semantic owners supply exact revisioned source/target/context and attributable
 decision references. CNCF validates the generic graph and data shape, preserving
-its complete typed value; Hub remains the semantic-processing and formation owner.
+its complete typed value; semantic processing and formation stay with the caller.
 Workbench remains the common work/correction/review owner. No canonical semantic
 Mapping/Interpretation model or second approval state machine is introduced.
 
@@ -36,7 +41,7 @@ not add a secondary index or claim unbounded federation performance.
 The owning producer persists a formation identity before invoking create. A native
 failure or unobserved acknowledgement is retained as uncertainty; get reconciles
 the same identity without a write. Framework persistence does not decide whether
-a changed semantic target remains approved. Hub must read/validate the actual
+a changed semantic target remains approved. The caller must read/validate the actual
 Workbench target/decision and enforce renewed approval before invoking creation.
 The source Information remains an external immutable source; this API never
 updates or imports it into CNCF InformationSpace.

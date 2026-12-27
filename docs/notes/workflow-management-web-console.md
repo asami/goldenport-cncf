@@ -26,7 +26,7 @@ Every WorkflowInstance admitted to the CNCF Workflow runtime is eligible for Wor
 
 Visibility MUST NOT depend on whether the Workflow was started from JobEngine, whether any Workflow Action created a Job, whether the current step is synchronous, externally continued, AI-driven, human-driven, or Job-backed, or whether the consumer is sm-workflow or another Component.
 
-This permits one generic runtime view over sm-workflow, KnowledgeHub, Editing Studio, and later Workflow consumers.
+This permits one generic runtime view over sm-workflow, Editing Studio, and later Workflow consumers.
 
 ## Job relationship
 

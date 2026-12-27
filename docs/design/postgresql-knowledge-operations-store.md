@@ -2,7 +2,7 @@
 
 Status: design decision record (retrospective; scope-limited)
 Recorded: 2026-10-14
-Scope: CNCF DataStore-backed knowledge-oriented applications, including KnowledgeHub. This is not a mandate to replace all CNCF storage providers.
+Scope: CNCF DataStore-backed knowledge-oriented applications, including the Textus knowledge Components. This is not a mandate to replace all CNCF storage providers.
 
 ## Context
 

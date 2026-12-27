@@ -160,6 +160,6 @@ cleanup. SQLite/mock/unavailable/skipped execution cannot substitute.
 | [Native acceptance](../../src/test/scala/org/goldenport/cncf/display/PostgresqlDisplayEditingStudioReferenceAcceptanceSpec.scala) | REF-PG1 R1/R2/R3/R6/R8; PG2 R1/R2/R6/R7/R8; PG3 R4/R5/R6/R8 |
 
 No src/main, public schema/ABI, transport, transaction, security policy,
-application Knowledge Candidate/KnowledgeHub/CaptureSession, Flutter/TFC/TFAF,
+application Knowledge Candidate/Information admission/CaptureSession, Flutter/TFC/TFAF,
 P96-10 context or Phase 98 behavior is introduced. Authored specifications do
 not establish focused PASS, Step acceptance, Phase acceptance or consumer closure.

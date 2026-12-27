@@ -8,7 +8,7 @@ Date: 2026-10-29.
 A materialization is an immutable result retaining the existing canonical
 `org.goldenport.cncf.knowledge.KnowledgeWorkingSetSnapshot` and its exact semantic
 owners. It is not an evaluation KnowledgeItem, editable Information, a proposal,
-or a decision workflow. Hub validates semantic eligibility and the actual current
+or a decision workflow. The caller validates semantic eligibility and the actual current
 Workbench decision before requesting formation. A stored decision reference and
 actor string alone are not proof of approval. CNCF retains that attribution;
 it never interprets, approves or corrects semantic meaning.
@@ -93,7 +93,7 @@ incompatible schemas, strict duplicates, exact trace and native authorization.
 It covers independent runtime/pool reconstruction, property-based exact versioned
 source lookup, real commit acknowledgement loss, rejection, duplicate and denied
 reads while preserving unrelated results. Controlled fixture decisions do not
-establish genuine Human approval or an accepted Hub/Studio route.
+establish genuine Human approval or an accepted caller/Studio route.
 
 Producer local SNAPSHOT refresh, affected checks, independent review and final
 required full validation remain separate native responsibilities. No version bump

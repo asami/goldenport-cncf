@@ -35,7 +35,7 @@ generic CNCF semantics. The UI/prototype driver is
 owns real-server integration and aggregate/E2E acceptance.
 This note proposes the minimum generic contract to examine against
 that sample; it does not admit a production CaptureSession, Knowledge
-Candidate, Workbench review, or KnowledgeHub admission API.
+Candidate, Workbench review, or Information admission API.
 
 Semantic View remains CNCF's meaning-preserving read contract. A Display
 Projection consumes an already obtained semantic View, admitted CNCF Logical UI
