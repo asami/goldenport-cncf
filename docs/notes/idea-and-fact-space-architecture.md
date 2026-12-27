@@ -37,8 +37,16 @@ generative AI, whose conclusions are unconfirmed AI explicit knowledge. A conclu
 becomes an Idea only after a person confirms it and it is registered as Information in the
 Workbench. This closes the cycle from Fact back to Information.
 
-The existing CNCF Knowledge types keep their names and represent Ideas. The relation
-of the IdeaSpace to the existing `KnowledgeSpace` is open.
+Idea is the new name of Knowledge in this sense, and the owner sees it as a rename. The
+CNCF types for the graph and its stored result, such as `KnowledgeNode`,
+`KnowledgeRelationship` and `KnowledgeMaterialization`, represent Ideas. Their names in the
+source have not changed. Renaming them is proposed, and the scope and time are open. Two
+groups are not covered by the rename:
+
+- `KnowledgeFact` is a statement inside the graph. It is not a Fact of the Fact stage.
+- The Component Knowledge types carry documentation and resources of a Component.
+
+The relation of the IdeaSpace to the existing `KnowledgeSpace` is open.
 
 ## Responsibilities
 
@@ -46,11 +54,11 @@ of the IdeaSpace to the existing `KnowledgeSpace` is open.
 
 | Component | Responsibility |
 | --- | --- |
-| CNCF | Stores Information. Makes the Ideas for Information and Entities. Provides the Rule Engine |
+| CNCF | Stores Information. Makes, stores and manages the Ideas for Information, and makes the Ideas for Entities. Provides the Rule Engine |
 | textus-bok | Makes the Ideas for terms |
 | `textus-semantic-integration-engine` (SIE) | Builds and searches the IdeaSpace. Connects RDF information to derive new Facts. Does not use the Rule Engine |
 | [`textus-fact-lens`](https://github.com/asami/textus-fact-lens) (repository created, no implementation) | Builds the FactSpace internally, makes a FactScene and provides it through MCP. Read-only |
-| `textus-knowledge-workbench` | Manages Candidates, and the approval, registration and revision of Information. Does not edit terms, Entities or rules. Candidates are not Ideas |
+| `textus-knowledge-workbench` | Manages Candidates, and the approval, registration and revision of Information. Drives the making of Ideas for Information by calling CNCF. Does not edit terms, Entities or rules. Candidates are not Ideas |
 | Lake | Manages Material, which is not an Idea |
 
 The Rule Engine has two uses: business decisions in CNCF Operations, and deriving
@@ -61,16 +69,34 @@ need a FactSpace.
 
 ### Ideas for Information
 
-CNCF converts registered Information and passes it to SIE. The base is the existing
-`InformationToKnowledgeProjection`, which starts from the CNCF `Information` model.
+**Direction from the owner (2026-12-27):** CNCF has the function that makes the Ideas for
+Information, and it stores and manages them. `textus-knowledge-workbench` drives the
+function. The split is as follows.
 
-The Information of `textus-knowledge-workbench` is an Entity that the Workbench defines and
-that the CNCF data store persists. This comes from reading its source at `41056be`, without
-running it. Two points follow and are open:
+| Component | Part |
+| --- | --- |
+| `textus-knowledge-workbench` | Has a person confirm Information and its meaning, keeps the record of that decision, and calls the CNCF function. It does not assemble or store Ideas itself |
+| CNCF | Offers the function to Components, assembles the Ideas, checks, stores and versions them, and passes them to SIE |
+| SIE | Joins them with the Ideas for terms and Entities |
 
-- How CNCF recognizes this Entity as Information and converts it into Ideas.
-- What raises the change Event. Registered Information cannot be changed there, and no
-  Operation for revision or withdrawal was found.
+CNCF already has three pieces, which are not connected into one function:
+
+| Existing piece | What it does | What is missing |
+| --- | --- | --- |
+| `InformationToKnowledgeProjection` | Assembles a graph from the CNCF `Information` model | It does not take the Information of the Workbench, which is an Entity that the Workbench defines |
+| `KnowledgeMaterialization` | Holds the graph with its source, semantic target, context and the reference to the decision | It receives a finished graph and does not assemble one |
+| `KnowledgeMaterializationRepository` | Creates and reads the stored result. A result cannot be changed | A relation between versions of one Idea, and withdrawal |
+
+The points about the Workbench come from reading its source at `41056be`, without running it.
+
+**Open**
+
+- When an Idea is made. One proposal makes a basic Idea when Information is registered and a
+  new version when its meaning is approved. The other makes it only on approval.
+- The input of the function, so that Workbench Information is accepted without a second
+  Information model.
+- Revision and withdrawal. Registered Information cannot be changed in the Workbench, and no
+  Operation for either was found there.
 
 ### Ideas for Entities
 
@@ -122,7 +148,8 @@ translation and RDF inference belong to SIE.
 ## Open
 
 - Operations, names and form of the handover in the IdeaSpace SPI.
-- How Workbench Information becomes Ideas, and what raises its change Event.
+- When and from what input the function makes Ideas for Information, and how they are revised and withdrawn.
+- Which Knowledge types are renamed to Idea, and when.
 - Whether the IdeaSpace SPI replaces the existing `KnowledgeEngineProvider` SPI, in which
   a provider receives Information and converts it itself, and how it relates to the
   [Phase 73](../phase/phase-73.md) Component Knowledge contribution.

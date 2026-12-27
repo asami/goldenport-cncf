@@ -44,7 +44,7 @@ Terms from textus-bok and the Entities that a Component declares also become Ide
 | Stage | Main Component | Relation to rules |
 | --- | --- | --- |
 | Information | `textus-knowledge-workbench`, with storage in CNCF | Rules do not take Information directly from here. The Workbench does not edit or approve rules |
-| Idea | SIE | None. SIE builds and searches the IdeaSpace without the Rule Engine |
+| Idea | SIE. CNCF makes the Ideas for Information, driven by the Workbench | None. SIE builds and searches the IdeaSpace without the Rule Engine |
 | Fact | `textus-fact-lens` | The Rule Engine takes Facts and adds the Facts that rules derive. They extend the FactSpace. As a proposal, they do not go back into the IdeaSpace |
 
 - CNCF Operations also use the Rule Engine, for business decisions. They pass their own

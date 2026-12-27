@@ -98,7 +98,10 @@ run; findings about the present code come from reading it.
    Knowledge. The owner renamed it Idea.
 2. **Who makes Ideas.** An intermediate idea was that SIE reads terms from textus-bok.
    The owner accepted that each owner of a source makes its part: textus-bok for terms,
-   CNCF for Information and, decided later, for Entities.
+   CNCF for Information and, decided later, for Entities. On 2026-12-27 the owner made the
+   part for Information more precise: CNCF has the function and manages the result, and
+   `textus-knowledge-workbench` drives it. Until then the Workbench assembled the graph and
+   CNCF stored it.
 3. **Who holds Facts.** SIE was first to operate both the Rule Engine and the RDF graph
    engine and to provide the fact model. The owner then separated a layer that makes a
    fact model from the application context, and the IdeaSpace from the FactSpace. The

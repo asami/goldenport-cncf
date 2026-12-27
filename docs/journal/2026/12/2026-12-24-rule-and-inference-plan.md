@@ -115,6 +115,9 @@ Inference and Facts
   earlier idea that SIE reads terms from textus-bok.
 - CNCF stores Information physically. Lake manages Material and the Workbench
   manages Candidates.
+- Direction (2026-12-27): CNCF has the function that makes the Ideas for Information
+  and manages them, and the Workbench drives it. The owner sees Idea as a rename of
+  Knowledge. When an Idea is made is open.
 - A separate layer makes a fact model from the application context, including
   security, authentication and authorization, and provides it for processing. It
   has no update operations. Its name is `textus-fact-lens` (decided 2026-12-25).
