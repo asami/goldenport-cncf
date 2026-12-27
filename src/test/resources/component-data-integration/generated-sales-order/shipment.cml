@@ -1,0 +1,70 @@
+# COMPONENT
+
+## ShipmentComponent
+
+### PACKAGE
+
+shipment
+
+# ENTITY
+
+## Shipment
+
+### ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| id | entityid | 1 |
+| shipmentNo | string | 1 |
+| parcels | Parcel | * |
+| total | long | 1 |
+
+# VALUE
+
+## Parcel
+
+### ATTRIBUTE
+
+| name | type | multiplicity | measure | unit | aggregation |
+|------|------|--------------|---------|------|-------------|
+| parcelSeq | int | 1 | | | |
+| articleCode | string | 1 | | | |
+| rateYen | long | 1 | money | JPY | nonadditive |
+| units | int | 1 | quantity | EA | additive |
+| subtotal | long | 1 | money | JPY | additive |
+
+# RELATIONSHIP
+
+## Shipment.parcels
+
+### KIND
+
+composition
+
+### SOURCE
+
+Shipment
+
+### TARGET
+
+Parcel
+
+### STORAGE
+
+embedded-value-object
+
+### VALUE FIELD
+
+parcels
+
+### LOCAL KEY FIELD
+
+parcelSeq
+
+### MULTIPLICITY
+
+*
+
+### LIFECYCLE
+
+dependent

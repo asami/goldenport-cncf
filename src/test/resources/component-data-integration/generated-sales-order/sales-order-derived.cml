@@ -1,0 +1,491 @@
+# COMPONENT
+
+## SalesOrderCqrs
+
+### PACKAGE
+
+salesorder
+
+### SERVICE
+
+#### SalesOrderService
+
+# ENTITY
+
+## SimpleEntity
+
+### ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| id | entityid | 1 |
+
+## SalesOrder
+
+### features
+
+extends = ["SimpleEntity"]
+
+### ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| orderNumber | string | 1 |
+| customerReference | string | ? |
+| lines | SalesOrderItem | * |
+| total | long | 1 |
+
+### AGGREGATE
+
+#### COMMAND
+
+##### changeLineQuantity
+
+- OPERATION :: SalesOrderService.changeLineQuantity
+- INPUT :: ChangeLineQuantity
+- EVENT :: salesOrderLineQuantityChanged
+- IMPLEMENTATION :: salesorder.application.SalesOrderCommands.changeLineQuantity
+- TARGET ID :: orderId
+- OBSERVED REVISION :: observedRevision
+
+### VIEW
+
+- VIEWS :: SalesOrderSummaryView, SalesOrderDetailView, SalesOrderV2ListView, SalesOrderV2DetailView
+- EVENTS :: salesOrderLineQuantityChanged
+- DISPLAY :: sales-order-v2-detail
+
+#### QUERY
+
+##### readSummary
+
+- VIEW :: SalesOrderSummaryView
+- OPERATION :: SalesOrderService.readSummary
+- IMPLEMENTATION :: salesorder.application.SalesOrderReads.readSummary
+- TARGET ID :: orderId
+
+##### readDetail
+
+- VIEW :: SalesOrderDetailView
+- OPERATION :: SalesOrderService.readDetail
+- IMPLEMENTATION :: salesorder.application.SalesOrderReads.readDetail
+- TARGET ID :: orderId
+
+##### listDisplay
+
+- VIEW :: SalesOrderV2ListView
+- OPERATION :: SalesOrderService.listDisplay
+- IMPLEMENTATION :: salesorder.application.DisplayRows.summary
+- READ MODE :: list
+- LIMIT FIELD :: limit
+- MAX ROWS :: 64
+- IDENTITY FIELD :: id
+
+##### readDisplay
+
+- VIEW :: SalesOrderV2DetailView
+- OPERATION :: SalesOrderService.readDisplay
+- IMPLEMENTATION :: salesorder.application.DisplayRows.detail
+- TARGET ID :: orderId
+
+# VALUE
+
+## SalesOrderItem
+
+### ATTRIBUTE
+
+| name | type | multiplicity | measure | unit | aggregation |
+|------|------|--------------|---------|------|-------------|
+| lineNo | int | 1 | | | |
+| sku | string | 1 | | | |
+| unitPrice | long | 1 | money | JPY | nonadditive |
+| quantity | int | 1 | quantity | EA | additive |
+| subtotal | long | 1 | money | JPY | additive |
+
+## ChangeLineQuantityResult
+
+### EXTENDS
+
+OperationResult
+
+### ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| orderId | entityid | 1 |
+
+## SalesOrderSummary
+
+### EXTENDS
+
+OperationResult
+
+### ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| id | entityid | 1 |
+| orderNumber | string | 1 |
+| lineCount | int | 1 |
+| total | long | 1 |
+
+## SalesOrderListRow
+
+### EXTENDS
+
+OperationResult
+
+### ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| id | string | 1 |
+| orderNumber | string | 1 |
+| lineCount | int | 1 |
+| total | long | 1 |
+| revision | long | 1 |
+
+## SalesOrderDetail
+
+### EXTENDS
+
+OperationResult
+
+### ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| id | entityid | 1 |
+| orderNumber | string | 1 |
+| total | long | 1 |
+| observedRevision | long | 1 |
+| lines | SalesOrderDetailLine | * |
+
+## SalesOrderDetailLine
+
+### ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| lineNo | int | 1 |
+| sku | string | 1 |
+| unitPrice | long | 1 |
+| quantity | int | 1 |
+| subtotal | long | 1 |
+
+## SalesOrderV2Summary
+
+### EXTENDS
+
+OperationResult
+
+### ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| id | string | 1 |
+| revision | integer | 1 |
+| orderNumber | string | 1 |
+| total | integer | 1 |
+
+## SalesOrderV2Detail
+
+### EXTENDS
+
+OperationResult
+
+### ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| id | string | 1 |
+| revision | integer | 1 |
+| orderNumber | string | 1 |
+| total | integer | 1 |
+| lines | SalesOrderV2Line | * |
+
+## SalesOrderV2Line
+
+### ATTRIBUTE
+
+| name | type | multiplicity |
+|------|------|--------------|
+| lineNo | integer | 1 |
+| quantity | integer | 1 |
+
+# RELATIONSHIP
+
+## SalesOrder.lines
+
+### KIND
+
+composition
+
+### SOURCE
+
+SalesOrder
+
+### TARGET
+
+SalesOrderItem
+
+### STORAGE
+
+embedded-value-object
+
+### VALUE FIELD
+
+lines
+
+### LOCAL KEY FIELD
+
+lineNo
+
+### MULTIPLICITY
+
+*
+
+### LIFECYCLE
+
+dependent
+
+# COMMAND
+
+## ChangeLineQuantity
+
+| name | type | multiplicity |
+|------|------|--------------|
+| orderId | entityid | 1 |
+| lineNo | int | 1 |
+| quantity | int | 1 |
+| observedRevision | long | 1 |
+| requestKey | string | 1 |
+
+# QUERY
+
+## ReadSalesOrderSummary
+
+| name | type | multiplicity |
+|------|------|--------------|
+| orderId | entityid | 1 |
+
+## ReadSalesOrderDetail
+
+| name | type | multiplicity |
+|------|------|--------------|
+| orderId | entityid | 1 |
+
+## ListSalesOrderV2
+
+| name | type | multiplicity |
+|------|------|--------------|
+| limit | int | 1 |
+
+## ReadSalesOrderV2Detail
+
+| name | type | multiplicity |
+|------|------|--------------|
+| orderId | entityid | 1 |
+
+# SERVICE
+
+## SalesOrderService
+
+### OPERATION
+
+#### changeLineQuantity
+
+##### ENTITY
+
+SalesOrder
+
+##### TYPE
+
+COMMAND
+
+##### INPUT
+
+###### TYPE
+
+ChangeLineQuantity
+
+##### OUTPUT
+
+###### TYPE
+
+ChangeLineQuantityResult
+
+#### readSummary
+
+##### ENTITY
+
+SalesOrder
+
+##### TYPE
+
+QUERY
+
+##### INPUT
+
+###### TYPE
+
+ReadSalesOrderSummary
+
+##### OUTPUT
+
+###### TYPE
+
+SalesOrderSummary
+
+#### readDetail
+
+##### ENTITY
+
+SalesOrder
+
+##### TYPE
+
+QUERY
+
+##### INPUT
+
+###### TYPE
+
+ReadSalesOrderDetail
+
+##### OUTPUT
+
+###### TYPE
+
+SalesOrderDetail
+
+#### listDisplay
+
+##### ENTITY
+
+SalesOrder
+
+##### TYPE
+
+QUERY
+
+##### INPUT
+
+###### TYPE
+
+ListSalesOrderV2
+
+##### OUTPUT
+
+###### TYPE
+
+SalesOrderV2Summary
+
+##### AUTHORIZATION
+
+allowAnonymous :: false
+
+#### readDisplay
+
+##### ENTITY
+
+SalesOrder
+
+##### TYPE
+
+QUERY
+
+##### INPUT
+
+###### TYPE
+
+ReadSalesOrderV2Detail
+
+##### OUTPUT
+
+###### TYPE
+
+SalesOrderV2Detail
+
+##### AUTHORIZATION
+
+allowAnonymous :: false
+
+# EVENT
+
+## salesOrderLineQuantityChanged
+
+- CATEGORY :: ActionEvent
+- KIND :: updated
+
+# LOGICAL-UI
+component = "SalesOrderCqrs"
+producerId = "cozy-sales-order"
+sourceId = "sales-order-cqrs-v2-embedded"
+sourceRevision = "1"
+v2Factory = "salesorder.display.Bindings.create"
+v2BindingId = "orders"
+v2ResourceType = "SalesOrder"
+v2ListView = "SalesOrderV2ListView"
+v2DetailView = "SalesOrderV2DetailView"
+v2ListFields = ["SalesOrderV2Summary.id", "SalesOrderV2Summary.revision", "SalesOrderV2Summary.orderNumber", "SalesOrderV2Summary.total"]
+v2DetailFields = ["SalesOrderV2Detail.id", "SalesOrderV2Detail.revision", "SalesOrderV2Detail.orderNumber", "SalesOrderV2Detail.total", "SalesOrderV2Detail.lines"]
+v2GroupField = "lines"
+v2GroupFields = ["SalesOrderV2Line.lineNo", "SalesOrderV2Line.quantity"]
+v2LineKey = "lineNo"
+v2ListAmount = "total"
+v2DetailAmount = "total"
+v2Quantity = "quantity"
+v2Currency = "JPY"
+v2Unit = "EA"
+v2Locale = "ja-JP"
+v2Action = "changeLineQuantity"
+
+## LIST
+screenId = "sales-order-v2-list"
+definitionRevision = "1"
+viewBindingId = "SalesOrderV2ListView"
+title = "Sales orders"
+detailTarget = "sales-order-v2-detail"
+
+### ITEM-FIELDS
+
+#### FIELD
+id = "order-number"
+label = "Order number"
+role = "title"
+bindingId = "orderNumber"
+allowedKinds = ["text"]
+
+#### FIELD
+id = "total"
+label = "Total"
+role = "content"
+bindingId = "total"
+allowedKinds = ["number"]
+
+## DETAIL
+screenId = "sales-order-v2-detail"
+definitionRevision = "1"
+viewBindingId = "SalesOrderV2DetailView"
+title = "Sales order"
+
+### SECTIONS
+
+#### SECTION
+id = "order"
+
+##### FIELDS
+
+###### FIELD
+id = "order-number"
+label = "Order number"
+role = "title"
+bindingId = "orderNumber"
+allowedKinds = ["text"]
+
+###### FIELD
+id = "total"
+label = "Total"
+role = "content"
+bindingId = "total"
+allowedKinds = ["number"]

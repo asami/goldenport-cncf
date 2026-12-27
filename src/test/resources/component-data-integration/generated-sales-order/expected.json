@@ -1,0 +1,291 @@
+{
+  "status": "expectations only; no Document, Product or Shipment execution is claimed",
+  "salesOrder": {
+    "businessNumber": "SO-001",
+    "initial": {
+      "totalJPY": 2900,
+      "lines": [
+        {
+          "lineNo": 2,
+          "sku": "SKU-2",
+          "unitPriceJPY": 500,
+          "quantityEA": 1,
+          "subtotalJPY": 500
+        },
+        {
+          "lineNo": 1,
+          "sku": "SKU-1",
+          "unitPriceJPY": 1200,
+          "quantityEA": 2,
+          "subtotalJPY": 2400
+        }
+      ]
+    },
+    "afterChange": {
+      "totalJPY": 4100,
+      "lines": [
+        {
+          "lineNo": 1,
+          "sku": "SKU-1",
+          "unitPriceJPY": 1200,
+          "quantityEA": 3,
+          "subtotalJPY": 3600
+        },
+        {
+          "lineNo": 2,
+          "sku": "SKU-2",
+          "unitPriceJPY": 500,
+          "quantityEA": 1,
+          "subtotalJPY": 500
+        }
+      ],
+      "rootIdentity": "unchanged",
+      "sourceRevision": "newer"
+    },
+    "documents": {
+      "original": {
+        "issueVersion": "D1",
+        "totalJPY": 2900,
+        "sourceRevision": "initial",
+        "status": "proposed only",
+        "businessNumber": "SO-001",
+        "lines": [
+          {
+            "lineNo": 2,
+            "sku": "SKU-2",
+            "unitPriceJPY": 500,
+            "quantityEA": 1,
+            "subtotalJPY": 500
+          },
+          {
+            "lineNo": 1,
+            "sku": "SKU-1",
+            "unitPriceJPY": 1200,
+            "quantityEA": 2,
+            "subtotalJPY": 2400
+          }
+        ]
+      },
+      "reissue": {
+        "issueVersion": "D2",
+        "totalJPY": 4100,
+        "sourceRevision": "afterChange",
+        "predecessor": "D1",
+        "status": "proposed only",
+        "businessNumber": "SO-001",
+        "lines": [
+          {
+            "lineNo": 1,
+            "sku": "SKU-1",
+            "unitPriceJPY": 1200,
+            "quantityEA": 3,
+            "subtotalJPY": 3600
+          },
+          {
+            "lineNo": 2,
+            "sku": "SKU-2",
+            "unitPriceJPY": 500,
+            "quantityEA": 1,
+            "subtotalJPY": 500
+          }
+        ]
+      }
+    },
+    "product": {
+      "grain": [
+        "persistedRootId",
+        "lineNo"
+      ],
+      "sourceRevision": "same snapshot as line",
+      "exclude": [
+        "customerReference",
+        "presentation actions",
+        "duplicate parent total"
+      ]
+    },
+    "negative": [
+      "no issue on non-entry",
+      "no duplicate issue on repeated observation",
+      "no output from rejected mutation",
+      "denied reads disclose no protected data"
+    ],
+    "expectedOutputs": {
+      "summary": {
+        "businessNumber": "SO-001",
+        "childCount": 2,
+        "totalJPY": 2900
+      },
+      "detail": {
+        "orderedKeys": [
+          2,
+          1
+        ],
+        "sourceRevision": "same persisted root observation"
+      },
+      "display": {
+        "orderedKeys": [
+          2,
+          1
+        ],
+        "quantityUnit": "EA",
+        "currency": "JPY",
+        "sourceRevision": "same persisted root observation"
+      },
+      "stateEntryDocument": {
+        "name": "OrderConfirmation",
+        "issueIdentity": "distinct per state entry",
+        "sourceRevision": "frozen at issue",
+        "original": "immutable",
+        "reissue": "new issue linked to original",
+        "examples": "salesOrder.documents: proposed only"
+      },
+      "lineProduct": {
+        "grain": [
+          "persistedRootId",
+          "lineNo"
+        ],
+        "sourceRevision": "same snapshot as child",
+        "additive": [
+          "quantity EA",
+          "subtotal JPY"
+        ],
+        "nonadditive": [
+          "unit price JPY"
+        ],
+        "exclude": [
+          "repeated parent total",
+          "private references",
+          "presentation actions"
+        ]
+      },
+      "negative": [
+        "duplicate child keys rejected",
+        "denied reads disclose no protected data",
+        "non-entry creates no issue",
+        "repeat observation creates no issue",
+        "rejected changes create no issue"
+      ]
+    }
+  },
+  "shipment": {
+    "shipmentNo": "SH-001",
+    "totalJPY": 1350,
+    "grain": [
+      "persistedRootId",
+      "parcelSeq"
+    ],
+    "parcels": [
+      {
+        "parcelSeq": 1,
+        "articleCode": "A",
+        "rateYen": 300,
+        "units": 2,
+        "subtotalJPY": 600
+      },
+      {
+        "parcelSeq": 2,
+        "articleCode": "B",
+        "rateYen": 450,
+        "units": 1,
+        "subtotalJPY": 450
+      },
+      {
+        "parcelSeq": 3,
+        "articleCode": "C",
+        "rateYen": 100,
+        "units": 3,
+        "subtotalJPY": 300
+      }
+    ],
+    "expectedOutputs": {
+      "summary": {
+        "businessNumber": "SH-001",
+        "childCount": 3,
+        "totalJPY": 1350
+      },
+      "detail": {
+        "orderedKeys": [
+          1,
+          2,
+          3
+        ],
+        "sourceRevision": "same persisted root observation"
+      },
+      "display": {
+        "orderedKeys": [
+          1,
+          2,
+          3
+        ],
+        "quantityUnit": "EA",
+        "currency": "JPY",
+        "sourceRevision": "same persisted root observation"
+      },
+      "stateEntryDocument": {
+        "name": "ShipmentConfirmation",
+        "issueIdentity": "distinct per state entry",
+        "sourceRevision": "frozen at issue",
+        "original": "immutable",
+        "reissue": "new issue linked to original",
+        "example": {
+          "status": "proposed only",
+          "issueVersion": "S1",
+          "shipmentNo": "SH-001",
+          "sourceRevision": "initial shipment revision frozen at issue",
+          "totalJPY": 1350,
+          "parcels": [
+            {
+              "parcelSeq": 1,
+              "articleCode": "A",
+              "rateYen": 300,
+              "units": 2,
+              "subtotalJPY": 600
+            },
+            {
+              "parcelSeq": 2,
+              "articleCode": "B",
+              "rateYen": 450,
+              "units": 1,
+              "subtotalJPY": 450
+            },
+            {
+              "parcelSeq": 3,
+              "articleCode": "C",
+              "rateYen": 100,
+              "units": 3,
+              "subtotalJPY": 300
+            }
+          ],
+          "original": "immutable",
+          "reissue": "new issue linked to S1"
+        }
+      },
+      "lineProduct": {
+        "grain": [
+          "persistedRootId",
+          "parcelSeq"
+        ],
+        "sourceRevision": "same snapshot as child",
+        "additive": [
+          "quantity EA",
+          "subtotal JPY"
+        ],
+        "nonadditive": [
+          "rateYen JPY"
+        ],
+        "exclude": [
+          "repeated parent total",
+          "private references",
+          "presentation actions"
+        ]
+      },
+      "negative": [
+        "duplicate child keys rejected",
+        "denied reads disclose no protected data",
+        "non-entry creates no issue",
+        "repeat observation creates no issue",
+        "rejected changes create no issue"
+      ]
+    }
+  }
+}
