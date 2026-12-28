@@ -18,7 +18,7 @@ import org.goldenport.cncf.spi.{SpiContract, SpiProvider, SpiProviderComponent, 
 import org.goldenport.cncf.spi.ai.runner.{AiChatRequest, AiChatResponse, AiGenerateRequest, AiGenerateResponse, AiMessage, AiRecordRequest, AiRecordResponse, AiRunner as AiRunnerSpi, AiRunnerSocket}
 import org.goldenport.cncf.log.LogBackendHolder
 import org.goldenport.cncf.subsystem.{Subsystem, SystemNode}
-import org.goldenport.cncf.testutil.{RuntimeOutputCapture, TestComponentFactory}
+import org.goldenport.cncf.testutil.{RuntimeOutputCapture, RuntimeTestHomeFixture, TestComponentFactory}
 import org.goldenport.protocol.Protocol
 import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
@@ -28,7 +28,8 @@ import org.scalatest.wordspec.AnyWordSpec
 /*
  * @since   Sep.  7, 2026
  *  version Sep. 28, 2026
- * @version Oct. 22, 2026
+ *  version Oct. 22, 2026
+ * @version Dec. 1, 2026
  * @author  ASAMI, Tomoharu
  */
 final class ComponentActivationLifecycleSpec
@@ -155,7 +156,7 @@ final class ComponentActivationLifecycleSpec
                     Vector(value)
                   },
                   mode = Some(mode),
-                  args = Array(s"--textus.test.descriptor=$descriptor", "--no-default-components")
+                  args = _descriptor_arguments(descriptor)
                 )
                 (mode, subsystem, created.get, callbackcount)
               }.toVector
@@ -166,7 +167,7 @@ final class ComponentActivationLifecycleSpec
                   Vector(created)
                 },
                 mode = Some(RunMode.Server),
-                args = Array(s"--textus.test.descriptor=$descriptor", "--no-default-components")
+                args = _descriptor_arguments(descriptor)
               )
               server = Some(serversubsystem)
               val serverresult = ComponentActivation.activateForServerRuntimeC(serversubsystem)
@@ -240,7 +241,7 @@ final class ComponentActivationLifecycleSpec
                   Vector(dependency, consumer)
                 },
                 mode = Some(RunMode.Server),
-                args = Array(s"--textus.test.descriptor=$descriptor", "--no-default-components")
+                args = _descriptor_arguments(descriptor)
               )
               assembled = Some(subsystem)
               val result = ComponentActivation.activateForServerRuntimeC(subsystem)
@@ -250,6 +251,7 @@ final class ComponentActivationLifecycleSpec
               activating shouldBe defined
               socket shouldBe defined
               subsystem.controlledTestExecutionEnabled shouldBe false
+              RuntimeConfig.getString(subsystem.configuration, RuntimeConfig.componentDirKey) shouldBe empty
               activating.foreach(value => subsystem.findComponent(value.componentId) shouldBe Some(value))
               socket.foreach(_.isSpiInstalled shouldBe true)
               observeddependency.get shouldBe Some(TestComponentFactory.componentId("assembled-dependency"))
@@ -860,6 +862,10 @@ final class ComponentActivationLifecycleSpec
 
   private val _descriptor_directory: Path =
     Paths.get("target", "cncf-component-activation-lifecycle-spec")
+
+  private def _descriptor_arguments(descriptor: Path): Array[String] =
+    RuntimeTestHomeFixture.arguments(descriptor.resolveSibling(s"${descriptor.getFileName}.home")) ++
+      Array(s"--textus.test.descriptor=$descriptor", "--no-default-components")
 
   private def _without_test_runtime_flag[A](body: => A): A = {
     val previous = sys.props.get("textus.test")

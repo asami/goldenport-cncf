@@ -5,17 +5,19 @@ import java.time.Instant
 import org.goldenport.Consequence
 import org.goldenport.cncf.bootstrap.{BootstrapConfig, CncfBootstrap}
 import org.goldenport.cncf.component.ComponentId
-import org.goldenport.cncf.config.ResolvedParameters
+import org.goldenport.cncf.config.{ResolvedParameters, RuntimeConfig}
 import org.goldenport.cncf.context.ExecutionContext
 import org.goldenport.cncf.datastore.{ComponentDataStore, DataStore}
 import org.goldenport.cncf.event.*
+import org.goldenport.cncf.testutil.RuntimeTestHomeFixture
 import org.simplemodeling.model.datatype.EntityCollectionId
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 
 /**
  * @since   Oct.  1, 2026
- * @version Oct. 18, 2026
+ *  version Oct. 18, 2026
+ * @version Dec. 1, 2026
  */
 final class CanonicalRuntimeStorageInitializationSpec extends AnyWordSpec with Matchers {
   private def take[A](result: Consequence[A]): A = result match {
@@ -70,8 +72,10 @@ final class CanonicalRuntimeStorageInitializationSpec extends AnyWordSpec with M
       val configFile = descriptor(root)
       var assemblyObserved = false
       val config = BootstrapConfig(cwd = root,
-        args = Array(s"--textus.test.descriptor=$configFile", "--no-default-components"),
+        args = RuntimeTestHomeFixture.arguments(root.resolve("home")) ++
+          Array(s"--textus.test.descriptor=$configFile", "--no-default-components"),
         extraComponents = subsystem => {
+          RuntimeConfig.getString(subsystem.configuration, RuntimeConfig.componentDirKey) shouldBe empty
           subsystem.systemNode.managedDataStoreCount shouldBe 1
           subsystem.systemNode.activeLeaseCount shouldBe 0
           assemblyObserved = true
@@ -112,7 +116,8 @@ final class CanonicalRuntimeStorageInitializationSpec extends AnyWordSpec with M
       val root = Files.createTempDirectory("canonical-runtime-policy-isolation-")
       val configFile = descriptor(root)
       val config = BootstrapConfig(cwd = root,
-        args = Array(s"--textus.test.descriptor=$configFile", "--no-default-components"))
+        args = RuntimeTestHomeFixture.arguments(root.resolve("home")) ++
+          Array(s"--textus.test.descriptor=$configFile", "--no-default-components"))
       val configuredHost = configured(take(CncfBootstrap.initialize(config)))
       val event = EventRecord(EventId("test", "runtimehost", Some(Instant.EPOCH), Some("unmatched")),
         "unmatched", "unmatched", Map.empty, Map.empty, Instant.EPOCH, true,
@@ -124,6 +129,7 @@ final class CanonicalRuntimeStorageInitializationSpec extends AnyWordSpec with M
       val ordinary = take(CncfBootstrap.initialize(config))
       try {
         // Then policy and preparation do not leak through global runtime state.
+        RuntimeConfig.getString(ordinary.subsystem.configuration, RuntimeConfig.componentDirKey) shouldBe empty
         ordinary.subsystem.systemNode.managedDataStoreCount shouldBe 0
         take(ordinary.subsystem.eventStore.append(Vector(event))).head.persistent shouldBe true
       } finally ordinary.close()
