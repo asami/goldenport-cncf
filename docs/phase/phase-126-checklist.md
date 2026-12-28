@@ -1,92 +1,111 @@
-# Phase 126 checklist — Component Data Integration Foundation
+# Phase 126 acceptance checklist — Model-driven Component data integration
 
-status=in-progress
+[Plan and SalesOrder example](phase-126.md) · [Evidence and reuse](../journal/2026/12/2026-12-27-phase-126-replan.md)
 
-This lists the acceptance criteria for [Phase 126](phase-126.md). Use the
-[design journal](../journal/2026/12/2026-12-22-phase-126-component-data-integration-design.md)
-and the Phase oracle for expected behavior. The sm-workflow Session is the
-source for accepted results and the resume point. It has accepted the Steps
-through P126-02-query and issued the P126-03-store design. The checklist items
-below retain the criteria bound to each Step.
+Execution is paused until the [Phase 127](phase-127.md) Scala 3.9 baseline is available. Boxes track acceptance against the revised criteria. Prior commits and test results remain available. Credit matching evidence without repeating unchanged work. Record the evidence for each completed item.
 
-## P126-01 — Qualify the contracts
+## Restart on Scala 3.9
 
-- [ ] P126-01: Resolve all 15 proposal questions in docs/design/component-data-integration.md with reasons, ownership and migration constraints. Define observable requests, results and failures in docs/spec/component-data-integration.md.
-- [ ] P126-01.b: Map SO-001 Money, Quantity, groups, row identity, labels, input, actions and derivation to existing ABI, selected extension or deferred work. Name versions, producer, consumer and fallback for each. Preserve Phase 96.
-- [ ] P126-01.c: Trace every mandatory behavior to a fixture and a supported backend or a planned implementation Step. Identify upstream gaps and reject silent downgrades.
+- [ ] Record the Scala 3.9.x CNCF and generator versions and reconcile the saved Session with the revised plan and existing evidence.
+- [ ] Build and load the generated SalesOrder CAR on that baseline. Identify the first unmet acceptance criterion. Phase 126 completion is outside the Scala 3.3.8 release criteria.
 
-## P126-02-schema — Derive typed exchange descriptors
+## A. Model and generated path
 
-- [ ] P126-02-schema: Derive Document and Data Product descriptors and Import/Export, OpenAPI and MCP mappings from one SimpleObject schema and Record fixture without per-projection declarations.
-- [ ] P126-02-schema.b: Round-trip decimal amounts, currency, units, dates, instants, codes, typed references and ordered children where supported. Reject lossy or ambiguous mappings and test overrides, exclusions and presentation time zones.
+### P126-01 — Reconcile the contracts
 
-## P126-02-access — Enforce provider access before exposure
+- [ ] P126-01: The 15 design decisions have owners, constraints and an observable contract. The current CML, Document and Snapshot decisions supersede conflicting earlier examples.
+- [ ] P126-01.b: Map Money, Quantity, ordered groups, keys, labels, input, actions and derivation to supported Display versions. Preserve Phase 96.
+- [ ] P126-01.c: Map existing results, missing producer capabilities and replacement tests to each delivery step. Identify the backend and fixture for each required guarantee.
 
-- [ ] P126-02-access: Require service-grant and operation, projection, field and row authorization. Prove allowed reads and denied access across principals, including ungranted derived projections.
-- [ ] P126-02-access.b: Enforce provider row and elapsed-time budgets with deterministic boundary tests. Recheck current scope on continuation and reject modified or cross-scope tokens without exposing data.
+### P126-01-model — Establish the generated input
 
-## P126-02 — Qualify the SalesOrder CQRS and Display slice
+- [ ] P126-01-model: Record reproducible CML, generator, CAR and runtime inputs. Verify the generated SalesOrder read bindings on ordinary load without application wiring. Distinguish missing Cozy support from a runtime failure.
+- [ ] P126-01-model.b: Define target inputs and expected outputs for Summary, Detail, Display, a state-entry Document and a line-grain Data Product, including exclusions and negative cases. Include a second model with renamed fields and three children to expose hard-coded assumptions.
 
-- [ ] P126-02: Execute the authorized command once through the root. Trace the committed event to both independent Queries and match all SO-001 identities, line order, amounts and revisions in the Phase oracle.
-- [ ] P126-02.b: Reject stale revision, missing line, denied actor, quantity 0 or 100 and arithmetic overflow. Assert no committed change or event and no automatic command replay.
-- [ ] P126-02.c: Check typed list and detail Display, stable row keys, localized labels and direct business action against the selected ABI. Exercise pending then refresh and verify unchanged v1 behavior.
-- [ ] P126-02.d: Publish a local fixture, descriptor version, support matrix, limitations and reproducible results in docs/spec/sales-order-projection-handoff.md for Cozy P98-03 and Toolchain Runner P2-00. Separate simulated input from generated evidence.
+### P126-02-schema — Resolve the projection contract
 
-## P126-02-display — Discover and authorize Display v2 providers
+- [ ] P126-02-schema: Eligible models derive default Document and Product descriptors without custom mappings. Import/Export, OpenAPI and MCP use the same ordered schema.
+- [ ] P126-02-schema.b: Round-trip money, quantity, units, dates, instants, codes, typed references and ordered children. Reject lossy conversion, ambiguous overrides and incompatible types. Check locale and time zone.
+- [ ] P126-02-schema.c: Verify SimpleObject and SimpleEntity defaults, domain attribute characteristics and overrides. Omission equals Default. Reject unknown, conflicting and wrong-kind policies.
 
-- [ ] P126-02-display: Specify the generic v2 provider interface, metadata and ABI versions. Load a packaged CNCF fixture through ordinary CAR bootstrap and verify provider registration without direct injection or SalesOrder-specific runtime branches.
-- [ ] P126-02-display.b: Resolve both Summary and Detail through authorized typed Queries. Verify SO-001 identity, totals, ordered detail keys and revision against P126-02. Verify neither read mutates state or dispatches the quantity command.
-- [ ] P126-02-display.c: Deny missing grants, unauthorized operations, projections, fields and rows without exposing protected data. Recheck authorization after a principal change.
-- [ ] P126-02-display.d: Reject missing, duplicate, incompatible or wrongly typed v2 bindings with diagnostics. Verify no v1 downgrade and run the unchanged v1 fixture. Record focused tests, compile, test-admission and independent review.
-- [ ] P126-02-display.e: Update the SalesOrder handoff, publish CNCF 0.5.8-SNAPSHOT locally and verify the installed JAR discovers the provider. Give Cozy P98-03 the source commit, coordinates, path, binding example and test evidence. Keep generated-CAR acceptance with Cozy.
+### P126-02-access — Enforce access
 
-## P126-02-query — Connect Display v2 to authorized Entity Queries
+- [ ] P126-02-access: Verify service, operation, projection, row and attribute authorization. Test protected fields through aliases, nested references, metadata and diagnostics. Derivation and policy selection grant no access.
+- [ ] P126-02-access.b: Recheck caller, tenant, grants and scope on continuation. Reject tampering and revocation. Exercise row and elapsed-work limits.
 
-- [ ] P126-02-query: Evaluate the existing Query, Entity search and Entity snapshot boundaries. Specify caller context, authorization, authorized enumeration and single-ID retrieval, same-snapshot revision, types, failure behavior and CAR registration. Share the contract and example with Cozy before implementation completes.
-- [ ] P126-02-query.b: Load a CNCF-owned CAR normally and read persisted SO-001 as Summary and Detail. Verify two ordered lines and ¥2,900 with the same resource identity and revision.
-- [ ] P126-02-query.c: Change line 1 quantity from 2 to 3 exactly once. Independently refetch the two read models. Verify ¥4,100, the same new revision and two ordered lines. Exercise the actual persistent Entity path.
-- [ ] P126-02-query.d: Refuse unauthorized list and detail reads without protected data. Preserve v1 and existing v2 cursor-provider behavior. Retain focused, compile, test-admission and independent review evidence.
-- [ ] P126-02-query.e: Update the handoff and locally commit and publish CNCF 0.5.8-SNAPSHOT. Exercise the packaged fixture with the installed JAR and notify Cozy with source commit, coordinates, JAR path and verification evidence.
+### P126-02 — Check the Aggregate command
 
-## P126-03-store — Prove atomic persistence and stream ownership
+- [ ] P126-02: One authorized root command commits once. Trace the event to two independently refreshed Views and the expected amounts and revision.
+- [ ] P126-02.b: Stale revision, missing line, denial, 0, 100 and overflow leave no change or event. An uncertain result causes readback without automatic command replay.
+- [ ] P126-02.c: Preserve localized labels, stable line keys, typed amounts, pending refresh and v1 behavior. Expose no line CRUD or client recalculation.
+- [ ] P126-02.d: The SalesOrder handoff identifies the fixture, versions, support matrix, limitations and reproducible observations.
 
-- [ ] P126-03-store: Provision an explicit per-Component EventStore domain and derive persistence rules for eligible Entity changes without manual declarations. Prove unrelated events retain existing policy.
-- [ ] P126-03-store.b: Inject a failure at each write boundary on a supported persistent backend. Verify rollback of domain state, durable facts and cursor together, then restart and verify exactly one successful commit.
-- [ ] P126-03-store.c: Rehearse migration and rollback on a legacy fixture. Reject missing bootstrap, mixed owners and unsupported atomicity. Preserve the previous domain on failure and invalidate old continuations on cutover.
+### P126-02-display — Discover Display v2
 
-## P126-03 — Implement immutable Document issuance
+- [ ] P126-02-display: Ordinary CAR bootstrap discovers the typed versioned provider without direct injection or a SalesOrder runtime branch.
+- [ ] P126-02-display.b: Summary and Detail read SO-001 without writes or command dispatch.
+- [ ] P126-02-display.c: Missing grants and principal changes cannot expose protected fields or rows.
+- [ ] P126-02-display.d: Reject missing, duplicate, incompatible or wrongly typed bindings without downgrade. Retain v1 regression, focused checks, compilation, admission and review evidence.
+- [ ] P126-02-display.e: Verify discovery against the installed candidate JAR and record the source commit, coordinates, path and evidence for Cozy. Reuse matching prior local publication results.
 
-- [ ] P126-03: Derive the default Document for an eligible root. Preview without writes. Reject mismatched version, concurrent revision change, missing reference or denied issue/read/reissue.
-- [ ] P126-03.b: Capture reference values and observation metadata. Prove issued data and its event commit or roll back together. Verify retry behavior, retention and holds.
-- [ ] P126-03.c: Read and reprint the original SO-001 at ¥2,900 after the edit. Reissue under a new identity with lineage, reason and ¥4,100 without mutating the original.
+### P126-02-query — Verify persisted reads
 
-## P126-04-snapshot — Establish a consistent Data Product snapshot
+- [ ] P126-02-query: Share the typed list and single-ID query contract, original caller context, identity, revision and failure cases with Cozy.
+- [ ] P126-02-query.b: A persisted order yields matching Summary and Detail with two ordered lines, ¥2,900 and the same revision.
+- [ ] P126-02-query.c: After one quantity change, both queries return ¥4,100 at the new revision with stable IDs, SKUs and prices.
+- [ ] P126-02-query.d: Deny unauthorized reads and preserve existing v1 and v2 cursor behavior. Retain focused checks, compilation, admission and review evidence.
+- [ ] P126-02-query.e: Record committed and locally installed candidate evidence for the query handoff. Distinguish CNCF fixture results from Cozy-generated CAR results.
 
-- [ ] P126-04-snapshot: Derive line facts with keys, grain, measures and exclusions from an undeclared eligible model. Keep protected attributes and repeated header totals out of the default output.
-- [ ] P126-04-snapshot.b: Page across concurrent insert, update and delete on a persistent backend. Compare the complete result with the fixed cut and retain its change boundary. Reject unsupported asOf and mismatched page scope.
+## B. Persistent state and Documents
 
-## P126-04 — Resume a bounded pull feed
+### P126-03-store — Prove atomic writes
 
-- [ ] P126-04: Connect the snapshot to changes without omission. Exercise several facts per event, filtering, entry, exit, empty pages and bounded progress. Reconstruct event-time values without reading later state.
-- [ ] P126-04.b: Apply the SO-001 delta twice and recover from a consumer interruption. Verify two stable line keys, quantity 3, subtotal ¥3,600 and total ¥4,100.
-- [ ] P126-04.c: Use separate data to prove tombstone handling, expired history, resync-required and fresh baseline recovery. Reject changed provider, generation, projection, version, field set, filter or authorization scope.
+- [ ] P126-03-store: Bootstrap an owned EventStore domain. Persist covered Entity creates, updates, deletes and transitions, including child and batch writes. Capture both owners on moves. Preserve unrelated policies.
+- [ ] P126-03-store.b: Inject failures at each write. Verify state, Entity events and managed position commit or roll back together. Test concurrent writers, retries, uncertain readback and restart.
+- [ ] P126-03-store.c: Rehearse legacy migration and rollback in isolation. Reject missing bootstrap, mixed owners and unsupported atomicity. Invalidate obsolete continuations.
 
-## P126-05-car — Validate producer contracts and compatibility
+### P126-03 — Record Documents on state entry
 
-- [ ] P126-05-car: Run CAR lint fixtures for compatible optional additions and incompatible removal, type, grain or major changes. Record semantic review criteria and a supported major retirement case.
-- [ ] P126-05-car.b: Prove descriptor validation works without a Scala-specific consumer and rejects unresolved required metadata.
+- [ ] P126-03: State-only and external declarations generate equivalent bindings. Test document = true, explicit names, default and named policies. Combined identical definitions issue once. Conflicting CML reports both locations. Reject duplicate CAR identities.
+- [ ] P126-03.b: Confirmed stores OrderConfirmation and an additional ConfirmationAudit atomically with the transition and evidence. Fail the second write and verify rollback. Retry the same occurrence after restart without duplication. Re-entry creates distinct records.
+- [ ] P126-03.c: Verify authorized history, reference observations, retention and holds. D1 remains ¥2,900. Reissue D2 at ¥4,100 with lineage. Reprint retrieves stored structured facts without a renderer.
+- [ ] P126-03.d: Preview, rejected transitions and edits without entry create no automatic issue. Reject stale or conflicting requests, missing required references and denied issue, read or reissue. An identical retry returns the stored result.
 
-## P126-05 — Resolve consumer dependencies and authorized discovery
+## C. Full and Incremental Snapshot
 
-- [ ] P126-05: Verify SAR assembly accepts compatible required projections and rejects missing providers or incompatible versions. Show the consumer-to-provider edge in the Context Map.
-- [ ] P126-05.b: Check authorized meta.* discovery of projection names and versions. Exercise runtime denials and row/time caps on concrete operations even after successful assembly.
+### P126-04-cow — Qualify DataStore independently
 
-## P126-06 — Verify integrated delivery and record handoffs
+- [ ] P126-04-cow: Serialize begin with managed writes. Roll back first images with failed mutations. Cover insert, repeated update, deletion, reinsertion, key changes and capture failure.
+- [ ] P126-04-cow.b: Race the ordered union of live and history keys against a writer. Compare with the starting cut for missing, duplicated or mixed values. Prove independent overlapping snapshots or explicit refusal.
+- [ ] P126-04-cow.c: Complete, cancel, expire and restart. Fence stale handles and reclaim temporary history without losing durable event positions.
 
-- [ ] P126-06: Run the integrated same-SAR fixture from issuance and snapshot through one command, fresh Queries, reprint, reissue and pull recovery. Distinguish order ID, revision, issue version and cursor and demonstrate projection-specific denials.
-- [ ] P126-06.b: Provide reproducible inputs, supported versions, expected outputs, failure examples and evidence for Phase 119 and textus-olap in docs/spec/component-data-integration-acceptance.md. Identify downstream work still unverified.
-- [ ] P126-06.c: Reconcile the Step evidence and record the independent review of the integrated fixture. Resolve blocking findings before submitting to the Phase gate.
+### P126-04-snapshot — Export Full Snapshot
 
-## Phase closure
+- [ ] P126-04-snapshot: Omitted scope equals aggregate. Pin all roots and owned lines at one boundary. Test independent ID references, explicit inclusion, supported entity/component/datastore scopes and rejection of unsupported cuts. Unrelated writes create no history for this snapshot.
+- [ ] P126-04-snapshot.b: Stream more than the working memory budget to a slow consumer. Record peak memory and history size. Verify concurrent writes, ordered child pagination, filters, empty results, terminal count and cancellation without partial publication.
+- [ ] P126-04-snapshot.c: Verify keys, line grain, units, measures and exclusions. Exclude repeated totals and protected values. Reject unsupported asOf, changed scope and revoked access. Keep the baseline boundary after cleanup.
 
-After the last Step, record the full `test` result and independent review against the accepted revision. Keep the Phase open on failure even if every Step is checked.
+### P126-04 — Export Incremental Snapshot
+
+- [ ] P126-04: Deduplicate affected roots in (A, B]. Quantity 2 → 3 → 5 yields 5. Writes after B wait. Bound scanning and temporary storage. Check empty pages, zero changes, child updates and moves against Full at B.
+- [ ] P126-04.b: A consumer fixture using public operations replaces all SO-001 lines and verifies ¥3,600 and ¥4,100. Remove a child, interrupt a split group and retry twice. Publish data and checkpoint atomically without stale overwrite.
+- [ ] P126-04.c: Test filter entry and exit, deletion, recreation and never-visible keys. Require safe scoped removal or resync. Exercise retention gaps, revoked access, incompatible tokens and fresh baseline recovery. Reject untracked external dependencies.
+
+## D. Compatibility and integration
+
+### P126-05-car — Check producer compatibility
+
+- [ ] P126-05-car: Lint legacy and changed CARs. Check optional additions, incompatible removals, types, keys, grain, semantic review and major-version retirement.
+- [ ] P126-05-car.b: Validate descriptors independently of Scala and reject unresolved required metadata.
+
+### P126-05 — Assemble consumers
+
+- [ ] P126-05: Verify required, optional, missing, ambiguous and incompatible dependencies and the Context Map edge.
+- [ ] P126-05.b: Verify authorized discovery, runtime denial and limits after assembly.
+
+### P126-06 — Verify integrated delivery
+
+- [ ] P126-06: Run the SalesOrder sequence through one generated CAR in a SAR. Confirm all four outputs without handler registration, manual provider setup, freeze/render/project callbacks or a changes hook.
+- [ ] P126-06.b: Record reproducible inputs, versions, outputs, denial cases and remaining gaps for Phase 119 and textus-olap in docs/spec/component-data-integration-acceptance.md.
+- [ ] P126-06.c: Change the target state and a Product field in CML alone. Rebuild and reload. Verify capture moves and both exports follow the new selection using a fresh baseline. Invalid declarations fail explicitly.
+- [ ] P126-06.d: Reconcile evidence for each Step. Record the full test result and independent review for the final candidate. Resolve blocking findings before closure.

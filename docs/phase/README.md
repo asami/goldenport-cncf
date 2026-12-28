@@ -9,9 +9,9 @@ their next change. Execution has not started.
 
 Information and rule evidence planned 2026-12-23: [Phase 114.2](phase-114.2.md) / [checklist](phase-114.2-checklist.md). KnowledgeHub design drafts precede implementation after [Phase 114.1](phase-114.1.md).
 
-Component data integration foundation planned 2026-12-19: [Phase 126](phase-126.md) / [checklist](phase-126-checklist.md). Components publish Document (OLTP: reports, printing) and Data Product (OLAP/BI) projections derived from CML/SimpleObject, alongside Display. Phase 126 is in progress. Its closure is part of the CNCF 0.5.10 release scope.
+[Phase 126](phase-126.md) / [checklist](phase-126-checklist.md) was replanned on 2026-12-27. Execution is paused. CML drives View, Display, state-entry Documents and Full and Incremental Snapshots. Resume on Scala 3.9.x after the [Phase 127 migration](phase-127.md). Remaining work does not block the Scala 3.3.8 release.
 
-[SalesOrder](../notes/display-model-v2-abstract-ui.md#salesorder) is the shared reference for Phase 126, Cozy Phase 98 and Toolchain Runner Phase 2. [Revision 1 design](../journal/2026/12/2026-12-22-phase-126-component-data-integration-design.md) maps six milestones to eleven workflow Steps. P126-01 selects the Display scope for the P126-02 handoff.
+[SalesOrder](../notes/display-model-v2-abstract-ui.md#salesorder) is the shared reference for Phase 126, Cozy Phase 98 and Toolchain Runner Phase 2. The [restart decision](../journal/2026/12/2026-12-27-phase-126-replan.md) identifies reusable results and the first generated-CAR check.
 
 Multi-language CAR components planned 2026-12-14: [Phase 125](phase-125.md) / [checklist](phase-125-checklist.md). TypeScript is the second strategic target after Scala; common metadata, documentation, distribution and assembly take priority over non-Scala development optimization. Deferred; no Session or implementation starts.
 
