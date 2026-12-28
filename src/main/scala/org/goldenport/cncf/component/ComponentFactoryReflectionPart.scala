@@ -37,7 +37,8 @@ import scala.util.Try
 
 /*
  * @since   Sep. 28, 2026
- * @version Oct. 17, 2026
+ *  version Oct. 17, 2026
+ * @version Dec. 28, 2026
  * @author  ASAMI, Tomoharu
  */
 private[component] trait ComponentFactoryReflectionPart { self: ComponentFactory =>
@@ -370,15 +371,16 @@ private[component] trait ComponentFactoryReflectionPart { self: ComponentFactory
     component: Component,
     entityname: String
   ): Option[AnyRef] = {
-    val packagename = Option(component.getClass.getPackage).map(_.getName).filter(_.nonEmpty)
+    val concrete = component.getClass
     val classname = _entity_class_name(entityname)
-    val candidates = packagename.toVector.flatMap { pkg =>
-      Vector(
-        s"${pkg}.entity.aggregate.${classname}$$"
-      )
-    }
-    val loader = component.getClass.getClassLoader
-    candidates.iterator.flatMap(name => _load_scala_module(loader, name)).toSeq.headOption
+    // A handwritten factory can instantiate a subclass in a different package.
+    Iterator.iterate[Class[?]](concrete)(_.getSuperclass)
+      .takeWhile(cls => cls != null && (cls == concrete || cls != classOf[Component]))
+      .flatMap { cls =>
+        Option(cls.getPackageName).filter(_.nonEmpty).map(_ -> cls.getClassLoader)
+      }.distinct.flatMap { case (pkg, loader) =>
+        _load_scala_module(loader, s"${pkg}.entity.aggregate.${classname}$$")
+      }.nextOption()
   }
 
   private[component] def _query_record(

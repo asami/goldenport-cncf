@@ -1,7 +1,8 @@
 /*
  * @since   Mar. 30, 2026
  *  version Aug. 11, 2026
- * @version Sep. 17, 2026
+ *  version Sep. 17, 2026
+ * @version Dec. 28, 2026
  * @author  ASAMI, Tomoharu
  */
 package org.goldenport.cncf.component
@@ -83,6 +84,25 @@ final class ComponentFactoryDefaultAggregateCollectionSpec
         Some(_order_id.value)
       aggregate.lines.map(_.id) shouldBe Vector(_line_id)
       aggregate.customer.map(_.id) shouldBe Some(_customer_id)
+    }
+
+    "resolve generated aggregate members for an anonymous factory component in another package" in {
+      Given("a generated component and a handwritten factory using its anonymous subclass")
+      val generated = _component_with_default_aggregate()
+      val factorycomponent = _component_with_default_aggregate(factorybacked = true)
+      factorycomponent.getClass.getSuperclass shouldBe generated.getClass
+      factorycomponent.getClass.getPackageName should not equal generated.getClass.getPackageName
+      given ExecutionContext = _execution_context(_seed_records())
+
+      When("both initialized variants bootstrap and resolve the same stored aggregate")
+      val factory = new ComponentFactory()
+      val baseline = factory.bootstrap(generated).aggregateSpace.resolve_with_context[OrderAggregate](_order_id).TAKE
+      val actual = factory.bootstrap(factorycomponent).aggregateSpace.resolve_with_context[OrderAggregate](_order_id).TAKE
+
+      Then("the handwritten factory resolves the root, independent composition and association through the same generated modules")
+      actual shouldBe baseline
+      actual.lines.map(_.id) shouldBe Vector(_line_id)
+      actual.customer.map(_.id) shouldBe Some(_customer_id)
     }
 
     "use aggregate-internal visibility while direct entity search still hides draft entities" in {
@@ -178,14 +198,14 @@ final class ComponentFactoryDefaultAggregateCollectionSpec
     }
   }
 
-  private def _component_with_default_aggregate(): Component = {
+  private def _component_with_default_aggregate(factorybacked: Boolean = false): Component = {
     given org.goldenport.cncf.entity.EntityPersistent[org.goldenport.cncf.component.entity.Order] = OrderEntity.given_EntityPersistent_Order
     given org.goldenport.cncf.entity.EntityPersistent[org.goldenport.cncf.component.entity.OrderLine] = OrderLineEntity.given_EntityPersistent_OrderLine
     given org.goldenport.cncf.entity.EntityPersistent[org.goldenport.cncf.component.entity.Customer] = CustomerEntity.given_EntityPersistent_Customer
-    _create_component_with_metadata()
+    _create_component_with_metadata(factorybacked)
   }
 
-  private def _create_component_with_metadata(): Component = {
+  private def _create_component_with_metadata(factorybacked: Boolean): Component = {
     val protocol = Protocol(
       services = spec.ServiceDefinitionGroup(
         Vector(
@@ -199,31 +219,9 @@ final class ComponentFactoryDefaultAggregateCollectionSpec
       )
     )
 
-    val component = new Component() {
-      override def aggregateDefinitions: Vector[AggregateDefinition] =
-        Vector(
-          AggregateDefinition(
-            name = "order",
-            entityName = "order",
-            members = Vector(
-              AggregateMemberDefinition(
-                name = "line_items",
-                entityName = "order_line",
-                kind = Some("composition"),
-                joinFieldName = Some("orderId"),
-                multiplicity = Some("*")
-              ),
-              AggregateMemberDefinition(
-                name = "customer",
-                entityName = "customer",
-                kind = Some("aggregation"),
-                joinFieldName = Some("orderId"),
-                multiplicity = Some("1")
-              )
-            )
-          )
-        )
-    }
+    val component =
+      if (factorybacked) factoryfixture.DefaultAggregateComponentFactory.create()
+      else new DefaultAggregateFixtureComponent()
     _initialize_component("aggregate_default", protocol, component)
   }
 
@@ -357,6 +355,38 @@ final class ComponentFactoryDefaultAggregateCollectionSpec
       OrderLineEntity.collectionId -> _line_entity.toRecord(),
       CustomerEntity.collectionId -> _customer_entity.toRecord()
     )
+}
+
+private[component] class DefaultAggregateFixtureComponent extends Component {
+  override def aggregateDefinitions: Vector[AggregateDefinition] =
+    Vector(
+      AggregateDefinition(
+        name = "order",
+        entityName = "order",
+        members = Vector(
+          AggregateMemberDefinition(
+            name = "line_items",
+            entityName = "order_line",
+            kind = Some("composition"),
+            joinFieldName = Some("orderId"),
+            multiplicity = Some("*")
+          ),
+          AggregateMemberDefinition(
+            name = "customer",
+            entityName = "customer",
+            kind = Some("aggregation"),
+            joinFieldName = Some("orderId"),
+            multiplicity = Some("1")
+          )
+        )
+      )
+    )
+}
+
+package factoryfixture {
+  private[component] object DefaultAggregateComponentFactory {
+    def create(): Component = new DefaultAggregateFixtureComponent() {}
+  }
 }
 
 private final case class AggregateNoopOperation(
