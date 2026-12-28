@@ -1,7 +1,7 @@
 schemaVersion: 1
-generatedAt: 2026-12-27T00:20:53.762773Z
-recommended: 0.5.10
-latestStable: 0.5.10
+generatedAt: 2026-12-28T05:28:15.619484Z
+recommended: 0.5.11
+latestStable: 0.5.11
 latestSnapshot: 0.4.10-SNAPSHOT
 mavenRepositories:
   - https://www.simplemodeling.org/repository/maven
@@ -156,4 +156,11 @@ versions:
     scalaBinaryVersion: "3"
     module: org.goldenport:goldenport-cncf_3:0.5.10
     publishedAt: 2026-12-27T00:20:53.762773Z
+    metadataUrl: https://www.simplemodeling.org/repository/maven/org/goldenport/goldenport-cncf_3/maven-metadata.xml
+  - version: 0.5.11
+    channel: stable
+    status: active
+    scalaBinaryVersion: "3"
+    module: org.goldenport:goldenport-cncf_3:0.5.11
+    publishedAt: 2026-12-28T05:28:15.619484Z
     metadataUrl: https://www.simplemodeling.org/repository/maven/org/goldenport/goldenport-cncf_3/maven-metadata.xml
