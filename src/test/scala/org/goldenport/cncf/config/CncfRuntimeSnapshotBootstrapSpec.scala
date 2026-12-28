@@ -5,9 +5,11 @@ import java.util.concurrent.atomic.{AtomicBoolean, AtomicInteger}
 
 import org.goldenport.Consequence
 import org.goldenport.cncf.cli.CncfRuntime
+import org.goldenport.cncf.component.repository.ComponentRepository
 import org.goldenport.cncf.context.{ExecutionContext, ExecutionProfileMode}
 import org.goldenport.cncf.datastore.DataStore
 import org.goldenport.cncf.subsystem.{DefaultSubsystemFactory, Subsystem, SubsystemUserMode}
+import org.goldenport.cncf.testutil.RuntimeTestHomeFixture
 import org.goldenport.configuration.{ConfigurationOrigin, ConfigurationValue}
 import org.goldenport.configuration.source.ConfigurationSource
 import org.goldenport.record.Record
@@ -17,7 +19,8 @@ import org.scalatest.wordspec.AnyWordSpec
 
 /*
  * @since   Aug.  3, 2026
- * @version Aug. 11, 2026
+ *  version Aug. 11, 2026
+ * @version Dec. 1, 2026
  * @author  ASAMI, Tomoharu
  */
 final class CncfRuntimeSnapshotBootstrapSpec
@@ -484,14 +487,42 @@ final class CncfRuntimeSnapshotBootstrapSpec
         Files.writeString(archive, "")
 
         When("bootstrap enriches repository arguments without restarting Global resolution")
-        val bootstrap = CncfRuntime.bootstrapC(cwd, Array("command"), Map.empty, observation)
+        val args = RuntimeTestHomeFixture.arguments(cwd.resolve("home")) :+ "command"
+        val bootstrap = CncfRuntime.bootstrapC(cwd, args, Map.empty, observation)
 
-        Then("the Global policy projection occurs once, the repository retains the archive, and the residual command is unchanged")
+        Then("the Global policy projection occurs once, the repository retains the archive, and the caller's arguments are unchanged")
         bootstrap.isSuccess shouldBe true
         val value = bootstrap.getOrElse(fail("bootstrap is required"))
         globalpolicyresolutions.get shouldBe 1
+        value.repositoryBootstrapPolicy.componentDirs shouldBe empty
         value.repositoryBootstrapPolicy.componentFiles shouldBe Vector(archive.toString)
-        value.front.residualArgs.toVector shouldBe Vector("command")
+        value.repositories.activeRepositories.toOption.get should contain (
+          ComponentRepository.ComponentFileRepository.Specification(archive)
+        )
+        value.front.residualArgs.toVector shouldBe args.toVector
+      }
+
+      "when the selected test home declares a component directory" in {
+        Given("a candidate archive and an explicit component directory in the selected home")
+        val cwd = Files.createTempDirectory("cncf-runtime-configured-component-directory")
+        val home = cwd.resolve("home")
+        val config = home.resolve(".textus").resolve("config.conf")
+        val archive = cwd.resolve("target").resolve("sample.car")
+        val components = cwd.resolve("components")
+        Files.createDirectories(config.getParent)
+        Files.createDirectories(archive.getParent)
+        Files.createDirectories(components)
+        Files.writeString(config, s"""textus.component.dir = "$components"${System.lineSeparator()}""")
+        Files.writeString(archive, "")
+
+        When("bootstrap starts with an isolated home that has its own configuration")
+        val args = RuntimeTestHomeFixture.arguments(home) :+ "command"
+        val bootstrap = CncfRuntime.bootstrap(cwd, args, Map.empty)
+
+        Then("the declared component directory takes precedence over the discovered archive")
+        bootstrap.repositoryBootstrapPolicy.componentDirs shouldBe Vector(components.toString)
+        bootstrap.repositoryBootstrapPolicy.componentFiles shouldBe empty
+        bootstrap.front.residualArgs.toVector shouldBe args.toVector
       }
     }
 

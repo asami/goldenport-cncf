@@ -6,6 +6,7 @@ import org.goldenport.Consequence
 import org.goldenport.protocol.Protocol
 import org.goldenport.record.Record
 import org.goldenport.cncf.cli.{CncfRuntime, RunMode}
+import org.goldenport.cncf.config.RuntimeConfig
 import org.simplemodeling.model.datatype.{EntityCollectionId, EntityId}
 import org.goldenport.cncf.context.{ExecutionContext, GlobalRuntimeContext}
 import org.goldenport.cncf.subsystem.Subsystem
@@ -15,7 +16,7 @@ import org.goldenport.cncf.entity.runtime.{EntityMemoryPolicy, EntityRuntimePlan
 import org.goldenport.cncf.component.repository.ComponentRepositorySpace
 import org.goldenport.cncf.spi.{SpiContract, SpiProvider, SpiProviderComponent, SpiSelection}
 import org.goldenport.cncf.spi.ai.runner.{AiChatRequest, AiChatResponse, AiGenerateRequest, AiGenerateResponse, AiMessage, AiRecordRequest, AiRecordResponse, AiRunner as AiRunnerSpi, AiRunnerSocket}
-import org.goldenport.cncf.testutil.TestComponentFactory
+import org.goldenport.cncf.testutil.{RuntimeTestHomeFixture, TestComponentFactory}
 import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
@@ -27,7 +28,8 @@ import org.scalatest.wordspec.AnyWordSpec
  *  version May.  3, 2026
  *  version Aug. 19, 2026
  *  version Sep. 17, 2026
- * @version Oct. 22, 2026
+ *  version Oct. 22, 2026
+ * @version Dec. 1, 2026
  * @author  ASAMI, Tomoharu
  */
 final class ComponentFactoryRuntimePlanActivationSpec
@@ -200,18 +202,18 @@ final class ComponentFactoryRuntimePlanActivationSpec
       }
 
       When("the runtime builds a command subsystem and adds the extra components")
+      val descriptor = _controlled_test_descriptor_path
       val subsystem = CncfRuntime.buildSubsystem(
         extraComponents = extras,
         mode = Some(RunMode.Command),
-        args = Array(
-          s"--textus.test.descriptor=${_controlled_test_descriptor_path}",
-          "--no-default-components"
-        )
+        args = RuntimeTestHomeFixture.arguments(descriptor.getParent.resolve("home")) ++
+          Array(s"--textus.test.descriptor=$descriptor", "--no-default-components")
       )
       try {
         val socket = consumeropt.getOrElse(fail("missing runtime extra consumer"))
 
         Then("the runtime extra socket receives the provider SPI")
+        RuntimeConfig.getString(subsystem.configuration, RuntimeConfig.componentDirKey) shouldBe empty
         subsystem.components.toVector.map(_.name) should contain("org.goldenport.cncf.test.RuntimeExtraSpiConsumer")
         socket.isSpiInstalled shouldBe true
         given ExecutionContext = ExecutionContext.create()
@@ -228,7 +230,7 @@ final class ComponentFactoryRuntimePlanActivationSpec
   }
 
   private lazy val _controlled_test_descriptor_path: Path = {
-    val path = Files.createTempFile("cncf-component-factory-runtime-plan-", ".yaml")
+    val path = Files.createTempDirectory("cncf-component-factory-runtime-plan-").resolve("test.yaml")
     Files.writeString(
       path,
       """kind: test-descriptor
