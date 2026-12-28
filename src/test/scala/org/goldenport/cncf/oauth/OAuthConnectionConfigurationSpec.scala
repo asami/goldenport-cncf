@@ -19,7 +19,7 @@ import org.scalatest.wordspec.AnyWordSpec
 
 /*
  * @since   Oct. 21, 2026
- * @version Oct. 21, 2026
+ * @version Nov. 27, 2026
  */
 final class OAuthConnectionConfigurationSpec extends AnyWordSpec with Matchers with GivenWhenThen {
   import OAuthConnectionConfigurationSpec.*
@@ -147,6 +147,50 @@ final class OAuthConnectionConfigurationSpec extends AnyWordSpec with Matchers w
 
   "Trusted OAuth connection configuration" should {
     "closed schema and provider identity" which {
+      "bind the Gmail preset to a private mailbox and the sole read-only scope" in {
+        Given("a Gmail preset with a synthetic private mailbox and exactly its read-only scope")
+        _with_root { root =>
+          val mailbox = "synthetic-config-mailbox@example.invalid"
+          val scope = "https://www.googleapis.com/auth/gmail.readonly"
+          val document = _document(root, _component).mapObject(_.add("provider", Json.fromString("google-gmail"))
+            .add("gmailMailbox", Json.fromString(mailbox)).add("scopes", Json.arr(Json.fromString(scope))))
+          When("the trusted loader admits the preset and constructs its pure authorization request")
+          val configuration = _load(root, document).TAKE
+          val handoff = configuration._client.beginC("s" * 43, "v" * 43).TAKE
+          Then("preset provenance and exact scope remain available while private mailbox display and credential writes are absent")
+          configuration.providerKind shouldBe OAuthConnectionProviderKind.GoogleGmail
+          configuration.scopes shouldBe Vector(scope)
+          configuration.toString should not include mailbox
+          handoff.authorizationUri should not include mailbox
+          handoff.authorizationUri should include ("access_type=offline")
+          handoff.authorizationUri should include ("prompt=consent")
+          Files.exists(root.resolve("grant.json")) shouldBe false
+        }
+      }
+
+      "reject absent or malformed Gmail mailbox, widened scopes and mailbox fields on other providers" in {
+        Given("a closed Gmail configuration and invalid identity or scope substitutions")
+        _with_root { root =>
+          val mailbox = "synthetic-config-mailbox@example.invalid"
+          val scope = "https://www.googleapis.com/auth/gmail.readonly"
+          val base = _document(root, _component).mapObject(_.add("provider", Json.fromString("google-gmail"))
+            .add("gmailMailbox", Json.fromString(mailbox)).add("scopes", Json.arr(Json.fromString(scope))))
+          val invalid = Vector(base.mapObject(_.remove("gmailMailbox")),
+            base.mapObject(_.add("gmailMailbox", Json.Null)), base.mapObject(_.add("gmailMailbox", Json.fromString("other mailbox@example.invalid"))),
+            base.mapObject(_.add("scopes", Json.arr(Json.fromString(scope), Json.fromString("https://www.googleapis.com/auth/gmail.modify")))),
+            base.mapObject(_.add("scopes", Json.arr(Json.fromString("https://www.googleapis.com/auth/gmail.metadata")))),
+            _document(root, _component).mapObject(_.add("gmailMailbox", Json.fromString(mailbox))))
+          When("the trusted loader receives every rejected variant")
+          val outcomes = invalid.map(_load(root, _))
+          Then("each produces the fixed configuration refusal without exposing the mailbox or creating custody")
+          outcomes.foreach { outcome =>
+            _same_failure(outcome, _configuration_invalid)
+            _disclosures(_failure(outcome)).foreach(output => output should not include mailbox)
+          }
+          Files.exists(root.resolve("grant.json")) shouldBe false
+        }
+      }
+
       "loads Google preset configuration bound to the exact component and instance without creating a credential" in {
         Given("R2,R3,R4: a private operator configuration, an absent credential and an explicit component instance")
         _with_root { root =>

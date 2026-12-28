@@ -11,9 +11,9 @@ is [OAuthConnectionNativeSpec](../../src/test/scala/org/goldenport/cncf/oauth/OA
 ## R1: Closed intent and effect boundary
 
 `OAuthConnectionRequest[A]` is a sealed `private[cncf]` intent with a connection
-ID and a framework-private typed execution method. Its companion owns all five
-final non-Product implementations: status, begin, complete, forget and private
-Drive authorization. Factory construction only holds data. It does not load a
+ID and a framework-private typed execution method. Its companion owns the closed
+final non-Product implementations: status, begin, complete, forget, private
+Drive authorization and typed Gmail read. Factory construction only holds data. It does not load a
 runtime or store, draw entropy, read a clock or request HTTP. Completion holds
 its state, browser proof, optional code and optional error privately; its display
 is always redacted. There is no arbitrary function, generic parameter map,
@@ -152,7 +152,43 @@ execution service is added to enable testing or hosting.
 | Group | Given | When | Then |
 | --- | --- | --- | --- |
 | N1 | Actual Factory declaration, prepared owner metadata and private files | Normal creation and installation | Disabled absence or one exact runtime; unsafe/malformed/undeclared input refuses installation; opaque projections |
-| N2 | Closed typed requests and passive mixed operations | Factory/Free construction and planning, including generated IDs and mixtures | No flow/store/HTTP effects; all five External; repeated occurrence order and ordinals retained |
+| N2 | Closed typed requests and passive mixed operations | Factory/Free construction and planning, including generated IDs and mixtures | No flow/store/HTTP effects; all closed intents External; repeated occurrence order and ordinals retained |
 | N3 | Actual component scope, owner provenance and browser flow | Canonical native management, callback, refusal and enclosing lifecycle | Exact selection and owner admission, narrow anonymous completion, one outer lifecycle, no rollback claim |
 | N4 | Persisted cached/expired grants and controlled native peers | Existing public FileStore stat/read | Exact octets, cached header, saved rotation before GET; provider/permission/refresh/save refusal stops GET |
 | N5 | Enabled CallTree and synthetic private markers | Native success or original transport failure | Useful labels and structured Conclusions without secret disclosure; URI remains deliberate handoff |
+
+
+## R7: Managed Gmail read consumption
+
+[Google Gmail read](google-gmail-read.md) adds one closed native request carrying
+one of three fixed typed reads. The public API constructs only inert programs.
+It reuses `OAuthConnectionExecute` and the existing External planning case,
+component selection, exact connection selection and enclosing UnitOfWork.
+It has no service-account branch and cannot select a Generic or Drive provider.
+
+After exact component, instance and provider-authenticated owner admission, the
+runtime requires the Gmail preset, private mailbox and exact readonly configured
+scope. It admits both the fixed profile and data GET using
+`HttpExecutionAdmission.resolveC`. Under the connection gate it reserves the
+existing credential across refresh, profile and content. Concurrent management
+or consumption sees the existing busy refusal. No state monitor spans HTTP.
+An expired refreshable grant uses the same caller UnitOfWork, saves rotation
+before profile/content and retains existing uncertainty handling on refresh or
+save failure. The reservation is released on every outcome.
+
+Initial Gmail token responses must explicitly return the configured readonly
+scope. Refresh omission retains the previously proven grant; explicitly returned
+scope cannot broaden it. Both cached and refreshed grants must equal the exact
+readonly singleton before profile or data GET. Every content path first reads
+`users/me/profile?fields=emailAddress` with the same credential and compares the
+whole private mailbox case-insensitively. Missing, malformed or mismatched
+identity fails before content. There is no token introspection or alias proof.
+
+Bearer headers are built only inside private execution and passed directly to
+the admitted driver. They never enter a public Free HTTP operation or result.
+Only bounded JSON object content is returned in a non-Product redacted Response.
+Profile bodies, response headers and provider exceptions are never projected.
+Gmail direct transport failures use fixed structured errors without raw causes.
+Existing Drive, Generic, service-account and outer commit/abort semantics remain
+in force. Synthetic coverage does not establish a live account grant or durable
+EAI-to-TKL Material delivery.

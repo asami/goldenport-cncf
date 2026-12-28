@@ -276,7 +276,12 @@ list of exact collection identities. For the Heritage registration collection,
 use `entity:textus.knowledge_lake.MaterialPackageRegistration`; a canonical
 `EntityCollectionId.print` is also accepted. Component datastore prefixes and
 the `cncf.datastore` fallback follow the ordinary SQL configuration lookup.
-Only unmapped entity collections are supported.
+For standard row-mapped collections, CNCF keeps the managed reference
+separate from the declared mapping and the generated Entity. The provider's
+admitted reference stays with the same row through decode and is projected into
+the internal authorization Record for store-backed reads and searches. An
+application mapping cannot declare the managed reference as a field or physical
+passthrough. The setting is opt-in for each exact collection.
 
 The SQLite column has declared type `CNCF_ENTITY_OWNER_REFERENCE_V1_TEXT`. It
 contains the exact entity ID, selected authentication binding, provider,

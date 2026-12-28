@@ -112,29 +112,47 @@ trait EntityPersistent[E] extends RecordCodex[E]
 }
 
 object EntityPersistent {
+  private[cncf] def _mapped_owner_enabled[E](persistent: EntityPersistent[E], collection: EntityCollectionId)
+      (using ExecutionContext): Boolean =
+    persistent.storeRowMapping.nonEmpty && EntityOwnerReference.enabled(collection)
+
+  private[cncf] def _authorization_record_from_provider[E](
+    persistent: EntityPersistent[E], entity: E, row: Record
+  )(using ExecutionContext): Record = {
+    val id = persistent.id(entity)
+    if (_mapped_owner_enabled(persistent, id.collection)) {
+      val base = persistent.authorizationRecord(entity, EntityOwnerReference.withoutField(row))
+      EntityOwnerReference.mappedAuthorizationRecord(base, row, id)
+    } else persistent.authorizationRecord(entity, row)
+  }
+
   private[cncf] def _validate_provider_mapping[E](persistent: EntityPersistent[E], collection: EntityCollectionId)
       (using ctx: ExecutionContext): Consequence[Unit] =
-    if (persistent.storeRowMapping.nonEmpty && EntityOwnerReference.enabled(collection))
-      Consequence.configurationInvalid("Exact owner references require an unmapped entity collection")
-    else EntityStorePersistenceStage._validate_provider(collection, persistent.storeRowMapping)
+    EntityStorePersistenceStage._validate_provider(collection, persistent.storeRowMapping)
 
   private[cncf] def _admit_provider_record[E](persistent: EntityPersistent[E], collection: EntityCollectionId,
     record: Record)(using ctx: ExecutionContext): Consequence[Record] =
     _validate_provider_mapping(persistent, collection)
       .flatMap(_ => EntityStorePersistenceStage._provider_row(collection, persistent.storeRowMapping, record))
-      .flatMap(_admit_store_record(persistent, collection, _))
+      .flatMap { row =>
+        if (_mapped_owner_enabled(persistent, collection))
+          _admit_store_record(persistent, collection, EntityOwnerReference.withoutField(row))
+            .map(EntityOwnerReference.retainMappedRead(_, row))
+        else _admit_store_record(persistent, collection, row)
+      }
 
   private[cncf] def _decode_provider_record[E](persistent: EntityPersistent[E], collection: EntityCollectionId,
     record: Record)(using ctx: ExecutionContext): Consequence[E] =
-    _validate_provider_mapping(persistent, collection)
+    if (_mapped_owner_enabled(persistent, collection))
+      _admit_provider_record(persistent, collection, record)
+        .flatMap(_decode_admitted_store_record(persistent, collection, _))
+    else _validate_provider_mapping(persistent, collection)
       .flatMap(_ => EntityStorePersistenceStage._provider_row(collection, persistent.storeRowMapping, record))
       .flatMap(_decode_store_record(persistent, collection, _))
 
   private[cncf] def _to_provider_record[E](persistent: EntityPersistent[E], collection: EntityCollectionId,
     entity: E)(using ctx: ExecutionContext): Consequence[Record] =
-    (if (persistent.storeRowMapping.nonEmpty && EntityOwnerReference.enabled(collection))
-      Consequence.configurationInvalid[Unit]("Exact owner references require an unmapped entity collection")
-    else EntityStorePersistenceStage._validate_provider(collection, persistent.storeRowMapping))
+    _validate_provider_mapping(persistent, collection)
       .flatMap(_ => _to_store_record(persistent, collection, entity))
 
   private[cncf] def _to_store_record[E](persistent: EntityPersistent[E], collection: EntityCollectionId,
@@ -176,18 +194,23 @@ object EntityPersistent {
     persistent: EntityPersistent[E],
     collectionid: EntityCollectionId,
     record: Record
-  ): Consequence[E] =
+  ): Consequence[E] = {
+    val managed = persistent.storeRowMapping.nonEmpty && EntityOwnerReference.isMappedRead(record)
     (persistent.storeRowMapping match {
       case None => persistent.decodeAdmittedStoreRecord(record)
+      case _ if managed =>
+        persistent.decodeAdmittedStoreRecordC(collectionid, EntityOwnerReference.withoutField(record))
       case _ => persistent.decodeAdmittedStoreRecordC(collectionid, record)
     }).flatMap { entity =>
         val actual = persistent.id(entity).collection
         if (actual != collectionid)
           _collection_mismatch(actual, collectionid)
-        else if (!EntityOwnerReference.consistent(record, persistent.toStoreRecord(entity), persistent.id(entity)))
+        else if (!(if (managed) EntityOwnerReference.mappedReadConsistent(record, persistent.id(entity))
+            else EntityOwnerReference.consistent(record, persistent.toStoreRecord(entity), persistent.id(entity))))
           Consequence.configurationInvalid("Entity codec did not preserve the admitted owner reference")
         else Consequence.success(entity)
       }
+  }
 
   private[cncf] def _require_exact_collection[E](
     entity: E,
@@ -274,9 +297,7 @@ trait EntityPersistentCreate[E] extends RecordEncoder[E]
 object EntityPersistentCreate {
   private[cncf] def _to_provider_record[E](persistent: EntityPersistentCreate[E], collection: EntityCollectionId,
     entity: E)(using ctx: ExecutionContext): Consequence[Record] =
-    (if (persistent.storeRowMapping.nonEmpty && EntityOwnerReference.enabled(collection))
-      Consequence.configurationInvalid[Unit]("Exact owner references require an unmapped entity collection")
-    else EntityStorePersistenceStage._validate_provider(collection, persistent.storeRowMapping))
+    EntityStorePersistenceStage._validate_provider(collection, persistent.storeRowMapping)
       .flatMap(_ => _to_store_record(persistent, collection, entity))
 
   private[cncf] def _to_store_record[E](persistent: EntityPersistentCreate[E], collection: EntityCollectionId,

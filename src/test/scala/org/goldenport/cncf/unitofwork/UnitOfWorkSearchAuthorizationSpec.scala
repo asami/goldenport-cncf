@@ -5,14 +5,16 @@ import scala.collection.mutable.ListBuffer
 import org.goldenport.Consequence
 import org.goldenport.cncf.context.{Capability, CorrelationId, DataStoreContext, EntityStoreContext, ExecutionContext, ObservabilityContext, Principal, PrincipalId, RuntimeContext, ScopeContext, ScopeKind, SecurityContext, SecurityLevel, TraceId}
 import org.goldenport.cncf.datastore.{DataStore, DataStoreSpace}
+import org.goldenport.cncf.datastore.sql.SqlDataStore
 import org.goldenport.cncf.directive.{Query, SearchResult}
-import org.goldenport.cncf.entity.{EntityPersistent, EntityQuery, EntityStore, EntityStoreSpace}
+import org.goldenport.cncf.entity.{EntityOwnerReference, EntityPersistent, EntityPersistentCreate, EntityQuery, EntitySearchScope, EntityStore, EntityStoreField, EntityStoreFieldBinding, EntityStoreRowMapping, EntityStoreSpace, EntityVisibilityScope, SimpleEntityStorageShapePolicy}
 import org.goldenport.cncf.http.FakeHttpDriver
 import org.goldenport.cncf.testutil.EntityRevisionFixture
 import org.goldenport.cncf.log.{LogBackend, LogBackendHolder}
-import org.goldenport.cncf.security.{EntityAbacCondition, EntityAccessMode, EntityAccessRelation, OperationAccessPolicy}
+import org.goldenport.cncf.security.{AuthenticationProviderIdentity, EntityAbacCondition, EntityAccessMode, EntityAccessRelation, OperationAccessPolicy, SecurityAuthenticationProvenance}
 import org.goldenport.datatype.PathName
 import org.goldenport.record.Record
+import org.goldenport.schema.{ValueDomain, XString}
 import org.simplemodeling.model.datatype.{EntityCollectionId, EntityId}
 import org.simplemodeling.model.directive.Condition
 import org.simplemodeling.model.value.SecurityAttributes
@@ -34,6 +36,116 @@ final class UnitOfWorkSearchAuthorizationSpec
   private val _cid = EntityCollectionId("test", "auth", "person")
 
   "Exact owner entity store" should {
+    "authorize a mapped SQLite row using its own provider-issued owner after reopen" in {
+      Given("an opted-in SQLite collection and a generated-style mapping which cannot carry framework owner metadata")
+      val cid = EntityCollectionId("test", "owner", "mapped_owner_fixture")
+      val id = org.goldenport.cncf.EntityIdFixtureBridge.fromParts("test", "owner", cid, entropy = "mapped")
+      val collection = DataStore.CollectionId.EntityStore(cid)
+      val entry = DataStore.EntryId(id)
+      val db = java.nio.file.Files.createTempFile("cncf-mapped-owner", ".db")
+      val binding = AuthenticationProviderIdentity("binding", "provider", "component")
+      val config = SqlDataStore.Config(exactOwnerCollections = Set(cid.print))
+      val store = EntityStore.standard()
+      val space = new EntityStoreSpace().addEntityStore(store)
+      val managed = SimpleEntityStorageShapePolicy.managementLogicalFields ++
+        SimpleEntityStorageShapePolicy.securityIdentityLogicalFields ++ Vector("id", "name", "permission")
+      val mapping = EntityStoreRowMapping(
+        Vector(EntityStoreField("title", "mapped_title", ValueDomain(XString), EntityStoreFieldBinding.string)),
+        managed.flatMap(name => Vector(name, SimpleEntityStorageShapePolicy.targetName(name))).toSet)
+      val persistent = new EntityPersistent[OwnerRow] {
+        override def storeRowMapping: Option[EntityStoreRowMapping] = Some(mapping)
+        def id(e: OwnerRow): EntityId = org.simplemodeling.model.datatype.EntityId.parse(e.record.getString("id").get).TAKE
+        def toRecord(e: OwnerRow): Record = e.record
+        def fromRecord(record: Record): Consequence[OwnerRow] =
+          if (record.fields.exists(field => EntityOwnerReference.isField(field.key)))
+            Consequence.configurationInvalid("Owner metadata reached the application decoder")
+          else Consequence.success(OwnerRow(EntityPersistent.withoutSecurityAttributes(record)))
+      }
+      val create = EntityPersistentCreate.fromPersistent(persistent)
+      val entity = OwnerRow(Record.dataAuto("id" -> id.print, "title" -> "visible to its owner"))
+      val search = EntityQuery[OwnerRow](cid, Query.plan(Record.empty, includeTotal = true),
+        EntitySearchScope.Store, Some(EntityVisibilityScope.Admin))
+      val authorization = UnitOfWorkAuthorization(resourceFamily = "domain", resourceType = Some(cid.name),
+        accessKind = "search/list")
+      def _context_(data: DataStoreSpace, principal: String, provider: Option[AuthenticationProviderIdentity]): ExecutionContext = {
+        val base = _execution_context(data, space, principal,
+          principalattributes = if (provider.nonEmpty) Map("authenticated" -> "true") else Map("anonymous" -> "true"))
+        val security = base.security.copy(subjectKind = if (provider.nonEmpty)
+          org.goldenport.cncf.context.SubjectKind.User else org.goldenport.cncf.context.SubjectKind.Anonymous)
+        provider.foreach { identity =>
+          SecurityAuthenticationProvenance.providerAuthenticated(security)
+          SecurityAuthenticationProvenance.withProviderIdentity(security, identity)
+        }
+        ExecutionContext.withSecurityContext(base, security)
+      }
+      def _search_(context: ExecutionContext): SearchResult[OwnerRow] =
+        new UnitOfWorkInterpreter(new UnitOfWork(context)).execute(
+          UnitOfWorkOp.EntityStoreSearchDirect(search, persistent, Some(authorization)))
+      val first = SqlDataStore.sqlite(db.toString, config = config)
+      try {
+        val data = new DataStoreSpace().addDataStore(first)
+        given ExecutionContext = _context_(data, "123", Some(binding))
+        When("the normal store writes the entity and the SQLite connection is closed")
+        store.create(entity)(using create, summon[ExecutionContext]).isSuccess shouldBe true
+        val row = first.load(collection, entry).toOption.flatten.get
+        row.getAny(EntityOwnerReference.field) shouldBe Some(EntityOwnerReference.V1(id.print, binding, "123"))
+        val updated = OwnerRow(entity.record.upsertSingle("title", "visible to its owner after update"))
+        val update = UnitOfWorkOp.EntityStoreSaveManaged(updated, persistent,
+          Some(authorization.copy(accessKind = "update", targetId = Some(id), collectionName = Some(cid.name))))
+        new UnitOfWorkInterpreter(new UnitOfWork(summon[ExecutionContext])).interpret(update).isSuccess shouldBe true
+        first.load(collection, entry).toOption.flatten.get.getAny(EntityOwnerReference.field) shouldBe
+          row.getAny(EntityOwnerReference.field)
+        val otherbinding = _context_(data, "123", Some(binding.copy(bindingName = "other")))
+        val forbidden = update.copy(entity = OwnerRow(entity.record.upsertSingle("title", "forbidden overwrite")))
+        new UnitOfWorkInterpreter(new UnitOfWork(otherbinding)).interpret(forbidden) match {
+          case Consequence.Failure(conclusion) => conclusion.status.webCode.code shouldBe 403
+          case Consequence.Success(_) => fail("A different provider binding overwrote the mapped row")
+        }
+        first.update(collection, entry, Record.dataAuto("cncfOwnerReferenceV1" -> "unadmitted")).isSuccess shouldBe false
+      } finally first.closeC()
+      val reopened = SqlDataStore.sqlite(db.toString, config = config)
+      try {
+        val data = new DataStoreSpace().addDataStore(reopened)
+        val owner = _context_(data, "123", Some(binding))
+        Then("only the exact authenticated provider owner can read the mapped data, with no metadata in the entity")
+        val visible = _search_(owner)
+        visible.totalCount shouldBe Some(1)
+        visible.data.map(_.record.getString("title")) shouldBe Vector(Some("visible to its owner after update"))
+        visible.data.flatMap(_.record.fields.map(_.key)).exists(EntityOwnerReference.isField) shouldBe false
+        OperationAccessPolicy.filterVisibleSearchResult(authorization, visible, persistent)(using owner)
+          .toOption.get.data shouldBe empty
+        val denied = Vector(
+          _context_(data, "other", Some(binding)),
+          _context_(data, "id_123", Some(binding)),
+          _context_(data, "123", Some(binding.copy(bindingName = "other"))),
+          _context_(data, "123", Some(binding.copy(providerName = "other"))),
+          _context_(data, "123", Some(binding.copy(componentName = "other"))),
+          _context_(data, "123", None))
+        denied.foreach(context => _search_(context).data shouldBe empty)
+        val load = UnitOfWorkOp.EntityStoreLoad(id, persistent,
+          Some(authorization.copy(accessKind = "read", targetId = Some(id), collectionName = Some(cid.name))),
+          Some(EntityVisibilityScope.Owner))
+        new UnitOfWorkInterpreter(new UnitOfWork(owner)).execute(load).map(persistent.id) shouldBe Some(id)
+        denied.foreach { context =>
+          new UnitOfWorkInterpreter(new UnitOfWork(context)).interpret(load) match {
+            case Consequence.Success(None) => succeed
+            case Consequence.Failure(conclusion) =>
+              Set(401, 403).contains(conclusion.status.webCode.code) shouldBe true
+            case Consequence.Success(Some(_)) => fail("Non-owner load returned the stored entity")
+          }
+        }
+        When("the exact owner is cleared, leaving only the ambiguous historical scalar")
+        given ExecutionContext = owner
+        reopened.update(collection, entry,
+          Record.dataAuto(EntityOwnerReference.field -> org.simplemodeling.model.directive.Update.SetNull)).isSuccess shouldBe true
+        Then("the historical scalar establishes no owner authority")
+        _search_(owner).data shouldBe empty
+      } finally {
+        reopened.closeC()
+        java.nio.file.Files.deleteIfExists(db)
+      }
+    }
+
     "create, update, reopen and filter the exact provider subject" in {
       import org.goldenport.cncf.datastore.sql.SqlDataStore
       import org.goldenport.cncf.entity.{EntityPersistentCreate, EntitySearchScope, EntityVisibilityScope}

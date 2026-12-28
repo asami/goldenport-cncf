@@ -553,7 +553,10 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
         "uow:entityspace:load",
         _entity_calltree_attributes(op.id, "entity-space", realio = !_working_set_enabled)
       ) {
-        _authorize(op.authorization, Some(() => _load_record(op.id))).flatMap { _ =>
+        if (EntityPersistent._mapped_owner_enabled(op.tc, op.id.collection))
+          _entity_store_space._load_with_mapped_owner(op,
+            row => _authorize(op.authorization, Some(() => Consequence.success(row))))
+        else _authorize(op.authorization, Some(() => _load_record(op.id))).flatMap { _ =>
           val loaded =
             if (
               _working_set_enabled &&
@@ -588,11 +591,16 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
         "uow:entitystore:load-snapshot",
         _entity_calltree_attributes(id, "entity-store", realio = true)
       ) {
-        _authorize(m.authorization, Some(() => _load_record(id))).flatMap { _ =>
-          _entity_store_space.loadSnapshot(id, m.tc).map { result =>
-            result.foreach(snapshot => _entity_space_put(snapshot.entity, m.tc))
-            result
+        val loaded =
+          if (EntityPersistent._mapped_owner_enabled(m.tc, id.collection))
+            _entity_store_space._load_snapshot(id, m.tc,
+              Some(row => _authorize(m.authorization, Some(() => Consequence.success(row)))))
+          else _authorize(m.authorization, Some(() => _load_record(id))).flatMap { _ =>
+            _entity_store_space.loadSnapshot(id, m.tc)
           }
+        loaded.map { result =>
+          result.foreach(snapshot => _entity_space_put(snapshot.entity, m.tc))
+          result
         }
       }
 
@@ -602,13 +610,16 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
         "uow:entitystore:load-detached",
         _entity_calltree_attributes(id, "entity-store", realio = true)
       ) {
-        _authorize(m.authorization, Some(() => _load_record(id))).flatMap { _ =>
-          _entity_store_space.loadDetached(id, m.tc).map { result =>
-            result.foreach(carrier =>
-              _entity_space_put(carrier.entity, m.tc)
-            )
-            result
+        val loaded =
+          if (EntityPersistent._mapped_owner_enabled(m.tc, id.collection))
+            _entity_store_space._load_detached(id, m.tc,
+              Some(row => _authorize(m.authorization, Some(() => Consequence.success(row)))))
+          else _authorize(m.authorization, Some(() => _load_record(id))).flatMap { _ =>
+            _entity_store_space.loadDetached(id, m.tc)
           }
+        loaded.map { result =>
+          result.foreach(carrier => _entity_space_put(carrier.entity, m.tc))
+          result
         }
       }
 
@@ -622,7 +633,7 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
           _load_record(id).map { existing =>
             Some(
               existing
-                .map(record => m.tc.authorizationRecord(m.entity, record))
+                .map(record => EntityPersistent._authorization_record_from_provider(m.tc, m.entity, record))
                 .getOrElse(m.tc.authorizationRecord(m.entity))
             )
           }
@@ -634,7 +645,7 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
                 Consequence.success(
                   Some(
                     current
-                      .map(record => m.tc.authorizationRecord(m.entity, record))
+                      .map(record => EntityPersistent._authorization_record_from_provider(m.tc, m.entity, record))
                       .getOrElse(m.tc.authorizationRecord(m.entity))
                   )
                 )
@@ -682,7 +693,7 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
           _load_record(id).map { existing =>
             Some(
               existing
-                .map(record => m.tc.authorizationRecord(m.entity, record))
+                .map(record => EntityPersistent._authorization_record_from_provider(m.tc, m.entity, record))
                 .getOrElse(m.tc.authorizationRecord(m.entity))
             )
           }
@@ -694,7 +705,7 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
                 Consequence.success(
                   Some(
                     current
-                      .map(record => m.tc.authorizationRecord(m.entity, record))
+                      .map(record => EntityPersistent._authorization_record_from_provider(m.tc, m.entity, record))
                       .getOrElse(m.tc.authorizationRecord(m.entity))
                   )
                 )
@@ -776,7 +787,7 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
           _load_record(id).map { existing =>
             Some(
               existing
-                .map(record => m.tc.authorizationRecord(m.entity, record))
+                .map(record => EntityPersistent._authorization_record_from_provider(m.tc, m.entity, record))
                 .getOrElse(m.tc.authorizationRecord(m.entity))
             )
           }
@@ -788,7 +799,7 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
                 Consequence.success(
                   Some(
                     current
-                      .map(record => m.tc.authorizationRecord(m.entity, record))
+                      .map(record => EntityPersistent._authorization_record_from_provider(m.tc, m.entity, record))
                       .getOrElse(m.tc.authorizationRecord(m.entity))
                   )
                 )
@@ -883,7 +894,7 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
             Consequence.success(
               Some(
                 current
-                  .map(record => m.tc.authorizationRecord(m.entity, record))
+                  .map(record => EntityPersistent._authorization_record_from_provider(m.tc, m.entity, record))
                   .getOrElse(m.tc.authorizationRecord(m.entity))
               )
             )
@@ -922,7 +933,7 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
               Some(
                 current
                   .map(record =>
-                    m.tc.authorizationRecord(m.entity, record)
+                    EntityPersistent._authorization_record_from_provider(m.tc, m.entity, record)
                   )
                   .getOrElse(m.tc.authorizationRecord(m.entity))
               )
@@ -1288,7 +1299,7 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
           if (_working_set_enabled)
             _entity_space_search(op)
           else
-            _entity_store_space.search(op).flatMap(_filter_search_result(op, _))
+            _entity_store_space._search_authorized(op)
         }
       }
 
@@ -1300,9 +1311,7 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
         _entity_search_calltree_attributes(op.query, "entity-store", realio = true)
       ) {
         _authorize(op.authorization).flatMap { _ =>
-          _entity_store_space.search(op).flatMap(
-            _filter_search_result(op, _)
-          )
+          _entity_store_space._search_authorized(op)
         }
       }
 
@@ -1958,7 +1967,7 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
           op.query.scope == EntitySearchScope.WorkingSet && !collection.hasEffectiveWorkingSetPolicy
         ) {
           _emit_entity_search_fallback(op.query.collection.name)
-          return _entity_store_space.search(op).flatMap(_filter_search_result(op, _))
+          return _entity_store_space._search_authorized(op)
         }
         if (collection.shouldFallbackToStoreForWorkingSet(op.query)) {
           _emit_entity_search_fallback(op.query.collection.name)
@@ -1967,7 +1976,7 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
               op.query.collection.name,
               collection.workingSetStatus.state.label
             )
-          return _entity_store_space.search(op).flatMap(_filter_search_result(op, _))
+          return _entity_store_space._search_authorized(op)
         }
         collection.search(op.query).flatMap { result =>
           if (
@@ -1976,15 +1985,13 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
           )
             _filter_search_result(op, result)
           else
-            _entity_store_space.search(op).flatMap { loaded =>
-              _filter_search_result(op, loaded).map { visible =>
-                visible.data.foreach(_entity_space_put_loaded(collection, _))
-                visible
-              }
+            _entity_store_space._search_authorized(op).map { visible =>
+              visible.data.foreach(_entity_space_put_loaded(collection, _))
+              visible
             }
         }
       case None =>
-        _entity_store_space.search(op).flatMap(_filter_search_result(op, _))
+        _entity_store_space._search_authorized(op)
     }
   }
 
@@ -2360,14 +2367,14 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
     id: EntityId, entity: T, persistent: EntityPersistent[T], authorization: Option[UnitOfWorkAuthorization]
   ): Consequence[Unit] = {
     val loadrecord = () => _load_record(id).map { existing =>
-      Some(existing.map(record => persistent.authorizationRecord(entity, record))
+      Some(existing.map(record => EntityPersistent._authorization_record_from_provider(persistent, entity, record))
         .getOrElse(persistent.authorizationRecord(entity)))
     }
     if (_transition_validation_hook ne TransitionValidationHook.noop)
       for {
         current <- _load_record(id)
         currentloadrecord = () => Consequence.success(Some(
-          current.map(record => persistent.authorizationRecord(entity, record))
+          current.map(record => EntityPersistent._authorization_record_from_provider(persistent, entity, record))
             .getOrElse(persistent.authorizationRecord(entity))))
         _ <- _authorize(authorization, Some(currentloadrecord))
         _ <- current match {

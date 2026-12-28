@@ -60,9 +60,7 @@ private[entity] trait StandardEntityRecordPart extends EntityStore { self: Stand
     id: EntityId,
     options: EntityCreateOptions
   )(using tc: EntityPersistentCreate[T], ctx: ExecutionContext): Record =
-    if (tc.storeRowMapping.nonEmpty && EntityOwnerReference.enabled(id.collection))
-      Consequence.configurationInvalid[Record]("Exact owner references require an unmapped entity collection").RAISE
-    else ctx.runtime.entityCreateDefaultsPolicy.complementCreateRecord(
+    ctx.runtime.entityCreateDefaultsPolicy.complementCreateRecord(
       record = EntityOwnerReference.withoutField(record),
       id = id,
       options = options

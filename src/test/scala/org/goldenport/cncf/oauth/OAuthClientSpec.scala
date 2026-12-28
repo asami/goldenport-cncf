@@ -26,7 +26,7 @@ import org.scalatest.wordspec.AnyWordSpec
 
 /*
  * @since   Oct. 21, 2026
- * @version Oct. 21, 2026
+ * @version Nov. 27, 2026
  */
 final class OAuthClientSpec extends AnyWordSpec with Matchers with GivenWhenThen {
   import OAuthClientSpec.*
@@ -268,6 +268,35 @@ final class OAuthClientSpec extends AnyWordSpec with Matchers with GivenWhenThen
     }
 
     "strict provider responses" which {
+      "require an explicit initial Gmail read grant and preserve its known scopes on refresh omission" in {
+        Given("the Gmail preset requesting exactly the read-only scope and provider scope variants")
+        val scope = "https://www.googleapis.com/auth/gmail.readonly"
+        val client = _client(provider = OAuthProvider._google_gmail, scopes = Vector(scope))
+        val request = client.beginC(_state, _verifier).TAKE
+        val rejected = Vector(None, Some("https://www.googleapis.com/auth/gmail.modify"), Some(scope + " " + scope),
+          Some(scope + " https://www.googleapis.com/auth/drive.file"))
+        When("initial exchanges receive missing or invalid explicit scope and a valid grant later refreshes without scope")
+        val failures = rejected.map { value =>
+          val fixture = new Harness(_ => _json_response(_token_json(scope = value)))
+          val outcome = fixture.evaluate(client.complete(request, _state, _code, _observed))
+          (outcome, fixture)
+        }
+        val accepted = new Harness(_ => _json_response(_token_json(scope = Some(scope))))
+        val initial = accepted.evaluate(client.complete(request, _state, _code, _observed)).TAKE
+        val refreshing = new Harness(_ => _json_response(_token_json(refresh = None)))
+        val refreshed = refreshing.evaluate(client.refresh(initial, _observed.plusSeconds(1))).TAKE
+        Then("invalid initial responses fail once while refresh omission retains the explicitly known read-only grant")
+        failures.foreach { case (outcome, fixture) =>
+          _same_failure(outcome, Consequence.resourceInvalid("OAuth authorization response is invalid"))
+          fixture.requests.size shouldBe 1
+        }
+        initial.grantedScopes shouldBe Vector(scope)
+        refreshed.grantedScopes shouldBe Vector(scope)
+        refreshing.requests.size shouldBe 1
+        _decode(refreshing.requests.head.text.get)("grant_type") shouldBe "refresh_token"
+        _query(request)("scope") shouldBe scope
+      }
+
       "accepts case-insensitive Bearer and integral JSON numbers while ignoring unrelated extension keys" in {
         Given("a successful JSON token with integral numeric expiry and unrelated provider extensions")
         val response = _token_json().deepMerge(Json.obj("token_type" -> Json.fromString("bEaReR"),

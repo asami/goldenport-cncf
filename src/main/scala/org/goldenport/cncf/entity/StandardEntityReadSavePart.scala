@@ -100,15 +100,36 @@ private[entity] trait StandardEntityReadSavePart extends EntityStore { self: Sta
       )
     )
 
+  private[entity] def _load_with_mapped_owner[T](
+    id: EntityId,
+    scope: Option[EntityVisibilityScope],
+    authorize: Option[Record] => Consequence[Unit]
+  )(using tc: EntityPersistent[T], ctx: ExecutionContext): Consequence[Option[T]] =
+    for {
+      hydrated <- _load_authorized_row(id, scope, authorize)
+      entity <- hydrated.traverse(_decode_entity(id.collection, _, tc))
+      result <- entity match {
+        case Some(value) if tc.id(value) != id =>
+          Consequence.configurationInvalid("Mapped owner load did not preserve the requested entity identity")
+        case _ => Consequence.success(entity)
+      }
+    } yield result
+
   def loadSnapshot[T](
     id: EntityId
+  )(using tc: EntityPersistent[T], ctx: ExecutionContext): Consequence[Option[EntitySnapshot[T]]] =
+    _load_snapshot(id, None)
+
+  private[entity] def _load_snapshot[T](
+    id: EntityId,
+    authorize: Option[Option[Record] => Consequence[Unit]]
   )(using tc: EntityPersistent[T], ctx: ExecutionContext): Consequence[Option[EntitySnapshot[T]]] =
     for {
       binding <- _required_revision_binding(
         id.collection,
         EntityRevisionRepresentation.Embedded
       )
-      record <- _load_record(id)
+      record <- authorize.fold(_load_record(id))(_load_authorized_row(id, None, _))
       snapshot <- record.traverse(
         EntityPersistent._admit_provider_record(tc, id.collection, _).flatMap { admitted =>
           binding.snapshot(admitted)(
@@ -120,6 +141,12 @@ private[entity] trait StandardEntityReadSavePart extends EntityStore { self: Sta
 
   override def loadDetached[T](
     id: EntityId
+  )(using tc: EntityPersistent[T], ctx: ExecutionContext): Consequence[Option[EntityRevisionCarrier[T]]] =
+    _load_detached(id, None)
+
+  private[entity] def _load_detached[T](
+    id: EntityId,
+    authorize: Option[Option[Record] => Consequence[Unit]]
   )(using
     tc: EntityPersistent[T],
     ctx: ExecutionContext
@@ -129,7 +156,7 @@ private[entity] trait StandardEntityReadSavePart extends EntityStore { self: Sta
         id.collection,
         EntityRevisionRepresentation.Detached
       )
-      record <- _load_record(id)
+      record <- authorize.fold(_load_record(id))(_load_authorized_row(id, None, _))
       carrier <- record.traverse(
         EntityPersistent._admit_provider_record(tc, id.collection, _).flatMap { admitted =>
           binding.detachedCarrier(admitted)(
@@ -140,6 +167,23 @@ private[entity] trait StandardEntityReadSavePart extends EntityStore { self: Sta
     } yield carrier
 
   private def _load_record(
+    id: EntityId
+  )(using ctx: ExecutionContext): Consequence[Option[Record]] =
+    _load_visible_row(id).flatMap(_.traverse(ContentBodyStoragePolicy.hydrate(id, _)))
+
+  private def _load_authorized_row(
+    id: EntityId,
+    scope: Option[EntityVisibilityScope],
+    authorize: Option[Record] => Consequence[Unit]
+  )(using ctx: ExecutionContext): Consequence[Option[Record]] =
+    for {
+      row <- _load_visible_row(id)
+      _ <- authorize(row)
+      visible = row.filter(EntityAccessScopePolicy.visibilityRecordVisible(id.collection, _, scope))
+      hydrated <- visible.traverse(ContentBodyStoragePolicy.hydrate(id, _))
+    } yield hydrated
+
+  private def _load_visible_row(
     id: EntityId
   )(using ctx: ExecutionContext): Consequence[Option[Record]] =
     for {
@@ -163,8 +207,7 @@ private[entity] trait StandardEntityReadSavePart extends EntityStore { self: Sta
           "visible-count" -> visible.size
         )
       )
-      hydrated <- visible.traverse(ContentBodyStoragePolicy.hydrate(id, _))
-    } yield hydrated
+    } yield visible
 
   private[cncf] def save[T](
     entity: T

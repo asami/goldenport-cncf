@@ -158,7 +158,8 @@ private[action] trait ActionCallEntityAccessPart extends ActionCallFeaturePart {
     _effective_entity_persistent_c(effectiveid.collection, tc) match {
       case Consequence.Failure(conclusion) =>
         exec_from(Consequence.Failure(conclusion))
-      case Consequence.Success(effectivetc) if !_working_set_enabled =>
+      case Consequence.Success(effectivetc) if !_working_set_enabled ||
+          EntityPersistent._mapped_owner_enabled(effectivetc, effectiveid.collection)(using execution_context) =>
         _emit_entity_access(
           "entity.load.bypass.entity-space",
           _entity_load_attributes(effectiveid, "entity-space", "bypass")

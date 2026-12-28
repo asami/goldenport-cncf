@@ -5,7 +5,8 @@ import org.goldenport.cncf.unitofwork.UnitOfWork
 
 /*
  * @since   Oct. 21, 2026
- * @version Oct. 24, 2026
+ *  version Oct. 24, 2026
+ * @version Nov. 27, 2026
  */
 /** Closed, inert framework intent; only the canonical native interpreter executes it. */
 private[cncf] sealed trait OAuthConnectionRequest[A] {
@@ -28,6 +29,15 @@ private[cncf] object OAuthConnectionRequest {
 
   def driveAuthorization(connectionId: String): OAuthConnectionRequest[Map[String, String]] =
     new DriveAuthorization(connectionId)
+
+  private[oauth] def gmailRead(connectionId: String, request: GoogleGmailRead.Request):
+    OAuthConnectionRequest[GoogleGmailRead.Response] = new GmailRead(connectionId, request)
+
+  private final class GmailRead(val connectionId: String, request: GoogleGmailRead.Request)
+      extends OAuthConnectionRequest[GoogleGmailRead.Response] {
+    private[cncf] def executeC(connection: OAuthConnection, uow: UnitOfWork): Consequence[GoogleGmailRead.Response] =
+      connection.gmailReadC(uow, request)
+  }
 
   private final class Status(val connectionId: String) extends OAuthConnectionRequest[OAuthConnectionStatus] {
     private[cncf] def executeC(connection: OAuthConnection, uow: UnitOfWork): Consequence[OAuthConnectionStatus] =

@@ -43,6 +43,8 @@ import org.goldenport.cncf.datastore.{
 import org.goldenport.cncf.datastore.DataStore.EntryId
 import org.goldenport.cncf.metrics.EntityAccessMetricsRegistry
 import org.goldenport.cncf.observability.CallTreeValueSummary
+import org.goldenport.cncf.security.OperationAccessPolicy
+import org.goldenport.cncf.unitofwork.UnitOfWorkAuthorization
 import org.simplemodeling.model.directive.Update
 import org.simplemodeling.model.statemachine.{Aliveness, PostStatus}
 import org.simplemodeling.model.value.NominalScalar
@@ -294,6 +296,18 @@ private[entity] trait StandardEntityLifecycleQueryPart extends EntityStore { sel
   def search[T](
     query: EntityQuery[T]
   )(using tc: EntityPersistent[T], ctx: ExecutionContext): Consequence[SearchResult[T]] =
+    _search(query, None)
+
+  private[entity] def _search_with_mapped_owner[T](
+    query: EntityQuery[T],
+    authorization: UnitOfWorkAuthorization
+  )(using tc: EntityPersistent[T], ctx: ExecutionContext): Consequence[SearchResult[T]] =
+    _search(query, Some(authorization))
+
+  private def _search[T](
+    query: EntityQuery[T],
+    authorization: Option[UnitOfWorkAuthorization]
+  )(using tc: EntityPersistent[T], ctx: ExecutionContext): Consequence[SearchResult[T]] =
     EntityPersistent._validate_provider_mapping(tc, query.collection).flatMap { _ =>
     val storequery = EntityDirectiveQuery.mapPaths(query.query)(tc.storeFieldName)
     // Push normal entity access scope into the datastore query where possible.
@@ -358,14 +372,17 @@ private[entity] trait StandardEntityLifecycleQueryPart extends EntityStore { sel
         case None =>
           ContentBodyStoragePolicy.hydrateAll(query.collection,
             visible.filter(record => EntityDirectiveQuery.matches(storequery, record)))
-            .map(records => records.map(record => record -> false))
+            .map(records => records.map(record => (record, false, record)))
         case _ =>
           ContentBodyStoragePolicy.hydrateAll(query.collection, visible).flatMap { records =>
-            records.traverse(EntityPersistent._admit_provider_record(tc, query.collection, _))
-          }.map(records => records.filter(record => EntityDirectiveQuery.matches(query.query, record))
-            .map(record => record -> true))
+            records.traverse(row => EntityPersistent._admit_provider_record(tc, query.collection, row)
+              .map(admitted => (admitted, true, row)))
+          }.map(_.filter { case (record, _, _) =>
+            val logical = if (EntityOwnerReference.isMappedRead(record)) EntityOwnerReference.withoutField(record) else record
+            EntityDirectiveQuery.matches(query.query, logical)
+          })
       }
-      decoded <- rows.traverse { case (record, admitted) =>
+      decoded <- rows.traverse { case (record, admitted, _) =>
         if (admitted)
           _revision_binding_option(query.collection) match {
             case Some(binding) => binding.decodeEntity(record)(EntityPersistent._decode_admitted_store_record(tc, query.collection, _))
@@ -375,15 +392,23 @@ private[entity] trait StandardEntityLifecycleQueryPart extends EntityStore { sel
       }
       sorted = EntityDirectiveQuery.sortValues(decoded, query.query.sort)
       values = EntityDirectiveQuery.sliceValues(sorted, query.query.offset, query.query.limit)
-      count = if (query.query.includeTotal) Some(rows.size) else None
-    } yield SearchResult(
-      query = query.query,
-      data = values,
-      totalCount = count,
-      offset = query.query.offset,
-      limit = query.query.limit,
-      fetchedCount = values.size
-    )
+      result = SearchResult(
+        query = query.query,
+        data = values,
+        totalCount = if (query.query.includeTotal) Some(rows.size) else None,
+        offset = query.query.offset,
+        limit = query.query.limit,
+        fetchedCount = values.size
+      )
+      authorized <- authorization match {
+        case None => Consequence.success(result)
+        case Some(policy) =>
+          val sources = decoded.iterator.map(tc.id).zip(rows.iterator.map(_._3)).toMap
+          if (sources.size != decoded.size)
+            Consequence.configurationInvalid("Mapped owner search returned duplicate entity identities")
+          else OperationAccessPolicy._filter_store_search_result(policy, result, tc, sources)
+      }
+    } yield authorized
   }
 
   def searchInternal[T](

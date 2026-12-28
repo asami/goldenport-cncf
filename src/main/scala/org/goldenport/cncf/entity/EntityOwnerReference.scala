@@ -23,6 +23,7 @@ private[cncf] object EntityOwnerReference {
   val declaredType = "CNCF_ENTITY_OWNER_REFERENCE_V1_TEXT"
   private[cncf] case object DdlType
   private[cncf] case object Invalid
+  private final case class MappedRead(value: V1 | Invalid.type)
   def isField(name: String): Boolean =
     name != null && name.filter(_.isLetterOrDigit).equalsIgnoreCase("cncfownerreferencev1")
 
@@ -71,6 +72,45 @@ private[cncf] object EntityOwnerReference {
 
   private def marker(record: Record): Option[Any] =
     record.fields.find(f => isField(f.key)).map(_.value.single)
+
+  /** Keep the provider's disposition outside the application mapping and its hooks. */
+  def retainMappedRead(logical: Record, physical: Record): Record = {
+    val admitted: Option[V1 | Invalid.type] = marker(physical).map {
+      case value: V1 => value
+      case _ => Invalid
+    }
+    val clean = withoutField(logical)
+    admitted.fold(clean)(value => clean ++ Record.dataAuto(field -> MappedRead(value)))
+  }
+
+  def isMappedRead(record: Record): Boolean =
+    marker(record).exists(_.isInstanceOf[MappedRead])
+
+  def mappedReadConsistent(source: Record, id: EntityId): Boolean =
+    marker(source) match {
+      case Some(MappedRead(value)) =>
+        val admitted = Record.dataAuto(field -> value)
+        consistent(admitted, projected(Record.empty, admitted, id), id)
+      case _ => false
+    }
+
+  def mappedAuthorizationRecord(base: Record, source: Record, id: EntityId): Record = {
+    val value = marker(source).map {
+      case MappedRead(admitted) => admitted
+      case admitted: V1 => admitted
+      case _ => Invalid
+    }
+    val owner = value.fold(Record.empty)(x => Record.dataAuto(field -> x))
+    val attributes = SimpleEntityStorageShapePolicy.securityAttributesFromRecord(source).toVector.flatMap { security =>
+      Vector[(String, Any)](
+        "group_id" -> security.groupId.id.value,
+        "privilege_id" -> security.privilegeId.id.value,
+        "permission" -> SimpleEntityStorageShapePolicy.permissionJson(security.rights))
+    }
+    val scalar = explicitOwner(source).toVector.map("owner_id" -> _)
+    projected(SimpleEntityStorageShapePolicy.withoutSecurityFields(base), owner, id) ++
+      Record.dataAuto((attributes ++ scalar)*)
+  }
 
   def consistent(source: Record, roundtrip: => Record, id: EntityId): Boolean =
     marker(source) match {

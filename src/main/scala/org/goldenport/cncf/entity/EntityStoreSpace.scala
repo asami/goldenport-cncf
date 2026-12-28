@@ -14,6 +14,7 @@ import org.goldenport.cncf.datastore.DataStore
 import org.goldenport.cncf.directive.*
 import org.goldenport.cncf.entity.runtime.EntityDescriptor
 import org.goldenport.cncf.observability.CallTreeValueSummary
+import org.goldenport.cncf.security.OperationAccessPolicy
 import org.goldenport.record.Record
 import org.simplemodeling.model.directive.Update
 import org.goldenport.cncf.unitofwork.UnitOfWorkOp.*
@@ -378,9 +379,31 @@ class EntityStoreSpace {
     }
   }
 
+  private[cncf] def _load_with_mapped_owner[T](
+    op: EntityStoreLoad[T],
+    authorize: Option[Record] => Consequence[Unit]
+  )(using ctx: ExecutionContext): Consequence[Option[T]] =
+    _with_calltree(
+      "space:entitystore:load",
+      _entitystore_space_attributes("load", op.id.collection) + ("entity_id" -> op.id.print)
+    ) {
+      _by_collection(op.id.collection).flatMap {
+        case store: StandardEntityStore =>
+          store._load_with_mapped_owner(op.id, op.visibilityScope, authorize)(using op.tc, ctx)
+        case _ => Consequence.configurationInvalid("Mapped owner load requires the standard entity store")
+      }
+    }
+
   def loadSnapshot[T](
     id: EntityId,
     tc: EntityPersistent[T]
+  )(using ctx: ExecutionContext): Consequence[Option[EntitySnapshot[T]]] =
+    _load_snapshot(id, tc, None)
+
+  private[cncf] def _load_snapshot[T](
+    id: EntityId,
+    tc: EntityPersistent[T],
+    authorize: Option[Option[Record] => Consequence[Unit]]
   )(using ctx: ExecutionContext): Consequence[Option[EntitySnapshot[T]]] = {
     given EntityPersistent[T] = tc
     _with_calltree(
@@ -390,7 +413,11 @@ class EntityStoreSpace {
     ) {
       for {
         entitystore <- _by_collection(id.collection)
-        snapshot <- entitystore.loadSnapshot(id)
+        snapshot <- (entitystore, authorize) match {
+          case (store: StandardEntityStore, Some(callback)) => store._load_snapshot(id, Some(callback))
+          case (_, None) => entitystore.loadSnapshot(id)
+          case _ => Consequence.configurationInvalid("Mapped owner snapshot requires the standard entity store")
+        }
         validated <- _validate_loaded_collection(
           id,
           snapshot,
@@ -404,6 +431,13 @@ class EntityStoreSpace {
   def loadDetached[T](
     id: EntityId,
     tc: EntityPersistent[T]
+  )(using ctx: ExecutionContext): Consequence[Option[EntityRevisionCarrier[T]]] =
+    _load_detached(id, tc, None)
+
+  private[cncf] def _load_detached[T](
+    id: EntityId,
+    tc: EntityPersistent[T],
+    authorize: Option[Option[Record] => Consequence[Unit]]
   )(using ctx: ExecutionContext): Consequence[Option[EntityRevisionCarrier[T]]] = {
     given EntityPersistent[T] = tc
     _with_calltree(
@@ -413,7 +447,11 @@ class EntityStoreSpace {
     ) {
       for {
         entitystore <- _by_collection(id.collection)
-        carrier <- entitystore.loadDetached(id)
+        carrier <- (entitystore, authorize) match {
+          case (store: StandardEntityStore, Some(callback)) => store._load_detached(id, Some(callback))
+          case (_, None) => entitystore.loadDetached(id)
+          case _ => Consequence.configurationInvalid("Mapped owner detached load requires the standard entity store")
+        }
         validated <- _validate_loaded_collection(
           id,
           carrier,
@@ -882,6 +920,25 @@ class EntityStoreSpace {
       } yield r
     }
   }
+
+  private[cncf] def _search_authorized[T](op: EntityStoreSearch[T])(using
+    ctx: ExecutionContext
+  ): Consequence[SearchResult[T]] =
+    op.authorization match {
+      case Some(policy) if EntityPersistent._mapped_owner_enabled(op.tc, op.query.collection) =>
+        _with_calltree_c(
+          "space:entitystore:search",
+          _entitystore_space_attributes("search", op.query.collection)
+        ) {
+          _by_collection(op.query.collection).flatMap {
+            case store: StandardEntityStore =>
+              store._search_with_mapped_owner(op.query, policy)(using op.tc, ctx)
+            case _ => Consequence.configurationInvalid("Mapped owner search requires the standard entity store")
+          }
+        }
+      case Some(policy) => search(op).flatMap(OperationAccessPolicy.filterVisibleSearchResult(policy, _, op.tc))
+      case None => search(op)
+    }
 
   def searchInternal[T](op: EntityStoreSearchInternal[T])(using
       ctx: ExecutionContext

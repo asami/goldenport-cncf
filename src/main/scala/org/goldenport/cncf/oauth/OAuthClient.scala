@@ -16,7 +16,7 @@ import org.goldenport.protocol.Property
 
 /*
  * @since   Oct. 21, 2026
- * @version Oct. 21, 2026
+ * @version Nov. 27, 2026
  */
 /** Fixed, trusted endpoints; construction never discovers or contacts a provider. */
 final class OAuthProvider private (
@@ -34,6 +34,10 @@ object OAuthProvider {
         OAuthValidation.endpoint(authorizationEndpoint) && OAuthValidation.endpoint(tokenEndpoint))
       Consequence.success(new OAuthProvider(name, authorizationEndpoint, tokenEndpoint, Vector.empty))
     else OAuthValidation.configurationInvalid
+
+  private[oauth] val _google_gmail: OAuthProvider = new OAuthProvider("google-gmail",
+    "https://accounts.google.com/o/oauth2/v2/auth", "https://oauth2.googleapis.com/token",
+    Vector("access_type" -> "offline", "prompt" -> "consent"))
 
   val googleDrive: OAuthProvider = new OAuthProvider("google-drive",
     "https://accounts.google.com/o/oauth2/v2/auth", "https://oauth2.googleapis.com/token",
@@ -151,6 +155,7 @@ final class OAuthClient private (
   private def _granted_scopes(fields: JsonObject, previous: Option[OAuthCredential]): Option[Vector[String]] = {
     val allowed = previous.map(_.grantedScopes).getOrElse(_scopes)
     fields("scope") match {
+      case None if (_provider eq OAuthProvider._google_gmail) && previous.isEmpty => None
       case None => Some(allowed)
       case Some(value) => value.asString.map(_.split(" ", -1).toVector)
         .filter(OAuthValidation.scopes).filter(_.forall(allowed.contains))

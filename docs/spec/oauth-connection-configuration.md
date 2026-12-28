@@ -58,7 +58,8 @@ All arguments must be nonnull, and the instance's component must equal the
 explicit component before resolution. The trusted loader calls only the private
 file resolver. UTF8 decoding reports malformed and unmappable input; JSON uses
 `JawnParser(allowDuplicateKeys = false)`. The bounded root must be an object with
-exactly these keys; only `clientSecret` may be omitted:
+the following keys. `clientSecret` may be omitted. The `google-gmail` preset
+requires the additional private `gmailMailbox` key; other providers forbid it:
 
 | Key | Required value |
 | --- | --- |
@@ -72,6 +73,7 @@ exactly these keys; only `clientSecret` may be omitted:
 | `scopes` | Array containing only strings, admitted by the existing client |
 | `credentialFile` | Explicit absolute already-normalized plain filesystem path |
 | `returnPath` | Fixed return path admitted by R4 |
+| `gmailMailbox` | Required only for `google-gmail`: one bounded ASCII mailbox address, never an alias list |
 
 Unknown, missing required, duplicate, null, wrongly shaped, empty or oversized
 values are invalid. Google's downloaded web-client JSON is not this schema and
@@ -88,6 +90,17 @@ The literal string `google-drive` selects `OAuthProvider.googleDrive` and
 by `OAuthProvider.createC`. It always has kind `Generic`, even when its name and
 endpoints equal the Google preset. String-name equality cannot grant later
 managed Drive admission.
+
+The literal string `google-gmail` selects the internal Google Gmail preset and
+`OAuthConnectionProviderKind.GoogleGmail`. It fixes the same Google authorization
+and token endpoints as Drive and requests offline access and consent. Its scopes
+must be exactly the singleton `https://www.googleapis.com/auth/gmail.readonly`.
+The private `gmailMailbox` is required, bounded to 254 printable ASCII characters,
+and must have one local part and domain separated by one `@`. Other provider
+kinds forbid this key. Gmail runtime profile binding compares the whole address
+case-insensitively, without alias expansion, local-part rewriting or domain
+substitution. This value remains `private[oauth]` and never enters public
+configuration projections or credential records.
 
 Generic providers gain no Google preset authorization parameters. Endpoint
 construction performs no discovery, DNS request, network operation or caller
@@ -128,7 +141,7 @@ There is no inferred repository detector.
 Within the private configuration class, metadata is limited to `componentId`,
 `instanceId`, `connectionId`, `ownerId`, `providerKind`, `redirectUri`,
 `configuredOrigin`, `callbackPath`, `returnPath` and ordered `scopes`.
-`_client` and `_store` are only `private[oauth]`. There is no raw JSON,
+`_client`, `_store` and the Gmail-only optional `_gmail_mailbox` are only `private[oauth]`. There is no raw JSON,
 client-secret, bytes, host-path, reference or material accessor, and no test-only
 product accessor.
 

@@ -51,7 +51,10 @@ private[cncf] object EntityStorePersistenceStage {
   )(using ctx: ExecutionContext): Consequence[(EntityStoreRowMapping, DataStore)] =
     _mapping(collection, mapping, "provider-key").flatMap { declared =>
       ctx.dataStoreSpace.dataStore(DataStore.CollectionId.EntityStore(collection)).flatMap { provider =>
-        Consequence {
+        val names = declared.fields.flatMap(field => Vector(field.logicalName, field.storageName)) ++ declared.physicalFields
+        if (EntityOwnerReference.enabled(collection) && names.exists(EntityOwnerReference.isField))
+          Consequence.configurationInvalid("Entity row mapping cannot declare the managed owner reference")
+        else Consequence {
           declared.copy(
             fields = declared.fields.map(field => field.copy(storageName = provider.recordKey(field.storageName))),
             physicalFields = declared.physicalFields.map(provider.recordKey))

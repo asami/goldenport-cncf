@@ -542,7 +542,7 @@ trait ActionCallRepositoryPart extends ActionCallFeaturePart { self: ActionCall.
     def _to_record_(entity: Any): Consequence[Record] =
       _aggregate_raw_record(id).map {
         case Some(record) =>
-          collection.descriptor.persistent.authorizationRecord(entity, record)
+          EntityPersistent._authorization_record_from_provider(collection.descriptor.persistent, entity, record)(using execution_context)
         case None =>
           collection.descriptor.persistent.authorizationRecord(entity)
       }.recover {
@@ -1229,7 +1229,8 @@ trait ActionCallRepositoryPart extends ActionCallFeaturePart { self: ActionCall.
                 _aggregate_phase(ctx, DslChokepointPhase.Authorization) {
                   _aggregate_authorize_update(aggregateName, targetId, commandName, id =>
                     if (id != targetId) Consequence.stateConflict("Aggregate authorization requested a different root")
-                    else decode(physical).map(entity => Some(persistent.authorizationRecord(entity, physical))))
+                    else decode(physical).map(entity => Some(
+                      EntityPersistent._authorization_record_from_provider(persistent, entity, physical)(using execution_context))))
                 }
               } { physical =>
                 for {

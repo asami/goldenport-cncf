@@ -14,10 +14,10 @@ import org.goldenport.cncf.naming.NamingConventions
 
 /*
  * @since   Oct. 21, 2026
- * @version Oct. 21, 2026
+ * @version Nov. 27, 2026
  */
 private[cncf] enum OAuthConnectionProviderKind {
-  case GoogleDrive, Generic
+  case GoogleDrive, GoogleGmail, Generic
 }
 
 /** Trusted bootstrap configuration; no component-visible secret or host-path projection. */
@@ -32,6 +32,7 @@ private[cncf] final class OAuthConnectionConfiguration private (
   val callbackPath: String,
   val returnPath: String,
   val scopes: Vector[String],
+  private[oauth] val _gmail_mailbox: Option[String],
   private[oauth] val _client: OAuthClient,
   private[oauth] val _store: OAuthCredentialStore
 ) {
@@ -50,29 +51,32 @@ private[cncf] object OAuthConnectionConfiguration {
       _invalid_c
     else RuntimeSecretResolver.privateFile.resolveSecret(reference).flatMap { material =>
       _decode(material._copy_bytes, componentId).fold(_invalid_c[OAuthConnectionConfiguration]) {
-        case (connection, owner, kind, client, uri, callback, returnpath, scopes, file) =>
+        case (connection, owner, kind, client, uri, callback, returnpath, scopes, file, mailbox) =>
           PrivateFileOAuthCredentialStore.createC(file, connection, owner, client).map { store =>
             new OAuthConnectionConfiguration(componentId, instanceId, connection, owner, kind,
-              uri.toString, uri.getScheme + "://" + uri.getRawAuthority, callback, returnpath, scopes, client, store)
+              uri.toString, uri.getScheme + "://" + uri.getRawAuthority, callback, returnpath, scopes, mailbox, client, store)
           }
       }
     }
   }
 
   private def _decode(bytes: Array[Byte], componentid: ComponentId):
-    Option[(String, String, OAuthConnectionProviderKind, OAuthClient, URI, String, String, Vector[String], Path)] = {
+    Option[(String, String, OAuthConnectionProviderKind, OAuthClient, URI, String, String, Vector[String], Path, Option[String])] = {
     try {
       val text = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
         .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString
       val segment = NamingConventions.toNormalizedSegment(componentid.localId.value())
       for {
         fields <- _parser.parse(text).toOption.flatMap(_.asObject)
-        if fields.keys.toSet == _required_keys || fields.keys.toSet == _required_keys + "clientSecret"
+        if (fields.keys.toSet -- Set("clientSecret", "gmailMailbox")) == _required_keys
         if fields("schema").contains(Json.fromString("cncf.oauth-connection/1"))
         if segment.matches("[a-z0-9]+(?:-[a-z0-9]+)*")
         connection <- _string(fields, "connectionId").filter(_.matches("[A-Za-z0-9][A-Za-z0-9._-]{0,127}"))
         owner <- _string(fields, "ownerId").filter(OAuthValidation.printable(_, 256))
         provider <- fields("provider").flatMap(_provider)
+        mailbox <- if (provider._2 == OAuthConnectionProviderKind.GoogleGmail)
+          _string(fields, "gmailMailbox").filter(_gmail_mailbox).map(Some(_))
+        else Option.when(!fields.contains("gmailMailbox"))(None)
         clientid <- _string(fields, "clientId")
         secret <- fields("clientSecret") match {
           case None => Some(None)
@@ -83,6 +87,7 @@ private[cncf] object OAuthConnectionConfiguration {
           val strings = values.flatMap(_.asString)
           Option.when(strings.size == values.size)(strings)
         }
+        if provider._2 != OAuthConnectionProviderKind.GoogleGmail || scopes == Vector(GoogleGmailRead._readonly_scope)
         client <- OAuthClient.createC(provider._1, clientid, secret, redirect, scopes).toOption
         uri = new URI(redirect)
         callback = s"/web/$segment/connections/$connection/callback"
@@ -91,12 +96,13 @@ private[cncf] object OAuthConnectionConfiguration {
         filepath <- _string(fields, "credentialFile")
         file = Paths.get(filepath)
         if file.isAbsolute && file == file.normalize() && file.getFileName != null && file.getParent != null
-      } yield (connection, owner, provider._2, client, uri, callback, returnpath, scopes, file)
+      } yield (connection, owner, provider._2, client, uri, callback, returnpath, scopes, file, mailbox)
     } catch { case NonFatal(_) => None }
   }
 
   private def _provider(value: Json): Option[(OAuthProvider, OAuthConnectionProviderKind)] = {
     if (value.asString.contains("google-drive")) Some(OAuthProvider.googleDrive -> OAuthConnectionProviderKind.GoogleDrive)
+    else if (value.asString.contains("google-gmail")) Some(OAuthProvider._google_gmail -> OAuthConnectionProviderKind.GoogleGmail)
     else value.asObject.filter(_.keys.toSet == _provider_keys).flatMap { fields =>
       for {
         name <- _string(fields, "name")
@@ -106,6 +112,10 @@ private[cncf] object OAuthConnectionConfiguration {
       } yield provider -> OAuthConnectionProviderKind.Generic
     }
   }
+
+  private def _gmail_mailbox(value: String): Boolean =
+    OAuthValidation.printable(value, 254) && value.matches("[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?") &&
+      value.count(_ == '@') == 1
 
   private def _string(fields: JsonObject, key: String): Option[String] = fields(key).flatMap(_.asString)
 

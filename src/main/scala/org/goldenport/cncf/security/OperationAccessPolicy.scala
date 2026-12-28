@@ -8,6 +8,7 @@ import org.goldenport.cncf.component.Component
 import org.goldenport.cncf.context.ExecutionContext
 import org.goldenport.cncf.directive.SearchResult
 import org.goldenport.cncf.entity.EntityPersistent
+import org.goldenport.cncf.entity.EntityOwnerReference
 import org.goldenport.cncf.entity.SimpleEntityStorageShapePolicy
 import org.goldenport.cncf.http.RuntimeDashboardMetrics
 import org.goldenport.cncf.observability.ConclusionDiagnostics
@@ -128,6 +129,22 @@ object OperationAccessPolicy {
     result: SearchResult[T],
     tc: EntityPersistent[T]
   )(using ctx: ExecutionContext): Consequence[SearchResult[T]] =
+    _filter_visible_search_result(authorization, result, tc, None)
+
+  private[cncf] def _filter_store_search_result[T](
+    authorization: UnitOfWorkAuthorization,
+    result: SearchResult[T],
+    tc: EntityPersistent[T],
+    rows: Map[EntityId, Record]
+  )(using ctx: ExecutionContext): Consequence[SearchResult[T]] =
+    _filter_visible_search_result(authorization, result, tc, Some(rows))
+
+  private def _filter_visible_search_result[T](
+    authorization: UnitOfWorkAuthorization,
+    result: SearchResult[T],
+    tc: EntityPersistent[T],
+    rows: Option[Map[EntityId, Record]]
+  )(using ctx: ExecutionContext): Consequence[SearchResult[T]] =
     _with_decision_event(authorization, "search/list") {
       authorization.accessMode match
       case EntityAccessMode.ServiceInternal if _is_cross_component(authorization) && !_subject.hasServiceGrant(authorization.sourceComponentName, authorization.targetComponentName) =>
@@ -143,7 +160,7 @@ object OperationAccessPolicy {
             authorization.resourceFamily.trim.toLowerCase(java.util.Locale.ROOT) match
               case "domain" if authorization.accessKind == "search/list" && !_is_manager =>
                 val evaluatedat = ctx.clock.instant()
-                val visibility = result.data.map(_visibility_evaluation(_, tc, authorization, evaluatedat))
+                val visibility = result.data.map(_visibility_evaluation(_, tc, rows, authorization, evaluatedat))
                 val visible = visibility.collect {
                   case (entity, true, _) => entity
                 }
@@ -371,11 +388,12 @@ object OperationAccessPolicy {
   private def _authorize_visible_record(
     record: Record,
     id: EntityId,
-    securityattributes: Option[SecurityAttributes] = None
+    securityattributes: Option[SecurityAttributes],
+    allowstorelookup: Boolean
   )(using ctx: ExecutionContext): Consequence[Unit] =
     _authorize_simple_entity(record, "read", securityattributes, None) match
       case s @ Consequence.Success(_) => s
-      case _ if _security_attributes(record, securityattributes).isEmpty =>
+      case _ if allowstorelookup && _security_attributes(record, securityattributes).isEmpty =>
         _load_raw_record(id).flatMap {
           case Some(raw) => OperationAccessPolicy.authorizeSimpleEntity(raw, "read")
           case None => Consequence.securityPermissionDenied(
@@ -395,11 +413,21 @@ object OperationAccessPolicy {
   private def _visibility_evaluation[T](
     entity: T,
     tc: EntityPersistent[T],
+    rows: Option[Map[EntityId, Record]],
     authorization: UnitOfWorkAuthorization,
     evaluatedat: Instant
   )(using ctx: ExecutionContext): (T, Boolean, Option[EntityAbacCondition.Evaluation]) = {
-    val record = tc.authorizationRecord(entity)
-    val securityattributes = tc.securityAttributes(entity)
+    val id = tc.id(entity)
+    val mapped = EntityPersistent._mapped_owner_enabled(tc, id.collection)
+    val base = tc.authorizationRecord(entity)
+    val row = rows.flatMap(_.get(id))
+    val record = row match {
+      case Some(source) => EntityOwnerReference.mappedAuthorizationRecord(base, source, id)
+      case None if mapped => EntityOwnerReference.withoutField(base) ++
+        Record.dataAuto(EntityOwnerReference.field -> EntityOwnerReference.Invalid)
+      case None => base
+    }
+    val securityattributes = if (row.isDefined) None else tc.securityAttributes(entity)
     _natural_condition_miss(record, authorization, evaluatedat) match
       case Some(miss) =>
         (entity, false, Some(miss))
@@ -408,7 +436,7 @@ object OperationAccessPolicy {
       case None if _matches_relation(record, authorization) =>
         (entity, true, None)
       case None =>
-        _authorize_visible_record(record, tc.id(entity), securityattributes) match
+        _authorize_visible_record(record, id, securityattributes, allowstorelookup = !mapped) match
           case Consequence.Success(_) => (entity, true, None)
           case _ => (entity, false, None)
         }
