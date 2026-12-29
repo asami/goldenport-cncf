@@ -407,6 +407,26 @@ consistency and both retained file lengths. `Completed` means a consistent
 generic terminal record with complete captures. `sbt_completion[C](id)`
 also decodes and checks the typed target and sealed SBT facts for adoption.
 It rejects a supplied generic result and contradictory SBT evidence.
+For a whole-suite selection, call `sbt_test_only` or its attempt variants
+with `SbtTarget(workspaceId, suiteClasses = Some(Vector("example.BuildSpec")))`.
+The installed TestOnly operation and the workspace's Manage and component grants
+must already permit the operation. A fixed definition permits only a subset of
+its registered suites. For caller-selected suites, the host can configure a
+TestOnly declaration with `testClasses: []` and `suitePackage: example`. The
+package limits whole-suite names to that package and its subpackages. It
+grants ordinary whole-suite execution, including the suite's normal setup.
+An existing discovery declaration still admits only its exact case batches
+unless the host also grants whole-suite execution with `suitePackage`.
+The package is configured once. Pass the exact suite names per request.
+SBT compiles test sources as part of TestOnly when needed.
+
+Do not mix whole-suite selection with case, mode, batch, or discovery selectors.
+Empty, duplicate, wildcard and out-of-scope names are rejected before launch.
+CNCF launches one SBT process with one TestOnly command per requested suite.
+Each command must produce a matching ScalaTest report with at least one passing
+test. A durable receipt includes the requested suite list so adoption can
+match the result to the original request.
+
 Retained TestOnly estimate inputs preserve nested values and exact numbers.
 `SbtCompletionTargetIdentity.RegisteredInput` uses `NumberValue` for
 `BigDecimal` and `DecimalToken` for valid numbers outside that range. The

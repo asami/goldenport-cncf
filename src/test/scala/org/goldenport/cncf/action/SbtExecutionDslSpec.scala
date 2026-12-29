@@ -1499,6 +1499,129 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
       }
     }
 
+    "run explicit whole suites through the current typed TestOnly program and retain their selection" in {
+      Given("one workspace with an explicitly admitted whole-suite package")
+      val classes = Vector("org.example.CurrentSpec", "org.example.nested.OtherSpec")
+      val fixture = _fixture(_whole_suite_process(classes.map(_ -> 1)), suitepackage = Some("org.example"))
+      val uow = new UnitOfWork(fixture.context)
+      val interpreter = new UnitOfWorkInterpreter(uow)
+      val behavior = new SbtDslBehavior(Behavior.Core(fixture.context, None, None))
+      val target = fixture.target.copy(suiteClasses = Some(classes))
+      try {
+        When("the caller supplies the complete suite names to the normal UoW")
+        val result = interpreter.run(behavior.testOnly(target)).toOption.get
+        Then("the current process definition launches one exact TestOnly and the result identifies both suites")
+        fixture.profile.driver.executions.map(_.effectiveArguments.takeRight(2)) shouldBe
+          Vector(Vector("testOnly org.example.CurrentSpec", "testOnly org.example.nested.OtherSpec"))
+        result.outcome shouldBe SbtExecutionOutcome.Succeeded
+        result.testSelection shouldBe Some(SbtTestSelectionResult.Verified(classes, 2, 2L))
+        SbtCompletionTargetIdentity.from(result.target).suiteClasses shouldBe Some(classes)
+      } finally { uow.dispose(); _close(fixture.root) }
+    }
+
+    "bind durable whole-suite evidence to the request across a completion readback" in {
+      Given("a typed whole-suite selection and a completion store on the same fixture")
+      val classes = Vector("org.example.CurrentSpec", "org.example.OtherSpec")
+      val native = _whole_suite_process(classes.map(_ -> 1)).copy(safeProgramIdentity = _test_only_capability.print)
+      val fixture = _fixture(native, suitepackage = Some("org.example"))
+      val context = _authenticated_context(fixture.context)
+      val unit = new UnitOfWork(context)
+      val store = new ProcessExecutionCompletionStore(fixture.root.resolve("retained"))
+      val interpreter = new UnitOfWorkInterpreter(unit, Some(store))
+      val id = _execution_id()
+      val target = fixture.target.copy(suiteClasses = Some(classes))
+      try {
+        When("the caller runs durable TestOnly and reads its saved completion")
+        _run_durable(interpreter, _attempt(target, SbtOperation.TestOnly, id, "current-test-tree")).isSuccess shouldBe true
+        val facts = _sbt_facts(interpreter, id).toOption.get
+        Then("the evidence names the suites requested and observed by one invocation")
+        facts.target.suiteClasses shouldBe Some(classes)
+        facts.evidence.testSelection shouldBe Some(SbtTestSelectionResult.Verified(classes, 2, 2L))
+        facts.evidence.outcome shouldBe SbtExecutionOutcome.Succeeded
+        fixture.profile.driver.executions.size shouldBe 1
+      } finally { unit.dispose(); _close(fixture.root) }
+    }
+
+    "never broaden a fixed suite set or admit an invalid dynamic selection" in {
+      Given("fixed and dynamic TestOnly grants on their own workspaces")
+      val classes = Vector("org.example.SelectedSpec")
+      val fixed = _fixture(_selection_process(classes), testclasses = classes :+ "org.example.OtherSpec")
+      val dynamic = _fixture(_whole_suite_process(classes.map(_ -> 1)), suitepackage = Some("org.example"))
+      val denied = _fixture(_selection_process(classes), capabilitygranted = false, suitepackage = Some("org.example"))
+      val caseonly = _fixture(_selection_process(classes), dynamic = true)
+      val fixtures = Vector(fixed, dynamic, denied, caseonly)
+      val units = fixtures.map(fixture => new UnitOfWork(fixture.context))
+      val interpreters = units.map(unit => new UnitOfWorkInterpreter(unit))
+      val selection = dynamic.target.copy(suiteClasses = Some(classes))
+      val foreign = WorkspaceId.parseC("foreign").toOption.get
+      try {
+        When("the caller tries a fixed subset and invalid or unapproved requests")
+        val attempted = Vector(
+          0 -> selection.copy(suiteClasses = Some(Vector("org.example.UnregisteredSpec"))),
+          1 -> selection.copy(workspaceId = foreign),
+          1 -> selection.copy(suiteClasses = Some(Vector.empty)),
+          1 -> selection.copy(suiteClasses = Some(classes ++ classes)),
+          1 -> selection.copy(suiteClasses = Some(Vector("org.example.SelectedSpec;compile"))),
+          1 -> selection.copy(suiteClasses = Some(Vector("org.examples.OutsideSpec"))),
+          1 -> selection.copy(scenario = Some(SbtScenarioSelection(classes.head, "selected case"))),
+          1 -> dynamic.target,
+          2 -> selection,
+          3 -> selection)
+        val refused = attempted.map { case (index, target) =>
+          interpreters(index).interpret(UnitOfWorkOp.SbtExec(target, SbtOperation.TestOnly))
+        }
+        val wrongoperation = interpreters(1).interpret(UnitOfWorkOp.SbtExec(selection, SbtOperation.Compile))
+        val before = fixtures.flatMap(_.profile.driver.executions)
+        val result = interpreters.head.interpret(UnitOfWorkOp.SbtExec(selection, SbtOperation.TestOnly)).toOption.get
+        Then("only the fixed subset launches")
+        refused.forall(_.isFaillure) shouldBe true
+        wrongoperation.isFaillure shouldBe true
+        before shouldBe empty
+        result.outcome shouldBe SbtExecutionOutcome.Succeeded
+        fixed.profile.driver.executions.map(_.effectiveArguments.last) shouldBe Vector("testOnly org.example.SelectedSpec")
+      } finally { units.foreach(_.dispose()); fixtures.foreach(fixture => _close(fixture.root)) }
+    }
+
+    "apply the admitted argument count and byte limits to the final whole-suite command" in {
+      Given("two admitted suite names and a workspace with smaller execution budgets")
+      val classes = Vector("org.example.SelectedSpec", "org.example.OtherSpec")
+      val process = _whole_suite_process(classes.map(_ -> 1))
+      val tight = Vector(_limits.copy(argumentCount = Some(6L)), _limits.copy(argumentBytes = Some(96L)))
+      When("the requested suite commands and JVM options exceed the effective budget")
+      val outcomes = tight.map { limits =>
+        val fixture = _fixture(process, limits = limits, suitepackage = Some("org.example"))
+        val unit = new UnitOfWork(fixture.context)
+        try {
+          val target = fixture.target.copy(suiteClasses = Some(classes))
+          val result = new UnitOfWorkInterpreter(unit).interpret(UnitOfWorkOp.SbtExec(target, SbtOperation.TestOnly))
+          result.isFaillure -> fixture.profile.driver.executions.size
+        } finally { unit.dispose(); _close(fixture.root) }
+      }
+      Then("each configured limit refuses before the driver can launch")
+      outcomes shouldBe Vector(true -> 0, true -> 0)
+    }
+
+    "reject exit zero without positive observed execution of the requested suites" in {
+      Given("a successful first suite followed by an empty or absent second suite")
+      val classes = Vector("org.example.SelectedSpec", "org.example.OtherSpec")
+      val processes = Vector(_whole_suite_process(Vector(classes.head -> 1, classes.last -> 0)),
+        _whole_suite_process(Vector(classes.head -> 1)))
+      When("each driver reports exit zero for an explicit suite selection")
+      val outcomes = processes.map { process =>
+        val fixture = _fixture(process, suitepackage = Some("org.example"))
+        val unit = new UnitOfWork(fixture.context)
+        try {
+          val target = fixture.target.copy(suiteClasses = Some(classes))
+          new UnitOfWorkInterpreter(unit).interpret(UnitOfWorkOp.SbtExec(target, SbtOperation.TestOnly))
+            .toOption.get.outcome
+        } finally { unit.dispose(); _close(fixture.root) }
+      }
+      Then("neither outcome is a successful verification")
+      outcomes shouldBe Vector(
+        SbtExecutionOutcome.TestValidationFailed(SbtTestSelectionFailure.ZeroTests),
+        SbtExecutionOutcome.TestValidationFailed(SbtTestSelectionFailure.SuiteMismatch))
+    }
+
     "deny TestOnly missing services, authority, targets and replaced bindings before execution" in {
       Given("TestOnly fixtures missing each required service or independent authority and an unknown target")
       val process = _selection_process(Vector("org.example.SelectedSpec"))
@@ -2180,6 +2303,14 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
       ProcessExecutionCapture(Vector.empty, 0L, false), Vector.empty, 17L, "project-build")
   }
 
+  private def _whole_suite_process(reports: Vector[(String, Int)]): ProcessExecutionResult = {
+    val first = _selection_process(Vector(reports.head._1), count = reports.head._2)
+    val bytes = reports.flatMap { case (name, count) =>
+      _selection_process(Vector(name), count = count).stdout.content :+ 10.toByte
+    }
+    first.copy(stdout = ProcessExecutionCapture(bytes, bytes.size.toLong, false))
+  }
+
   "Typed FixCheck lint input" should {
     "preserve the operational target and result JVM descriptors" in {
       Given("the erased parameter types of the previously published entry points")
@@ -2640,7 +2771,9 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
     limits: ProcessExecutionLimits = _limits,
     compileoperation: SbtOperation = SbtOperation.Compile,
     foreignresource: Boolean = false,
-    lintenabled: Boolean = false
+    lintenabled: Boolean = false,
+    dynamic: Boolean = false,
+    suitepackage: Option[String] = None
   ): Fixture = {
     val base = Files.createDirectories(Paths.get("target", "sbt-execution-dsl-spec").toAbsolutePath)
     val root = Files.createTempDirectory(base, "case-")
@@ -2654,9 +2787,17 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
       SbtOperation.FixCheck -> _fix_check_capability,
       SbtOperation.TestOnly -> _test_only_capability
     ).map { case (operation, capability) =>
-      SbtProgramDefinition.createC(binding, operation, capability, capability.print,
-        _sbt_path, limits, Map("TEXTUS_BUILD_PROFILE" -> "test"),
-        if (operation == SbtOperation.TestOnly) testclasses else Vector.empty, lintEnabled = lintenabled && operation == SbtOperation.FixCheck).toOption.get
+      val dynamictestonly = operation == SbtOperation.TestOnly && dynamic
+      val packagepolicy = suitepackage.filter(_ => operation == SbtOperation.TestOnly)
+      val selection = if (operation == SbtOperation.TestOnly && !dynamictestonly && packagepolicy.isEmpty)
+        testclasses else Vector.empty
+      SbtProgramDefinition.prepareC(operation, capability, capability.print,
+        _sbt_path, limits, Map("TEXTUS_BUILD_PROFILE" -> "test"), selection,
+        validationMode = Option.when(dynamictestonly)(SbtValidationMode.Binding(Set("develop"), "fixture")),
+        discovery = Option.when(dynamictestonly)(
+          SbtValidationDiscovery.Binding("project", "project-tests", "1", "org.example")),
+        discoveredTests = dynamictestonly, lintEnabled = lintenabled && operation == SbtOperation.FixCheck,
+        suitePackage = packagepolicy).flatMap(_.bindC(binding)).toOption.get
     }
     val policy = ProcessExecutionPolicy.createC(definitions).toOption.get
     val grants = if (capabilitygranted) Vector(_compile_capability, _test_capability, _test_only_capability, _fix_check_capability).map(ProcessExecutionGrant(_)) else Vector.empty

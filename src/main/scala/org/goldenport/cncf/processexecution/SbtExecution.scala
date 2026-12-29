@@ -31,7 +31,24 @@ final case class SbtTarget(workspaceId: WorkspaceId, scenario: Option[SbtScenari
   validationProvider: Option[String] = None,
   validationDiscovery: Boolean = false, validationBatch: Vector[SbtValidationMode.Case] = Vector.empty,
   scopedInput: Option[SbtScopedInput] = None, lintInput: Option[SbtLintInput] = None,
-  testScope: SbtTestScope = SbtTestScope.Full, compilerEvidenceRequested: Boolean = false) {
+  testScope: SbtTestScope = SbtTestScope.Full, compilerEvidenceRequested: Boolean = false,
+  suiteClasses: Option[Vector[String]] = None) {
+  def this(workspaceId: WorkspaceId, scenario: Option[SbtScenarioSelection],
+    validationEstimate: Option[SbtValidationEstimate], validationMode: Option[String],
+    validationProvider: Option[String], validationDiscovery: Boolean, validationBatch: Vector[SbtValidationMode.Case],
+    scopedInput: Option[SbtScopedInput], lintInput: Option[SbtLintInput], testScope: SbtTestScope,
+    compilerEvidenceRequested: Boolean) =
+    this(workspaceId, scenario, validationEstimate, validationMode, validationProvider, validationDiscovery,
+      validationBatch, scopedInput, lintInput, testScope, compilerEvidenceRequested, None)
+
+  def copy(workspaceId: WorkspaceId, scenario: Option[SbtScenarioSelection],
+    validationEstimate: Option[SbtValidationEstimate], validationMode: Option[String],
+    validationProvider: Option[String], validationDiscovery: Boolean, validationBatch: Vector[SbtValidationMode.Case],
+    scopedInput: Option[SbtScopedInput], lintInput: Option[SbtLintInput], testScope: SbtTestScope,
+    compilerEvidenceRequested: Boolean): SbtTarget =
+    new SbtTarget(workspaceId, scenario, validationEstimate, validationMode, validationProvider, validationDiscovery,
+      validationBatch, scopedInput, lintInput, testScope, compilerEvidenceRequested, suiteClasses)
+
   def this(workspaceId: WorkspaceId, scenario: Option[SbtScenarioSelection],
     validationEstimate: Option[SbtValidationEstimate], validationMode: Option[String],
     validationProvider: Option[String], validationDiscovery: Boolean, validationBatch: Vector[SbtValidationMode.Case],
@@ -44,7 +61,7 @@ final case class SbtTarget(workspaceId: WorkspaceId, scenario: Option[SbtScenari
     validationProvider: Option[String], validationDiscovery: Boolean, validationBatch: Vector[SbtValidationMode.Case],
     scopedInput: Option[SbtScopedInput], lintInput: Option[SbtLintInput], testScope: SbtTestScope): SbtTarget =
     new SbtTarget(workspaceId, scenario, validationEstimate, validationMode, validationProvider, validationDiscovery,
-      validationBatch, scopedInput, lintInput, testScope, compilerEvidenceRequested)
+      validationBatch, scopedInput, lintInput, testScope, compilerEvidenceRequested, suiteClasses)
 
   def this(workspaceId: WorkspaceId, scenario: Option[SbtScenarioSelection],
     validationEstimate: Option[SbtValidationEstimate], validationMode: Option[String],
@@ -56,7 +73,7 @@ final case class SbtTarget(workspaceId: WorkspaceId, scenario: Option[SbtScenari
     validationEstimate: Option[SbtValidationEstimate], validationMode: Option[String],
     validationProvider: Option[String], validationDiscovery: Boolean, validationBatch: Vector[SbtValidationMode.Case],
     scopedInput: Option[SbtScopedInput], lintInput: Option[SbtLintInput]): SbtTarget =
-    new SbtTarget(workspaceId, scenario, validationEstimate, validationMode, validationProvider, validationDiscovery, validationBatch, scopedInput, lintInput, testScope, compilerEvidenceRequested)
+    new SbtTarget(workspaceId, scenario, validationEstimate, validationMode, validationProvider, validationDiscovery, validationBatch, scopedInput, lintInput, testScope, compilerEvidenceRequested, suiteClasses)
   // Retain the former eight-field JVM entries.
   def this(workspaceId: WorkspaceId, scenario: Option[SbtScenarioSelection],
     validationEstimate: Option[SbtValidationEstimate], validationMode: Option[String],
@@ -68,7 +85,7 @@ final case class SbtTarget(workspaceId: WorkspaceId, scenario: Option[SbtScenari
     validationEstimate: Option[SbtValidationEstimate], validationMode: Option[String],
     validationProvider: Option[String], validationDiscovery: Boolean, validationBatch: Vector[SbtValidationMode.Case],
     scopedInput: Option[SbtScopedInput]): SbtTarget =
-    new SbtTarget(workspaceId, scenario, validationEstimate, validationMode, validationProvider, validationDiscovery, validationBatch, scopedInput, lintInput, testScope, compilerEvidenceRequested)
+    new SbtTarget(workspaceId, scenario, validationEstimate, validationMode, validationProvider, validationDiscovery, validationBatch, scopedInput, lintInput, testScope, compilerEvidenceRequested, suiteClasses)
 
   // Retain the operational three-field JVM entries without adding overloaded defaults.
   def this(workspaceId: WorkspaceId, scenario: Option[SbtScenarioSelection],
@@ -78,7 +95,7 @@ final case class SbtTarget(workspaceId: WorkspaceId, scenario: Option[SbtScenari
   def copy(workspaceId: WorkspaceId, scenario: Option[SbtScenarioSelection],
     validationEstimate: Option[SbtValidationEstimate]): SbtTarget =
     new SbtTarget(workspaceId, scenario, validationEstimate, validationMode,
-      validationProvider, validationDiscovery, validationBatch, scopedInput, lintInput, testScope, compilerEvidenceRequested)
+      validationProvider, validationDiscovery, validationBatch, scopedInput, lintInput, testScope, compilerEvidenceRequested, suiteClasses)
 
   def this(workspaceId: WorkspaceId, scenario: Option[SbtScenarioSelection],
     validationEstimate: Option[SbtValidationEstimate], validationMode: Option[String],
@@ -88,9 +105,17 @@ final case class SbtTarget(workspaceId: WorkspaceId, scenario: Option[SbtScenari
   def copy(workspaceId: WorkspaceId, scenario: Option[SbtScenarioSelection],
     validationEstimate: Option[SbtValidationEstimate], validationMode: Option[String],
     validationProvider: Option[String], validationDiscovery: Boolean, validationBatch: Vector[SbtValidationMode.Case]): SbtTarget =
-    new SbtTarget(workspaceId, scenario, validationEstimate, validationMode, validationProvider, validationDiscovery, validationBatch, scopedInput, lintInput, testScope, compilerEvidenceRequested)
+    new SbtTarget(workspaceId, scenario, validationEstimate, validationMode, validationProvider, validationDiscovery, validationBatch, scopedInput, lintInput, testScope, compilerEvidenceRequested, suiteClasses)
 }
 object SbtTarget {
+  def apply(workspaceId: WorkspaceId, scenario: Option[SbtScenarioSelection],
+    validationEstimate: Option[SbtValidationEstimate], validationMode: Option[String],
+    validationProvider: Option[String], validationDiscovery: Boolean, validationBatch: Vector[SbtValidationMode.Case],
+    scopedInput: Option[SbtScopedInput], lintInput: Option[SbtLintInput], testScope: SbtTestScope,
+    compilerEvidenceRequested: Boolean): SbtTarget =
+    new SbtTarget(workspaceId, scenario, validationEstimate, validationMode, validationProvider, validationDiscovery,
+      validationBatch, scopedInput, lintInput, testScope, compilerEvidenceRequested)
+
   def apply(workspaceId: WorkspaceId, scenario: Option[SbtScenarioSelection],
     validationEstimate: Option[SbtValidationEstimate], validationMode: Option[String],
     validationProvider: Option[String], validationDiscovery: Boolean, validationBatch: Vector[SbtValidationMode.Case],
@@ -376,7 +401,8 @@ private[cncf] final case class SbtProgramMetadata(
   lintEnabled: Boolean = false, lintInput: Option[SbtLintInput] = None,
   compilerCapture: Option[SbtCompilerCaptureContext] = None,
   compilerResourceAudit: Option[SbtCompilerResourceAuditContext] = None,
-  serialWrapper: Option[Path] = None
+  serialWrapper: Option[Path] = None,
+  suitePackage: Option[String] = None
 ) {
   def effect: ExternalEffect = ExternalEffect(ExternalEffectKind.Build, binding.workspaceId)
 }
@@ -389,14 +415,15 @@ private[cncf] final case class PreparedSbtProgram(
   discovery: Option[SbtValidationDiscovery.Binding],
   discoveredtests: Boolean,
   lintenabled: Boolean,
-  serialwrapper: Option[Path]
+  serialwrapper: Option[Path],
+  suitepackage: Option[String]
 ) {
   def bindC(binding: WorkspaceBinding): Consequence[ProcessProgramDefinition] =
     if (binding == null) WorkspaceBinding.unavailableC
     else binding.workingDirectoryC.map(_ => ProcessProgramDefinition.bindPrepared(definition,
       sbt = Some(SbtProgramMetadata(binding, operation, testclasses,
         validationMode = validationmode, discovery = discovery, discoveredTests = discoveredtests,
-        lintEnabled = lintenabled, serialWrapper = serialwrapper))))
+        lintEnabled = lintenabled, serialWrapper = serialwrapper, suitePackage = suitepackage))))
 }
 
 private[cncf] object SbtProgramDefinition {
@@ -426,11 +453,16 @@ private[cncf] object SbtProgramDefinition {
     validationMode: Option[SbtValidationMode.Binding],
     discovery: Option[SbtValidationDiscovery.Binding],
     discoveredTests: Boolean, lintEnabled: Boolean = false, serialWrapper: Option[Path] = None,
-    hostJavaHome: Option[Path] = None
+    hostJavaHome: Option[Path] = None, suitePackage: Option[String] = None
   ): Consequence[PreparedSbtProgram] =
     for {
       _ <- if (operation != null) Consequence.unit else _invalid_operation_c
-      _ <- if (discoveredTests && operation == SbtOperation.TestOnly && testClasses.isEmpty && discovery.nonEmpty) Consequence.unit
+      _ <- if (suitePackage != null && suitePackage.forall(value => value != null &&
+          value.length <= 254 && value.matches("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*") &&
+          operation == SbtOperation.TestOnly && testClasses != null && testClasses.isEmpty))
+        Consequence.unit else Consequence.configurationInvalid("A TestOnly suitePackage requires a literal package and no fixed suites")
+      _ <- if (operation == SbtOperation.TestOnly && testClasses != null && testClasses.isEmpty &&
+          ((discoveredTests && discovery.nonEmpty) || suitePackage.nonEmpty)) Consequence.unit
         else SbtTestSelectionPolicy.validateC(operation, testClasses)
       _ <- if (discovery == null || discovery.exists(_ == null)) Consequence.configurationInvalid("Invalid ordinary discovery binding")
         else discovery.fold(Consequence.unit)(_.validateC.map(_ => ()))
@@ -464,7 +496,7 @@ private[cncf] object SbtProgramDefinition {
         capability, safeProgramIdentity, executable.toString, arguments,
         ProcessArgumentPolicy(arguments), limits, Set.empty, environment = environment
       )
-    } yield PreparedSbtProgram(definition, operation, testClasses, validationMode, discovery, discoveredTests, lintEnabled, wrapper)
+    } yield PreparedSbtProgram(definition, operation, testClasses, validationMode, discovery, discoveredTests, lintEnabled, wrapper, suitePackage)
 
   private def _serial_wrapper_c(wrapper: Option[Path], sbt: Path): Consequence[Option[Path]] =
     wrapper match {
@@ -534,6 +566,13 @@ private[cncf] object SbtExecutionAdmission {
       _ <- if (!target.compilerEvidenceRequested || operation == SbtOperation.Compile || operation == SbtOperation.TestCompile)
         Consequence.unit else Consequence.configurationInvalid("Compiler evidence requires Compile or TestCompile")
       _ <- SbtScenarioSelection.validateOptionC(target.scenario, operation)
+      _ <- if (target.suiteClasses != null && (target.suiteClasses.isEmpty ||
+          (operation == SbtOperation.TestOnly && target.scenario.isEmpty && target.validationMode == None &&
+            target.validationProvider == None && target.validationBatch == Vector.empty &&
+            !target.validationDiscovery && target.suiteClasses.exists(SbtTestSelectionPolicy.validClasses))))
+        Consequence.unit
+      else Consequence.argumentPolicyViolation("suiteClasses", "sbt.execution.test-selection",
+        "one bounded list of exact suite classes for TestOnly", "invalid")
       workspace <- context.workspaceExecutionAdmissionOption.map(Consequence.success).getOrElse(
         Consequence.serviceUnavailable("Workspace Execution admission is not configured")
       )
@@ -541,7 +580,7 @@ private[cncf] object SbtExecutionAdmission {
       admission <- context.cncfCore.scope.processExecutionAdmissionOption.map(Consequence.success).getOrElse(
         Consequence.serviceUnavailable("Process Execution admission is not configured")
       )
-      execution <- admission.admitSbtForScopeC(context.cncfCore.scope, binding, operation, target.scenario)
+      execution <- admission.admitSbtForScopeC(context.cncfCore.scope, binding, operation, target.scenario, target.suiteClasses)
     } yield execution
 
   def prepareC(context: ExecutionContext, target: SbtTarget, operation: SbtOperation,
@@ -566,6 +605,11 @@ private[cncf] object SbtExecutionAdmission {
       estimated <- SbtValidationEstimate.applyC(target, operation,
         lint.definition._sbt_metadata.map(_.testClasses).getOrElse(Vector.empty), limits)
       captured <- SbtCompilerCapture.prepareC(lint.copy(effectiveLimits = estimated), target.compilerEvidenceRequested)
+      _ <- if (target.suiteClasses.isEmpty) Consequence.unit else {
+        val arguments = captured.effectiveArguments
+        ProcessArgumentPolicy(Vector.empty, permittedArgumentVectors = Set(arguments))
+          .validateC(arguments, captured.effectiveLimits)
+      }
     } yield captured
 
   /** Tagged executions have no WorkArea projections or caller-provided process input. */
@@ -1632,14 +1676,40 @@ final case class SbtCompletionTargetIdentity(
   scopedInput: Option[SbtScopedInput],
   lintIdentity: Option[(String, String)],
   testScope: SbtTestScope,
-  compilerEvidenceRequested: Boolean
+  compilerEvidenceRequested: Boolean,
+  suiteClasses: Option[Vector[String]] = None
 ) {
+  def this(workspaceId: WorkspaceId, scenario: Option[SbtScenarioSelection],
+    validationEstimate: Option[SbtCompletionTargetIdentity.Estimate], validationMode: Option[String],
+    validationProvider: Option[String], validationDiscovery: Boolean, validationBatch: Vector[SbtValidationMode.Case],
+    scopedInput: Option[SbtScopedInput], lintIdentity: Option[(String, String)], testScope: SbtTestScope,
+    compilerEvidenceRequested: Boolean) =
+    this(workspaceId, scenario, validationEstimate, validationMode, validationProvider, validationDiscovery,
+      validationBatch, scopedInput, lintIdentity, testScope, compilerEvidenceRequested, None)
+
+  def copy(workspaceId: WorkspaceId, scenario: Option[SbtScenarioSelection],
+    validationEstimate: Option[SbtCompletionTargetIdentity.Estimate], validationMode: Option[String],
+    validationProvider: Option[String], validationDiscovery: Boolean, validationBatch: Vector[SbtValidationMode.Case],
+    scopedInput: Option[SbtScopedInput], lintIdentity: Option[(String, String)], testScope: SbtTestScope,
+    compilerEvidenceRequested: Boolean): SbtCompletionTargetIdentity =
+    SbtCompletionTargetIdentity(workspaceId, scenario, validationEstimate, validationMode, validationProvider,
+      validationDiscovery, validationBatch, scopedInput, lintIdentity, testScope, compilerEvidenceRequested, suiteClasses)
+
   private[processexecution] def classificationTarget: SbtTarget =
     SbtTarget(workspaceId, scenario, validationMode = validationMode, validationProvider = validationProvider,
-      validationDiscovery = validationDiscovery, validationBatch = validationBatch, testScope = testScope)
+      validationDiscovery = validationDiscovery, validationBatch = validationBatch, testScope = testScope,
+      suiteClasses = suiteClasses)
 }
 
 object SbtCompletionTargetIdentity {
+  def apply(workspaceId: WorkspaceId, scenario: Option[SbtScenarioSelection],
+    validationEstimate: Option[Estimate], validationMode: Option[String], validationProvider: Option[String],
+    validationDiscovery: Boolean, validationBatch: Vector[SbtValidationMode.Case], scopedInput: Option[SbtScopedInput],
+    lintIdentity: Option[(String, String)], testScope: SbtTestScope,
+    compilerEvidenceRequested: Boolean): SbtCompletionTargetIdentity =
+    new SbtCompletionTargetIdentity(workspaceId, scenario, validationEstimate, validationMode, validationProvider,
+      validationDiscovery, validationBatch, scopedInput, lintIdentity, testScope, compilerEvidenceRequested)
+
   sealed trait RegisteredInput
 
   object RegisteredInput {
@@ -1673,7 +1743,8 @@ object SbtCompletionTargetIdentity {
     }
     SbtCompletionTargetIdentity(target.workspaceId, target.scenario, estimate, target.validationMode,
       target.validationProvider, target.validationDiscovery, target.validationBatch, target.scopedInput,
-      target.lintInput.map(value => (value.identity, value.revision)), target.testScope, target.compilerEvidenceRequested)
+      target.lintInput.map(value => (value.identity, value.revision)), target.testScope, target.compilerEvidenceRequested,
+      target.suiteClasses)
   }
 }
 
@@ -1726,8 +1797,15 @@ object SbtCompletionEvidence {
       val operation = SbtOperation.valueOf(provenance.operation)
       require(provenance.origin == ProcessCompletionOrigin.IntegratedSbt && provenance.family == "sbt" &&
         workspace.identity == target.workspaceId.print)
+      require(target.suiteClasses.forall(classes => operation == SbtOperation.TestOnly &&
+        SbtTestSelectionPolicy.validClasses(classes) && target.scenario.isEmpty && target.validationMode.isEmpty &&
+        target.validationProvider.isEmpty && target.validationBatch.isEmpty && !target.validationDiscovery))
       evidence.testSelection.foreach {
         case SbtTestSelectionResult.Verified(classes, suites, tests) =>
+          target.suiteClasses.foreach { selected =>
+            require(classes == selected && tests >= selected.size.toLong && evidence.testObservation.exists(observation =>
+              SbtTestSelectionPolicy.exactSuiteObservation(selected, observation)))
+          }
           require(SbtTestSelectionPolicy.validClasses(classes) && suites == classes.size && tests > 0)
           if (operation == SbtOperation.TestOnly) {
             target.scenario.foreach(selected =>

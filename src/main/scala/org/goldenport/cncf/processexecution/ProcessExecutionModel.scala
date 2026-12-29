@@ -713,6 +713,24 @@ object ProcessProgramDefinition {
         definition._git_metadata)
   }
 
+  private[processexecution] def narrowSbtSuitesC(
+    definition: ProcessProgramDefinition,
+    suiteclasses: Vector[String]
+  ): Consequence[ProcessProgramDefinition] = for {
+    _ <- SbtTestSelectionPolicy.validateC(SbtOperation.TestOnly, suiteclasses)
+    metadata <- definition._sbt_metadata.filter(_.operation == SbtOperation.TestOnly)
+      .map(Consequence.success).getOrElse(Consequence.configurationInvalid("Suite selection requires a typed TestOnly definition"))
+    allowed = metadata.suitePackage match {
+      case Some(prefix) => suiteclasses.forall(_.startsWith(prefix + "."))
+      case None => suiteclasses.forall(metadata.testClasses.contains)
+    }
+    _ <- if (allowed) Consequence.unit else Consequence.argumentPolicyViolation(
+      "suiteClasses", "sbt.execution.test-selection", "exact suite in the current host TestOnly scope", "unapproved")
+    arguments = definition.fixedArguments.dropRight(1) ++ suiteclasses.map(name => s"testOnly $name")
+    narrowed <- fromSbtRuntimeC(definition.capability, definition.safeProgramIdentity, definition._executable_location,
+      arguments, definition.maximumLimits, definition._environment.values, metadata.copy(testClasses = suiteclasses))
+  } yield narrowed
+
   private[processexecution] def withSbtValidationBatchC(
     definition: ProcessProgramDefinition, tasks: Vector[String]
   ): Consequence[ProcessProgramDefinition] = {
@@ -1033,6 +1051,14 @@ final class ProcessExecutionAdmission private (
     binding: WorkspaceBinding,
     operation: SbtOperation,
     scenario: Option[SbtScenarioSelection] = None
+  ): Consequence[ResolvedProcessExecution] = admitSbtForScopeC(scope, binding, operation, scenario, None)
+
+  private[cncf] def admitSbtForScopeC(
+    scope: ScopeContext,
+    binding: WorkspaceBinding,
+    operation: SbtOperation,
+    scenario: Option[SbtScenarioSelection],
+    suiteclasses: Option[Vector[String]]
   ): Consequence[ResolvedProcessExecution] =
     for {
       owner <- WorkspaceExecutionAdmission.componentIdC(scope)
@@ -1043,7 +1069,10 @@ final class ProcessExecutionAdmission private (
       )
       definition <- policy.sbtDefinitionC(binding, operation)
       grant <- admission._grant_c(definition.capability)
-      narrowed <- ProcessProgramDefinition.narrowSbtScenarioC(definition, scenario)
+      narrowed <- suiteclasses match {
+        case Some(classes) => ProcessProgramDefinition.narrowSbtSuitesC(definition, classes)
+        case None => ProcessProgramDefinition.narrowSbtScenarioC(definition, scenario)
+      }
       execution <- policy.resolveSbtC(narrowed, grant)
     } yield execution
 

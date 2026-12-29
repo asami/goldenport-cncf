@@ -77,10 +77,13 @@ object SbtValidationMode {
 
   private[cncf] def specializeBatchC(execution: ResolvedProcessExecution, target: SbtTarget,
     operation: SbtOperation): Consequence[ResolvedProcessExecution] = {
-    val dynamic = execution.definition._sbt_metadata.exists(_.discoveredTests)
+    val metadataoption = execution.definition._sbt_metadata
     if (target.validationBatch == null) Consequence.configurationInvalid("Invalid null validation batch")
-    else if (target.validationBatch.isEmpty && !dynamic) Consequence.success(execution)
-    else if (target.validationBatch.isEmpty) Consequence.serviceUnavailable("Dynamic TestOnly requires an exact discovered variant batch")
+    else if (target.validationBatch.isEmpty) {
+      if (target.suiteClasses.isEmpty && metadataoption.exists(x => x.discoveredTests || x.suitePackage.nonEmpty))
+        Consequence.serviceUnavailable("Dynamic TestOnly requires an admitted suite selection or an exact discovered variant batch")
+      else Consequence.success(execution)
+    }
     else for {
       metadata <- execution.definition._sbt_metadata.map(Consequence.success).getOrElse(
         Consequence.serviceUnavailable("Exact batch requires independent ordinary TestOnly authority"))

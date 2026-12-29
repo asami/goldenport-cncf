@@ -181,6 +181,16 @@ class SbtValidationDiscoverySpec extends AnyWordSpec with Matchers with GivenWhe
         |  }
         |}
         |""".stripMargin)
+      val ordinary = Files.createDirectories(checkout.resolve("src/test/scala/ordinary/spec"))
+      Files.writeString(ordinary.resolve("OrdinarySpec.scala"), """package ordinary.spec
+        |import org.scalatest.wordspec.AnyWordSpec
+        |class FirstSpec extends AnyWordSpec {
+        |  "the first suite" should { "run" in { assert(true) } }
+        |}
+        |class SecondSpec extends AnyWordSpec {
+        |  "the second suite" should { "run" in { assert(true) } }
+        |}
+        |""".stripMargin)
       val workspace = WorkspaceExecutionAdmission.createC(Vector(workspaceid -> checkout, ownerid -> ownerroot),
         Vector(WorkspaceGrant(owner, workspaceid, WorkspacePermission.Manage),
           WorkspaceGrant(owner, ownerid, WorkspacePermission.ReadOnly))).toOption.get
@@ -193,10 +203,11 @@ class SbtValidationDiscoverySpec extends AnyWordSpec with Matchers with GivenWhe
       val declaration = SbtValidationDiscovery.Binding("project", "project-tests", "1", "project.spec")
       val compile = SbtProgramDefinition.createC(binding, SbtOperation.TestCompile, compilecap,
         "scoped-test-compile", Paths.get("sbt"), limits, environment, discovery = Some(declaration)).toOption.get
-      val test = SbtProgramDefinition.createC(binding, SbtOperation.TestOnly, testcap,
-        "scoped-test-only", Paths.get("sbt"), limits, environment,
+      val test = SbtProgramDefinition.prepareC(SbtOperation.TestOnly, testcap,
+        "scoped-test-only", Paths.get("sbt"), limits, environment, Vector.empty,
         validationMode = Some(SbtValidationMode.Binding(Set("test"), "fixture")),
-        discovery = Some(declaration), discoveredTests = true).toOption.get
+        discovery = Some(declaration), discoveredTests = true, suitePackage = Some("ordinary.spec"))
+        .flatMap(_.bindC(binding)).toOption.get
       val policy = ProcessExecutionPolicy.createC(Vector(compile, test)).toOption.get
       val admission = ProcessExecutionAdmission.forComponentsC(policy,
         Map(owner -> Vector(ProcessExecutionGrant(compilecap), ProcessExecutionGrant(testcap)))).toOption.get
@@ -245,7 +256,12 @@ class SbtValidationDiscoverySpec extends AnyWordSpec with Matchers with GivenWhe
         Files.write(root.resolve("test-stdout.bin"), tested.processResult.stdout.content.toArray)
         Files.write(root.resolve("test-stderr.bin"), tested.processResult.stderr.content.toArray)
         Files.writeString(root.resolve("result.txt"), s"compile=$compileargs\ntest=$testargs\ndiscovery=${compiled.discovery}\nselected=$selected\ncompileTermination=${compiled.processResult.termination}\ntestTermination=${tested.processResult.termination}\nbatch=${tested.batch}\n")
-        Then("the exact selected path precedes all tasks and both real processes retain their results")
+        val suites = Vector("ordinary.spec.FirstSpec", "ordinary.spec.SecondSpec")
+        val wholetarget = SbtTarget(workspaceid, scopedInput = Some(selection), suiteClasses = Some(suites))
+        val whole = new UnitOfWorkInterpreter(uow).interpret(UnitOfWorkOp.SbtExec(wholetarget, SbtOperation.TestOnly)).toOption.get
+        Files.write(root.resolve("whole-suite-stdout.bin"), whole.processResult.stdout.content.toArray)
+        Files.write(root.resolve("whole-suite-stderr.bin"), whole.processResult.stderr.content.toArray)
+        Then("the scoped input is applied and the exact case and whole suites have verified reports")
         val property = "-Dsm.artifact.selection=" + selectionpath.toString
         compileargs.count(_ == property) shouldBe 1
         compileargs.indexOf(property) should be < compileargs.indexOf("Test / compile")
@@ -257,6 +273,9 @@ class SbtValidationDiscoverySpec extends AnyWordSpec with Matchers with GivenWhe
         tested.outcome shouldBe SbtExecutionOutcome.Succeeded
         tested.batch.get.map(_.selected) shouldBe Vector(variant)
         tested.batch.get.map(_.status) shouldBe Vector("passed")
+        whole.outcome shouldBe SbtExecutionOutcome.Succeeded
+        whole.testSelection shouldBe Some(SbtTestSelectionResult.Verified(suites, 2, 2L))
+        whole.testObservation.map(_.nameConfirmation) shouldBe Some(SbtSuiteNameConfirmation.Complete)
         Files.readString(selectionpath) shouldBe envelope
         info(s"Scoped managed SBT evidence: $root; selected=${operation.selector}; compile=${compiled.processResult.termination}; test=${tested.processResult.termination}; batch=${tested.batch}")
       } finally {

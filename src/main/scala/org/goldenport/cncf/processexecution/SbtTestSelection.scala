@@ -48,7 +48,10 @@ object SbtTestReassessment {
     SbtTestSelectionDecoder.assessFull(result)
 
   def reassess(target: SbtTarget, testClasses: Vector[String], result: ProcessExecutionResult): SbtExecutionResult = {
-    val assessment = assess(testClasses, result, target.scenario)
+    val assessment = target.suiteClasses match {
+      case Some(classes) => SbtTestSelectionDecoder.assessSuites(classes, result)
+      case None => assess(testClasses, result, target.scenario)
+    }
     val selection = assessment.selection match {
       case verified @ SbtTestSelectionResult.Verified(_, _, count) =>
         if (target.validationEstimate.forall(_.leaves.size.toLong == count)) verified
@@ -67,6 +70,12 @@ private[cncf] object SbtTestSelectionPolicy {
         x.matches("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+")) &&
       testClasses.distinct.size == testClasses.size &&
       testClasses.map(_.split('.').last).distinct.size == testClasses.size
+
+  def exactSuiteObservation(classes: Vector[String], observation: SbtTestObservation): Boolean =
+    observation.nameConfirmation == SbtSuiteNameConfirmation.Complete &&
+      observation.suiteNames.size == classes.size && classes.zip(observation.suiteNames).forall { case (name, observed) =>
+        observed == name || observed == name.substring(name.lastIndexOf('.') + 1)
+      }
 
   def validateC(operation: SbtOperation, testClasses: Vector[String]): Consequence[Unit] =
     if ((operation == SbtOperation.TestOnly && validClasses(testClasses)) ||
@@ -95,6 +104,26 @@ private[cncf] object SbtTestSelectionDecoder {
 
   def assessFull(result: ProcessExecutionResult): Either[SbtTestSelectionFailure, SbtFullTestReport] =
     _passing_stdout(result).flatMap(_full_report)
+
+  /** Explicit whole-suite execution emits one positive ScalaTest report for each SBT command. */
+  def assessSuites(classes: Vector[String], result: ProcessExecutionResult): SbtTestAssessment = {
+    import SbtTestSelectionFailure.*
+    val verified = for {
+      _ <- Either.cond(SbtTestSelectionPolicy.validClasses(classes), (), MissingSelection)
+      stdout <- _passing_stdout(result)
+      reports <- _full_blocks(stdout)
+      _ <- Either.cond(reports.size == classes.size && classes.zip(reports).forall { case (name, report) =>
+        val shortname = name.substring(name.lastIndexOf('.') + 1)
+        report.completed == 1L && (report.headers == Vector(name) || report.headers == Vector(shortname))
+      }, (), SuiteMismatch)
+      aggregate <- _sum_full_report(reports)
+    } yield SbtTestAssessment(SbtTestSelectionResult.Verified(classes, classes.size, aggregate.testsRun),
+      SbtTestObservation(reports.flatMap(_.headers), SbtSuiteNameConfirmation.Complete,
+        Some(aggregate.testsRun), Some(aggregate.completedSuites), Some(0L), Some(aggregate.testsRun),
+        Some(0L), Some(0L), None, None, Vector.empty, captureComplete = true))
+    verified.fold(reason => SbtTestAssessment(SbtTestSelectionResult.Rejected(reason),
+      assess(classes, result).observation), identity)
+  }
 
   /** The build runs one suite per report. Require that suite's success events
     * between the preceding report and this summary before admitting the block.

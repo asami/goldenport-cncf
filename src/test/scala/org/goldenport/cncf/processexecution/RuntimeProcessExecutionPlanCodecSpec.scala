@@ -1163,6 +1163,27 @@ final class RuntimeProcessExecutionPlanCodecSpec extends AnyWordSpec with Matche
       _decode(nooptin).isFaillure shouldBe true
     }
 
+    "round-trip a whole-suite package on the already granted whole TestOnly operation" in {
+      Given("one existing TestOnly grant and an optional literal package declaration")
+      val original = _v2_root(_directory())
+      val base = original.hcursor.get[Vector[Json]]("sbtPrograms").toOption.get.head
+      val test = base.mapObject(_.add("operation", Json.fromString("test-only")).add("testClasses", Json.arr())
+        .add("suitePackage", Json.fromString("project.spec")))
+      val wire = original.mapObject(_.add("sbtPrograms", Json.arr(test)))
+      val invalid = Vector(
+        test.mapObject(_.add("suitePackage", Json.fromString("project.spec.*"))),
+        test.mapObject(_.add("testClasses", Json.arr(Json.fromString("project.spec.LegacySpec")))),
+        base.mapObject(_.add("suitePackage", Json.fromString("project.spec"))))
+      When("the host decodes and re-encodes the valid plan and checks invalid declarations")
+      val restored = _take(_decode(wire))
+      val encoded = _take(RuntimeProcessExecutionPlanCodec.encode(restored)).asInstanceOf[ConfigurationValue.StringValue]
+      val refusals = invalid.map(value => _decode(original.mapObject(_.add("sbtPrograms", Json.arr(value)))))
+      Then("the package survives wire round-trip and mixed or malformed declarations fail")
+      restored.sbtDeclarations.head.suitePackage shouldBe Some("project.spec")
+      parse(encoded.value).toOption.get shouldBe wire
+      refusals.forall(_.isFaillure) shouldBe true
+    }
+
     "retain optional shared mode bindings and refuse unsupported declarations without changing legacy bytes" in {
       Given("an ordinary TestOnly host binding with canonical modes and an explicit actual fixture adapter")
       val directory = _directory()

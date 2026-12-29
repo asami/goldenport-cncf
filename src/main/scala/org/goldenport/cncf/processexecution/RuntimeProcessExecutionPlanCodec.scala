@@ -389,7 +389,8 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
     val dynamic = if (x.discoveredTests) discovery.mapObject(_.add("discoveredTests", Json.True)) else discovery
     val lint = if (x.lintInput) dynamic.mapObject(_.add("lintInput", Json.True)) else dynamic
     val wrapped = x.serialWrapper.fold(lint)(path => lint.mapObject(_.add("serialWrapper", Json.fromString(path.toString))))
-    if (x.useHostJava) wrapped.mapObject(_.add("useHostJava", Json.True)) else wrapped
+    val java = if (x.useHostJava) wrapped.mapObject(_.add("useHostJava", Json.True)) else wrapped
+    x.suitePackage.fold(java)(name => java.mapObject(_.add("suitePackage", Json.fromString(name))))
   }
 
   private def _workspace(json: Json, gitroot: Boolean): Either[String, WorkspaceRuntimeDeclaration] = for {
@@ -422,7 +423,7 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
     names = Set("target", "operation", "capability", "identity", "sbtExecutable", "limits", "environment") ++
       (if (operationtext == "test-only") Set("testClasses") else Set.empty[String]) ++
       (if (json.asObject.exists(_.contains("validationMode"))) Set("validationMode") else Set.empty[String]) ++
-      (Set("validationDiscovery", "discoveredTests", "lintInput") ++
+      (Set("validationDiscovery", "discoveredTests", "lintInput", "suitePackage") ++
         (if (allowserialwrapper) Set("serialWrapper", "useHostJava") else Set.empty[String]))
         .filter(name => json.asObject.exists(_.contains(name)))
     obj <- _fields(json, names)
@@ -458,7 +459,11 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
       case None => Right(false)
       case Some(value) => value.asBoolean.filter(_ == true).toRight("discoveredTests must be absent or true")
     }
-    _ <- if (dynamic && operation == SbtOperation.TestOnly && classes.isEmpty) Right(())
+    suitepackage <- obj("suitePackage") match {
+      case None => Right(None)
+      case Some(_) => _string(obj, "suitePackage").map(Some(_))
+    }
+    _ <- if ((dynamic || suitepackage.nonEmpty) && operation == SbtOperation.TestOnly && classes.isEmpty) Right(())
       else _valid(SbtTestSelectionPolicy.validateC(operation, classes))
     lint <- obj("lintInput") match {
       case None => Right(false)
@@ -488,7 +493,7 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
       } yield Some(binding)
     }
   } yield SbtRuntimeDeclaration(target, operation, capability, identity, executable, limits,
-    environment, classes, mode, discovery, dynamic, lint, wrapper, usehostjava)
+    environment, classes, mode, discovery, dynamic, lint, wrapper, usehostjava, suitepackage)
 
   private def _git_program(json: Json): Either[String, GitRuntimeDeclaration] = for {
     operationtext <- json.hcursor.get[String]("operation").left.map(_ => "Invalid typed Git operation")

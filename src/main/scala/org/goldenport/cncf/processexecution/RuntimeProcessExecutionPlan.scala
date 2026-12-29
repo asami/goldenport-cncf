@@ -56,7 +56,8 @@ private[cncf] final case class SbtRuntimeDeclaration(
   validationDiscovery: Option[SbtValidationDiscovery.Binding] = None, discoveredTests: Boolean = false,
   lintInput: Boolean = false,
   serialWrapper: Option[Path] = None,
-  useHostJava: Boolean = false
+  useHostJava: Boolean = false,
+  suitePackage: Option[String] = None
 )
 
 private[cncf] final case class GitRuntimeDeclaration(
@@ -360,7 +361,7 @@ private[cncf] object RuntimeProcessExecutionPlan {
         java.fold(declaration.environment)(_.sbtEnvironment(declaration.environment)),
         declaration.testClasses,
         declaration.validationMode, discovery, declaration.discoveredTests, declaration.lintInput, declaration.serialWrapper,
-        java.map(_.home))
+        java.map(_.home), declaration.suitePackage)
     } yield values :+ (declaration.target -> definition) }
     gittagged <- allgit.foldLeft(Consequence.success(Vector.empty[(WorkspaceId, PreparedGitProgram)])) { (prior, declaration) => for {
       values <- prior
@@ -446,7 +447,8 @@ private[cncf] object RuntimeProcessExecutionPlan {
         else Consequence.success(ProcessProgramDefinition.bindPrepared(program.definition,
           sbt = Some(SbtProgramMetadata(binding, program.operation, program.testclasses,
             validationMode = program.validationmode, discovery = program.discovery,
-            discoveredTests = program.discoveredtests, lintEnabled = program.lintenabled, serialWrapper = program.serialwrapper)))))
+            discoveredTests = program.discoveredtests, lintEnabled = program.lintenabled,
+            serialWrapper = program.serialwrapper, suitePackage = program.suitepackage)))))
       git <- _bind_c_(prepared.git, workspace, (program: PreparedGitProgram, binding: WorkspaceBinding) =>
         if (!binding.isDormant && !binding.isUnavailable) program.bindC(binding)
         else Consequence.success(ProcessProgramDefinition.bindPrepared(program.definition, git = Some(program.parameters.bind(binding)))))

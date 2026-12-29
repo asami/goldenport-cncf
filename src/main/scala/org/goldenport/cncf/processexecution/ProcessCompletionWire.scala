@@ -347,7 +347,9 @@ private[processexecution] object SbtCompletionWire {
       case _ => throw new IllegalArgumentException("Invalid retained SBT lint identity")
     }
     val compiler = cursor.get[Boolean]("compilerEvidenceRequested").fold(throw _, identity)
-    SbtCompletionTargetIdentity(workspace, scenario, estimate, mode, provider, discovery, batch, scoped, lint, scope, compiler)
+    val classes = cursor.get[Option[Vector[String]]]("suiteClasses").fold(throw _, identity)
+    SbtCompletionTargetIdentity(workspace, scenario, estimate, mode, provider, discovery, batch, scoped, lint,
+      scope, compiler, classes)
   }
 
   private def _read_scoped(json: Json): SbtScopedInput = {
@@ -451,7 +453,9 @@ private[processexecution] object SbtCompletionWire {
         publication.repository.value, publication.staging.value))))),
     "lintInput" -> _optional(value.lintIdentity)(input => _strings(Vector(input._1, input._2))),
     "testScope" -> Json.fromString(value.testScope.toString),
-    "compilerEvidenceRequested" -> Json.fromBoolean(value.compilerEvidenceRequested))
+    "compilerEvidenceRequested" -> Json.fromBoolean(value.compilerEvidenceRequested)).mapObject { fields =>
+    value.suiteClasses.fold(fields)(classes => fields.add("suiteClasses", _strings(classes)))
+  }
 
   private def _scenario(value: SbtScenarioSelection): Json = Json.arr(
     Json.fromString(value.suiteClassName), Json.fromString(value.testName),

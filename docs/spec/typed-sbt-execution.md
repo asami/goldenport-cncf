@@ -393,8 +393,8 @@ termination limits, Job cancellation, descendant cleanup and closure apply.
 `testObservation: Option[SbtTestObservation] = None`; existing three-argument
 source calls remain valid. The observation is immutable reporter data, with
 literal suite names and their confirmation, optional counts, failure details
-and capture completeness. Its presence does not supply verification or alter
-outcome decisions. Compile/Test/FixCheck `outcome` is `Succeeded` for `Exited(0)`,
+and capture completeness. Fixed and exact-case TestOnly retain the existing
+report interpretation. Compile/Test/FixCheck `outcome` is `Succeeded` for `Exited(0)`,
 `Failed(exitCode)` for nonzero exit, and `Incomplete(termination)` for launch
 failure, timeout, cancellation, output limit or artifact limit. Captures,
 truncation, byte/artifact counts, elapsed duration and safe identity are
@@ -422,8 +422,8 @@ exit zero alone cannot establish test success.
 The producer exposes `testObservation`: literal observed suite names, name
 confirmation (`Complete`, `Partial`, `Unknown`, or `Contradictory`), all parsed
 summary counts, failure marker details, and whether both captures are complete and strictly decoded. Incomplete captures retain safely decoded, newline-terminated observations preceding malformed bytes; an unterminated tail is not an observation. Missing headers are unknown, not
-requested names; partial matching headers do not prevent success when the exact
-suite count and positive passing counts are established. Contrary or duplicate
+requested names. In the fixed legacy path, partial matching headers do not
+prevent success when the exact suite count and positive passing counts are established. Contrary or duplicate
 names and mismatched suite counts fail. Both captures must be complete and strict
 UTF-8 for verification. Reporter info lines contain one ordered ScalaTest summary
 and pass marker; unrelated warning and unprefixed log lines are ignored. Malformed,
@@ -682,6 +682,18 @@ extra, missing, ambiguous, invalid UTF-8, incomplete or failed output cannot
 supply a successful artifact view. No convenient last-line inference is used.
 Absent declarations preserve the original command and host encoding.
 
+An ordinary typed TestOnly request can select complete suites via
+`SbtTarget.suiteClasses`. A fixed TestOnly definition allows a subset of its
+fixed classes. To select from a package, the host declares a TestOnly
+`suitePackage` with empty `testClasses`. Existing workspace, component and
+operation grants apply. This package grants the normal Test configuration for
+the selected suites. The exact names are input to the invocation, bounded to
+16 unique full class names within the declared scope. This form cannot be
+combined with scenarios or managed mode, batch or discovery selectors.
+One SBT process runs one TestOnly command per class. Each class must be observed
+in its own ordered ScalaTest report with at least one passing test. The durable
+result retains the requested list for attribution.
+
 The returned typed build view is observation data. It grants no TestOnly or
 live/provider permission. Dynamic exact selection requires a separately declared
 TestOnly program with its own capability, Manage authority, `discoveredTests:
@@ -691,8 +703,8 @@ owner; it does not inherit that owner's process grant. Missing independent
 TestOnly authority refuses before launch. Static TestOnly class declarations
 retain their existing behavior and bounds.
 
-The producer accepts only validated exact case/parameter/mode selectors and
-constructs its closed semicolon-separated ScalaTest task sequence. Up to 64
+For discovered batches, the producer accepts validated exact case/parameter/mode
+selectors and constructs its closed semicolon-separated ScalaTest task sequence. Up to 64
 variants share one ordinary SBT invocation, with grouping further constrained by
 the actual host's finite argument budget. Every task has its own ConfigMap and
 framework lifecycle; fork configuration remains the project's ordinary Test
