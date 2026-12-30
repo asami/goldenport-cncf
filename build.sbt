@@ -525,6 +525,9 @@ lazy val root = project
     ),
 
     libraryDependencies ++= Seq(
+      // Scala 3 syntax inspection for the bounded finding reinspection adapter.
+      ("org.scalameta" %% "scalameta" % "4.9.3").cross(CrossVersion.for3Use2_13),
+
       // Functional core
       "org.typelevel" %% "cats-core"   % "2.10.0",
       "org.typelevel" %% "cats-free"   % "2.10.0",
