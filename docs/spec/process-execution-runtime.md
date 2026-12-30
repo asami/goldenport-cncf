@@ -589,3 +589,41 @@ runtime preflight. The packaged recipes never replace it. Authority refusals, in
 exit and termination outcomes retain their normal contracts. PATH discovery
 does not select a substitute process or decide whether the workflow can
 continue.
+
+## Home-approved programs from installed CARs
+
+CNCF combines three inputs to admit a packaged process program.
+
+- The selected provider's canonical `component-descriptor.json` declares
+  `extensionBindings.processProgramExports`. Each named group contains
+  `programsResource` and `executables`. The programs resource is a JSON array
+  of process program definitions. Each executable slot names a bounded resource
+  from the same pinned CAR's `component/main.jar`.
+- The selected consumer's canonical descriptor declares
+  `extensionBindings.processProgramImports`. Each import names an exact
+  `provider` ComponentId, a `group`, and distinct requested `capabilities`.
+  The importing ComponentId is the grant owner. Ambiguous component
+  instances and development claims cannot acquire an automatic grant.
+- The physical operator Home file under `~/.textus` supplies the structured
+  `textus.subsystem.process-execution.packaged-programs` value. It is keyed
+  by provider ComponentId and group. Each group has an explicit `enabled`
+  boolean and optional `paths` and `environment` maps. Project, test Home
+  and other launch-selected sources cannot grant or widen these settings.
+
+In a program definition a whole-value executable reference selects a
+provider executable slot. CNCF installs the bytes in an owner-only
+temporary directory managed by the runtime SystemNode. Whole-value fixed
+argument references select absolute executable paths from the Home
+`paths` map. Environment references select the same named entry from
+the Home `environment` map. Literal arguments, literals in the process
+environment, the argument policy, and limits are set by the provider.
+CNCF uses the ordinary program decoder and component-scoped execution
+admission. Workspace and file permissions are independently admitted as
+usual.
+
+A matching existing host definition retains its grants and limits.
+Home enablement can add missing capabilities without overriding existing
+definitions. Home disablement removes only the importing component's
+matching grants. Other components and workspace grants retain their
+current plan. An unavailable optional program leaves unrelated programs
+usable and reports its unavailable status at the importing capability.

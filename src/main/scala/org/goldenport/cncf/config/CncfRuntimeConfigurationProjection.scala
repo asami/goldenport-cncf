@@ -12,7 +12,8 @@ import org.goldenport.configuration.source.ConfigurationSource
  * never loads a physical source and must not receive a merged configuration.
  *
  * @since   Aug.  3, 2026
- * @version Aug.  4, 2026
+ *  version Aug.  4, 2026
+ * @version Dec. 30, 2026
  * @author  ASAMI, Tomoharu
  */
 object CncfRuntimeConfigurationProjection {
@@ -224,7 +225,7 @@ object CncfRuntimeConfigurationProjection {
       case Some(raw) if consolidated => raw
       case Some(raw) =>
         ConfigurationDocument.Object(
-          _flatten_document(raw)
+          _flatten_document(raw, retainedObjects = Set(CncfConfigurationParameterCatalog.PACKAGED_PROCESS_PROGRAMS_KEY))
             .collect { case (spelling, value) if spellings.contains(spelling) => spelling -> value }
             .map { case (spelling, value) =>
               ConfigurationDocument.Field(spelling, ConfigurationDocument.Scalar(value))
@@ -233,7 +234,7 @@ object CncfRuntimeConfigurationProjection {
       case None if consolidated => _document(source.value.values)
       case None =>
         ConfigurationDocument.Object(
-          _flatten(source.value.values)
+          _flatten(source.value.values, retainedObjects = Set(CncfConfigurationParameterCatalog.PACKAGED_PROCESS_PROGRAMS_KEY))
         .collect { case (spelling, value) if spellings.contains(spelling) => spelling -> value }
         .groupBy(_._1)
         .values
@@ -364,12 +365,15 @@ object CncfRuntimeConfigurationProjection {
 
   private def _flatten_document(
     document: ConfigurationDocument,
-    prefix: Vector[String] = Vector.empty
+    prefix: Vector[String] = Vector.empty,
+    retainedObjects: Set[String] = Set.empty
   ): Vector[(String, org.goldenport.configuration.ConfigurationValue)] =
     document match {
+      case objectvalue: ConfigurationDocument.Object if retainedObjects(prefix.mkString(".")) =>
+        Vector(prefix.mkString(".") -> _document_value(objectvalue))
       case ConfigurationDocument.Object(fields) =>
         fields.flatMap { field =>
-          _flatten_document(field.value, prefix :+ field.name)
+          _flatten_document(field.value, prefix :+ field.name, retainedObjects)
         }
       case ConfigurationDocument.Scalar(value) => Vector(prefix.mkString(".") -> value)
       case ConfigurationDocument.Sequence(values) =>
@@ -395,13 +399,14 @@ object CncfRuntimeConfigurationProjection {
 
   private def _flatten(
     values: Map[String, org.goldenport.configuration.ConfigurationValue],
-    prefix: Vector[String] = Vector.empty
+    prefix: Vector[String] = Vector.empty,
+    retainedObjects: Set[String] = Set.empty
   ): Vector[(String, org.goldenport.configuration.ConfigurationValue)] =
     values.toVector.flatMap { case (key, value) =>
       val path = prefix :+ key
       value match {
-        case org.goldenport.configuration.ConfigurationValue.ObjectValue(nested) =>
-          _flatten(nested, path)
+        case org.goldenport.configuration.ConfigurationValue.ObjectValue(nested) if !retainedObjects(path.mkString(".")) =>
+          _flatten(nested, path, retainedObjects)
         case scalar =>
           Vector(path.mkString(".") -> scalar)
       }

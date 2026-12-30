@@ -95,7 +95,7 @@ import org.goldenport.cncf.spi.SpiResolver
  *  version Sep.  8, 2026
  *  version Oct. 26, 2026
  *  version Nov. 17, 2026
- * @version Dec. 26, 2026
+ * @version Dec. 30, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cli] trait CncfRuntimeInstanceLifecyclePart {
@@ -409,7 +409,7 @@ private[cli] trait CncfRuntimeInstanceLifecyclePart {
     val iodefaultmaximumbytes = runtimeconfigurationpreflight.flatMap { preflight =>
       preflight.bindings.value(CncfConfigurationParameterCatalog.ioDefaultMaximumBytes).TAKE
     }.getOrElse(IoDefaultParameters.resolveC(configuration).TAKE)
-    val processplan = runtimeconfigurationpreflight.flatMap { preflight =>
+    val baseprocessplan = runtimeconfigurationpreflight.flatMap { preflight =>
       SubsystemProcessExecutionConfiguration.admitWithPackagedScalaToolsC(
         preflight.bindings, preflight.identity, iodefaultmaximumbytes, preflight.descriptor).TAKE
     }
@@ -436,6 +436,11 @@ private[cli] trait CncfRuntimeInstanceLifecyclePart {
     observe_info(systemnodeshutdownconfiguration.observationMessage)
     val systemnode = SystemNode.create(systemnodeshutdownconfiguration)
     val subsystem0 = try {
+      val processplan = runtimeconfigurationpreflight.fold(baseprocessplan) { preflight =>
+        org.goldenport.cncf.config.PackagedProcessExecutionConfiguration.admitC(
+          baseprocessplan, preflight.bindings, preflight.descriptor,
+          _merge_component_specs(resolvedactivespecs, resolvedsearchspecs), systemnode).TAKE
+      }
       val workarea = _create_global_context(runconfig)
       systemnode.ownRuntimeResourceC(workarea) match {
         case Consequence.Success(_) => ()

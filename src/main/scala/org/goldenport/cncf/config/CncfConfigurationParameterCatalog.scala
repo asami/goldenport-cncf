@@ -18,7 +18,7 @@ import org.goldenport.configuration.{CanonicalParameterId, ConfigurationParamete
  *  version Aug.  4, 2026
  *  version Oct. 31, 2026
  *  version Nov. 21, 2026
- * @version Dec. 20, 2026
+ * @version Dec. 30, 2026
  * @author  ASAMI, Tomoharu
  */
 final class CncfConfigurationParameterCatalog private[config] (
@@ -71,6 +71,7 @@ object CncfConfigurationParameterCatalog {
   val SUBSYSTEM_PROCESS_EXECUTION_PLAN_KEY = "textus.subsystem.process-execution.plan"
   val SUBSYSTEM_PROCESS_JAVA_HOME_KEY = org.goldenport.cncf.processexecution.HostJava.property
   val PACKAGED_SCALA_TOOLS_KEY = "textus.subsystem.process-execution.packaged-scala-tools"
+  val PACKAGED_PROCESS_PROGRAMS_KEY = "textus.subsystem.process-execution.packaged-programs"
   val SUBSYSTEM_HTTP_EXECUTION_PLAN_KEY = "textus.subsystem.http-execution.plan"
   val SUBSYSTEM_OPERATIONAL_OBSERVATION_PLAN_KEY = "textus.subsystem.operational-observation.plan"
   val OPERATION_MODE_KEY = "textus.operation-mode"
@@ -503,6 +504,11 @@ object CncfConfigurationParameterCatalog {
     _take(CanonicalParameterId.parse(SUBSYSTEM_PROCESS_EXECUTION_PLAN_KEY)), RuntimeProcessExecutionPlanDeclarationCodec))
   private val _subsystem_process_java_home_parameter = _profile_string_parameter(SUBSYSTEM_PROCESS_JAVA_HOME_KEY)
   private val _packaged_scala_tools_parameter = _profile_string_parameter(PACKAGED_SCALA_TOOLS_KEY)
+  private val _packaged_process_programs_parameter = _take(ConfigurationParameter.create(
+    _take(CanonicalParameterId.parse(PACKAGED_PROCESS_PROGRAMS_KEY)), new ConfigurationValueCodec[ConfigurationValue] {
+      def decode(value: ConfigurationValue): Consequence[ConfigurationValue] = Consequence.success(value)
+      def encode(value: ConfigurationValue): Consequence[ConfigurationValue] = Consequence.success(value)
+    }))
   private val _subsystem_http_execution_plan_parameter = _take(ConfigurationParameter.create(
     _take(CanonicalParameterId.parse(SUBSYSTEM_HTTP_EXECUTION_PLAN_KEY)), RuntimeHttpExecutionPlanCodec))
 
@@ -573,6 +579,10 @@ object CncfConfigurationParameterCatalog {
       _take(CncfConfigurationParameterDefinition.registered(
         PACKAGED_SCALA_TOOLS_KEY, Vector.empty, _packaged_scala_tools_parameter,
         Vector("selected CAR fixed Scala tool recipes"), isConfidential = false,
+        Set(CncfConfigurationTargetKind.SubsystemInstance))),
+      _take(CncfConfigurationParameterDefinition.registered(
+        PACKAGED_PROCESS_PROGRAMS_KEY, Vector.empty, _packaged_process_programs_parameter,
+        Vector("Home opt-in for installed CAR process programs"), isConfidential = true,
         Set(CncfConfigurationTargetKind.SubsystemInstance))),
       _take(CncfConfigurationParameterDefinition.registered(
         SUBSYSTEM_HTTP_EXECUTION_PLAN_KEY, Vector.empty, _subsystem_http_execution_plan_parameter,
@@ -660,6 +670,7 @@ object CncfConfigurationParameterCatalog {
     _subsystem_process_execution_plan_parameter
   private[cncf] val subsystemProcessJavaHome: ConfigurationParameter[String] = _subsystem_process_java_home_parameter
   private[cncf] val packagedScalaTools: ConfigurationParameter[String] = _packaged_scala_tools_parameter
+  private[cncf] val packagedProcessPrograms: ConfigurationParameter[ConfigurationValue] = _packaged_process_programs_parameter
   private[cncf] val subsystemHttpExecutionPlan: ConfigurationParameter[RuntimeHttpExecutionPlan] =
     _subsystem_http_execution_plan_parameter
   private[cncf] val subsystemOperationalObservationPlan:

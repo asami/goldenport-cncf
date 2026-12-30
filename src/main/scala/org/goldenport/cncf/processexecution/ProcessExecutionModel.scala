@@ -10,7 +10,7 @@ import org.goldenport.cncf.workspace.{WorkspaceBinding, WorkspaceExecutionAdmiss
  *  version Jul. 22, 2026
  *  version Oct. 28, 2026
  *  version Nov. 20, 2026
- * @version Dec. 12, 2026
+ * @version Dec. 30, 2026
  * @author  ASAMI, Tomoharu
  */
 final case class ProcessCapabilityId private (value: String) {
@@ -918,7 +918,8 @@ final class ProcessExecutionAdmission private (
   policy: ProcessExecutionPolicy,
   private val grants: Map[ProcessCapabilityId, ProcessExecutionGrant],
   componentadmissions: Option[Map[org.goldenport.cncf.component.ComponentId, ProcessExecutionAdmission]] = None,
-  private val _packaged: Map[ProcessCapabilityId, PackagedScalaToolBinding] = Map.empty
+  private val _packaged: Map[ProcessCapabilityId, PackagedScalaToolBinding] = Map.empty,
+  private val _unavailable_programs: Map[ProcessCapabilityId, String] = Map.empty
 ) {
   private[cncf] def rebindWorkspaceC(original: WorkspaceBinding,
     replacement: WorkspaceBinding): Consequence[ProcessExecutionAdmission] = for {
@@ -926,13 +927,44 @@ final class ProcessExecutionAdmission private (
     result <- componentadmissions match {
       case Some(values) => Consequence.success(new ProcessExecutionAdmission(rebound, Map.empty,
         Some(values.map { case (owner, admission) =>
-          owner -> new ProcessExecutionAdmission(rebound, admission.grants, _packaged = admission._packaged)
+          owner -> new ProcessExecutionAdmission(rebound, admission.grants,
+            _packaged = admission._packaged, _unavailable_programs = admission._unavailable_programs)
         })))
-      case None => Consequence.success(new ProcessExecutionAdmission(rebound, grants, _packaged = _packaged))
+      case None => Consequence.success(new ProcessExecutionAdmission(rebound, grants,
+        _packaged = _packaged, _unavailable_programs = _unavailable_programs))
     }
   } yield result
 
   private[cncf] def packagedScalaToolExclusions: Set[String] = policy.capabilityNames
+
+  private[cncf] def declaredProgramNames: Set[String] = policy.capabilityNames
+
+  private[cncf] def withPackagedProgramsC(
+    owner: org.goldenport.cncf.component.ComponentId,
+    programs: Vector[ProcessProgramDefinition],
+    disabled: Set[ProcessCapabilityId],
+    unavailable: Map[ProcessCapabilityId, String] = Map.empty
+  ): Consequence[ProcessExecutionAdmission] = componentadmissions match {
+    case None =>
+      Consequence.configurationInvalid("Packaged programs require component-scoped process admission")
+    case Some(existing) =>
+      val added = programs.filterNot(program =>
+        disabled(program.capability) || policy.capabilityNames(program.capability.value))
+      policy.withProgramsC(added).map { merged =>
+        val previous = existing.get(owner)
+        val newgrants = added.map(program => program.capability -> ProcessExecutionGrant(program.capability)).toMap
+        val updated = existing.map { case (component, admission) =>
+          component -> new ProcessExecutionAdmission(merged, admission.grants,
+            _packaged = admission._packaged, _unavailable_programs = admission._unavailable_programs)
+        }
+        val ownergrants = previous.map(_.grants).getOrElse(Map.empty) -- disabled
+        val ownerpackaged = previous.map(_._packaged).getOrElse(Map.empty) -- disabled
+        val previouslyunavailable = previous.map(_._unavailable_programs).getOrElse(Map.empty) -- disabled -- newgrants.keySet
+        val admitowner = new ProcessExecutionAdmission(merged, ownergrants ++ newgrants,
+          _packaged = ownerpackaged, _unavailable_programs = previouslyunavailable ++ unavailable)
+        new ProcessExecutionAdmission(merged, Map.empty, Some(updated.updated(owner, admitowner)))
+      }
+  }
 
   private[cncf] def withPackagedScalaToolsC(
     owner: org.goldenport.cncf.component.ComponentId,
@@ -948,12 +980,14 @@ final class ProcessExecutionAdmission private (
           Consequence.configurationInvalid("Packaged Scala tool conflicts with an existing runtime capability")
         else policy.withProgramsC(definitions).map { merged =>
           val updated = existing.map { case (component, admission) =>
-            component -> new ProcessExecutionAdmission(merged, admission.grants, _packaged = admission._packaged)
+            component -> new ProcessExecutionAdmission(merged, admission.grants,
+              _packaged = admission._packaged, _unavailable_programs = admission._unavailable_programs)
           }
           val previous = updated.get(owner).map(_.grants).getOrElse(Map.empty)
           val added = bycapability.keysIterator.map(id => id -> ProcessExecutionGrant(id)).toMap
           new ProcessExecutionAdmission(merged, Map.empty, Some(updated.updated(owner,
-            new ProcessExecutionAdmission(merged, previous ++ added, _packaged = bycapability))))
+            new ProcessExecutionAdmission(merged, previous ++ added, _packaged = bycapability,
+              _unavailable_programs = existing.get(owner).map(_._unavailable_programs).getOrElse(Map.empty)))))
         }
     }
 
@@ -1101,14 +1135,15 @@ final class ProcessExecutionAdmission private (
     } yield execution
 
   private def _grant_c(capability: ProcessCapabilityId): Consequence[ProcessExecutionGrant] =
-    grants.get(capability).map(Consequence.success).getOrElse(
-      Consequence.argumentPolicyViolation(
+    grants.get(capability).map(Consequence.success).getOrElse(_unavailable_programs.get(capability) match {
+      case Some(reason) => Consequence.serviceUnavailable(reason)
+      case None => Consequence.argumentPolicyViolation(
         "capability",
         "process.execution.capability-grant",
         "runtime-installed capability grant",
         capability.print
       )
-    )
+    })
 }
 
 object ProcessExecutionAdmission {

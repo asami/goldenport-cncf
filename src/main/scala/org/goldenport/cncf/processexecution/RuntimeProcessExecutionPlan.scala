@@ -11,7 +11,7 @@ import org.goldenport.cncf.workspace.*
  * @since   Oct.  7, 2026
  *  version Oct. 28, 2026
  *  version Nov. 20, 2026
- * @version Dec. 20, 2026
+ * @version Dec. 30, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cncf] final case class WorkspaceRuntimeDeclaration(identity: WorkspaceId, root: Path)
@@ -117,6 +117,19 @@ private[cncf] final class RuntimeProcessExecutionPlan private (
     bindings: Vector[PackagedScalaToolBinding]): Consequence[RuntimeProcessExecutionPlan] =
     admission.withPackagedScalaToolsC(owner, bindings).map { updated =>
       new RuntimeProcessExecutionPlan(programs, grants, updated, schemaVersion,
+        workspaceDeclarations, workspaceGrants, sbtDeclarations, gitDeclarations, gitRepositoryDeclarations,
+        workspaceAdmissionOption, _io_default_omissions, validationCheckDeclarations, candidatePolicies,
+        workspaceInitializations, flutterDeclarations, scalaToolDeclarations)
+    }
+
+  private[cncf] def withPackagedProgramsC(
+    owner: ComponentId,
+    programs: Vector[ProcessProgramDefinition],
+    disabled: Set[ProcessCapabilityId],
+    unavailable: Map[ProcessCapabilityId, String] = Map.empty
+  ): Consequence[RuntimeProcessExecutionPlan] =
+    admission.withPackagedProgramsC(owner, programs, disabled, unavailable).map { updated =>
+      new RuntimeProcessExecutionPlan(this.programs, grants, updated, schemaVersion,
         workspaceDeclarations, workspaceGrants, sbtDeclarations, gitDeclarations, gitRepositoryDeclarations,
         workspaceAdmissionOption, _io_default_omissions, validationCheckDeclarations, candidatePolicies,
         workspaceInitializations, flutterDeclarations, scalaToolDeclarations)

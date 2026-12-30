@@ -16,7 +16,7 @@ import org.goldenport.configuration.{ConfigurationValue, ConfigurationValueCodec
  * @since   Oct.  7, 2026
  *  version Oct. 28, 2026
  *  version Nov. 20, 2026
- * @version Dec. 20, 2026
+ * @version Dec. 30, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValueCodec[RuntimeProcessExecutionPlan] {
@@ -38,6 +38,54 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
 
   def decode(value: ConfigurationValue): Consequence[RuntimeProcessExecutionPlan] =
     decodeDeclarationC(value).flatMap(_admit_declaration_c)
+
+  /** Resolve a selected CAR's fixed program records. Only whole values in
+    * executable, fixed argv and environment can refer to a binding.
+    */
+  private[cncf] def decodePackagedProgramsC(
+    text: String,
+    capabilities: Set[String],
+    executables: Map[String, String],
+    paths: Map[String, String],
+    environment: Map[String, String]
+  ): Consequence[Vector[ProcessProgramDefinition]] = {
+    def _bind_(value: String, select: String => Option[String]): Either[String, String] =
+      if (!value.contains("${")) Right(value)
+      else if (value.matches("""\$\{[A-Z][A-Z0-9_]*\}"""))
+        select(value.substring(2, value.length - 1)).toRight("Unbound packaged process value")
+      else Left("Packaged process substitutions require a whole value")
+
+    def _definition_(record: JsonObject): Either[String, ProcessProgramDefinition] = for {
+      executable <- _string(record, "executable")
+      resolvedexecutable <- if (executable.startsWith("${"))
+        _bind_(executable, executables.get)
+      else Left("Packaged process executable requires a provider resource")
+      arguments <- _string_array(record, "fixedArguments")
+      resolvedarguments <- _sequence(arguments.map(value => _bind_(value, paths.get)))
+      variables <- _string_map(record("environment").getOrElse(Json.Null))
+      resolvedvariables <- _sequence(variables.toVector.map { (key, value) =>
+        _bind_(value, slot => if (key == slot) environment.get(slot) else None)
+          .map(key -> _)
+      })
+      program <- _program(Json.fromJsonObject(record
+        .add("executable", Json.fromString(resolvedexecutable))
+        .add("fixedArguments", Json.fromValues(resolvedarguments.map(Json.fromString)))
+        .add("environment", Json.obj(resolvedvariables.map { (key, value) => key -> Json.fromString(value) }*))))
+      _ <- _valid(ProcessProgramDefinition.validatePreparedArgumentsC(program))
+    } yield program
+
+    val result = for {
+      json <- _parser.parse(text).left.map(_ => "Invalid packaged process JSON")
+      entries <- json.asArray.toRight("Packaged process programs require an array")
+      _ <- Either.cond(entries.size <= 64, (), "Too many packaged process definitions")
+      named <- _sequence(entries.map(_.asObject.toRight("Invalid packaged process definition")
+        .flatMap(record => _string(record, "capability").map(_ -> record))))
+      _ <- Either.cond(named.map(_._1).distinct.size == named.size, (), "Duplicate packaged process capability")
+      _ <- Either.cond(capabilities.subsetOf(named.map(_._1).toSet), (), "Packaged import references an unknown capability")
+      programs <- _sequence(named.collect { case (name, record) if capabilities(name) => _definition_(record) })
+    } yield programs
+    result.fold(Consequence.configurationInvalid, Consequence.success)
+  }
 
   private def _admit_declaration_c(declaration: RuntimeProcessExecutionPlanDeclaration): Consequence[RuntimeProcessExecutionPlan] = {
     val result = declaration.admitC(initialize = false)
