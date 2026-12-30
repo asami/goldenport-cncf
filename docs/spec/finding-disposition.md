@@ -175,3 +175,11 @@ to lower warning counts. Real fixes change the source/model and re-run the rule.
 Executable contract: `FindingDispositionSpec` exercises compiled Scala
 annotations, portable property round trips, exact binding, actual model lint
 before/after correction, configuration reinspection, compatibility and backlog.
+
+## Bounded Scala source adapter
+
+`FindingReinspection` adds a separately named opt-in mutable-member rule; see
+[finding-reinspection.md](finding-reinspection.md) for its exact target and
+coverage limits. It does not change this V1 interpreter or imply generic CAR
+lint coverage. Durable declarations and source/generation attribution remain
+host responsibilities.
