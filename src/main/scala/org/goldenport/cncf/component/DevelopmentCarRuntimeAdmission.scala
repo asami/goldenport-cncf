@@ -21,7 +21,8 @@ import org.goldenport.cncf.component.identity.{ComponentId => SharedComponentId,
  *
  * @since   Jul. 29, 2026
  *  version Jul. 31, 2026
- * @version Aug. 13, 2026
+ *  version Aug. 13, 2026
+ * @version Dec. 30, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cncf] object DevelopmentCarRuntimeAdmission {
@@ -31,6 +32,8 @@ private[cncf] object DevelopmentCarRuntimeAdmission {
   val RUNTIME_CLASSPATH_IDENTITY = "target/cncf.d/runtime-classpath.txt"
   val COMPONENT_DESCRIPTOR_IDENTITY = "target/cncf.d/component-descriptor.json"
   val ABI_MANIFEST_IDENTITY = "src/main/car/abi-manifest.json"
+  val GENERATED_ABI_MANIFEST_IDENTITY = "target/cozy/abi-manifest.json"
+  private val _component_knowledge_identity = "target/cncf.d/component-knowledge.json"
 
   private final case class Coordinate(name: String, version: String, component: String)
   private final case class RuntimeRange(minimum: String, maximum: Option[String], excluded: Vector[String], tested: Vector[String])
@@ -58,12 +61,12 @@ private[cncf] object DevelopmentCarRuntimeAdmission {
       _ <- _require_equal(schema, MANIFEST_SCHEMA, "development runtime manifest schemaVersion")
       sourcekind <- _required_string(manifest.hcursor, "sourceKind", "development runtime manifest")
       _ <- _require_equal(sourcekind, SOURCE_KIND, "development runtime manifest sourceKind")
-      coordinate <- _coordinate(root)
+      evidence <- _evidence(manifest.hcursor)
+      _ <- _validate_evidence(root, evidence)
+      coordinate <- _coordinate(root, evidence.last.path)
       _ <- _validate_coordinate(manifest.hcursor, coordinate)
       range <- _runtime_range(manifest.hcursor)
       _ <- _validate_runtime_range(range, CncfVersion.current)
-      evidence <- _evidence(manifest.hcursor)
-      _ <- _validate_evidence(root, evidence)
     } yield ()
   }
 
@@ -73,17 +76,16 @@ private[cncf] object DevelopmentCarRuntimeAdmission {
       "Prepare it using the cncf launcher before restarting the application server. " +
       "CNCF will not fall back to a packaged CAR while component-dev-dir is explicit."
 
-  private def _coordinate(root: Path): Either[String, Coordinate] =
+  private def _coordinate(root: Path, abiidentity: String): Either[String, Coordinate] =
     for {
-      descriptor <- _read_json(root.resolve(COMPONENT_DESCRIPTOR_IDENTITY), "component development descriptor")
-      abi <- _read_json(root.resolve(ABI_MANIFEST_IDENTITY), "component development ABI manifest")
-      coordinate <- _canonical_coordinate(descriptor, abi)
+      descriptor <- _read_json(root.resolve(COMPONENT_DESCRIPTOR_IDENTITY), s"component development descriptor ($COMPONENT_DESCRIPTOR_IDENTITY)")
+      abi <- _read_json(root.resolve(abiidentity), s"component development ABI manifest ($abiidentity)")
+      coordinate <- _canonical_coordinate(descriptor, abi, abiidentity)
     } yield coordinate
 
-  private def _canonical_coordinate(descriptor: Json, abi: Json): Either[String, Coordinate] = {
+  private def _canonical_coordinate(descriptor: Json, abi: Json, abiidentity: String): Either[String, Coordinate] = {
     val descriptorcomponent = descriptor.hcursor.downField("component")
-    val abicomponent = abi.hcursor.downField("component")
-    for {
+    val descriptorcoordinate = for {
       _ <- _validate_descriptor_style(descriptor)
       namespace <- _required_string(descriptorcomponent, "namespace", "component development descriptor component")
       component <- _required_string(descriptorcomponent, "id", "component development descriptor component")
@@ -105,6 +107,16 @@ private[cncf] object DevelopmentCarRuntimeAdmission {
           Left(s"component development descriptor canonical identity is invalid: ${error.code()}: ${error.message()}")
         }
       }
+    } yield (namespace, component, version, Coordinate(projection.mavenArtifactId(), releasecoordinate.release(), componentid.localId().value()))
+    descriptorcoordinate.left.map(message => s"$message ($COMPONENT_DESCRIPTOR_IDENTITY)").flatMap {
+      case (namespace, component, version, coordinate) =>
+        _validate_abi(abi, namespace, component, version).left.map(message => s"$message ($abiidentity)").map(_ => coordinate)
+    }
+  }
+
+  private def _validate_abi(abi: Json, namespace: String, component: String, version: String): Either[String, Unit] = {
+    val abicomponent = abi.hcursor.downField("component")
+    for {
       format <- _required_string(abi.hcursor, "format", "component development ABI manifest")
       _ <- _require_equal(format, "cozy.car.abi-manifest.v2", "component development ABI manifest format")
       abinamespace <- _required_string(abicomponent, "namespace", "component development ABI manifest component")
@@ -118,7 +130,7 @@ private[cncf] object DevelopmentCarRuntimeAdmission {
       exports <- abi.hcursor.downField("abi").downField("exports").downField("components").as[Vector[Json]].left.map(error => s"component development ABI exports are invalid: ${error.message}")
       identities <- _export_identities(exports)
       _ <- if (identities.contains(namespace -> component)) Right(()) else Left(s"component development ABI does not export component $namespace.$component")
-    } yield Coordinate(projection.mavenArtifactId(), releasecoordinate.release(), componentid.localId().value())
+    } yield ()
   }
 
   private def _validate_descriptor_style(descriptor: Json): Either[String, Unit] =
@@ -167,13 +179,18 @@ private[cncf] object DevelopmentCarRuntimeAdmission {
       values.zipWithIndex.foldLeft(Right(Vector.empty): Either[String, Vector[Evidence]]) { case (result, (value, index)) =>
         for {
           accumulated <- result
-          path <- _required_string(value.hcursor, "path", s"development runtime evidence $index")
+          path <- value.hcursor.get[String]("path")
+            .left.map(error => s"development runtime evidence $index.path is invalid: ${error.message}")
           _ <- if (_safe_identity(path)) Right(()) else Left(s"development runtime evidence has unsafe path: $path")
         } yield accumulated :+ Evidence(path)
       }.flatMap { evidence =>
-        val expected = Vector(RUNTIME_CLASSPATH_IDENTITY, COMPONENT_DESCRIPTOR_IDENTITY, ABI_MANIFEST_IDENTITY)
-        if (evidence.map(_.path) == expected) Right(evidence)
-        else Left(s"development runtime evidence paths are invalid: ${evidence.map(_.path).mkString(",")}")
+        evidence.map(_.path) match {
+          case Vector(RUNTIME_CLASSPATH_IDENTITY, COMPONENT_DESCRIPTOR_IDENTITY,
+              ABI_MANIFEST_IDENTITY | GENERATED_ABI_MANIFEST_IDENTITY) => Right(evidence)
+          case Vector(RUNTIME_CLASSPATH_IDENTITY, COMPONENT_DESCRIPTOR_IDENTITY,
+              `_component_knowledge_identity`, ABI_MANIFEST_IDENTITY | GENERATED_ABI_MANIFEST_IDENTITY) => Right(evidence)
+          case paths => Left(s"development runtime evidence paths are invalid: ${paths.mkString(",")}")
+        }
       }
     }
 
@@ -183,6 +200,8 @@ private[cncf] object DevelopmentCarRuntimeAdmission {
         val file = root.resolve(entry.path).normalize()
         if (!file.startsWith(root) || !Files.isRegularFile(file) || Files.size(file) == 0L)
           Left(s"development runtime evidence is missing or empty: $file")
+        else if (!file.toRealPath().startsWith(root.toRealPath()))
+          Left(s"development runtime evidence is outside the selected development directory: $file")
         else if (!Files.isReadable(file))
           Left(s"development runtime evidence cannot be read: $file")
         else if (entry.path == RUNTIME_CLASSPATH_IDENTITY)

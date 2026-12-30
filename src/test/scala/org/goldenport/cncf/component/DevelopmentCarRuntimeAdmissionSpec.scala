@@ -16,7 +16,8 @@ import org.goldenport.cncf.component.repository.ComponentRepository
 
 /*
  * @since   Jul. 29, 2026
- * @version Aug. 13, 2026
+ *  version Aug. 13, 2026
+ * @version Dec. 30, 2026
  * @author  ASAMI, Tomoharu
  */
 final class DevelopmentCarRuntimeAdmissionSpec
@@ -48,7 +49,151 @@ final class DevelopmentCarRuntimeAdmissionSpec
   private val _e12_metadata =
     afterWord("in spec:generation-compatibility-contract, example:E12, rules:R3,R6, phase:53, slice:CS-03")
 
+  private val _authored_abi_identity = DevelopmentCarRuntimeAdmission.ABI_MANIFEST_IDENTITY
+  private val _generated_abi_identity = DevelopmentCarRuntimeAdmission.GENERATED_ABI_MANIFEST_IDENTITY
+  private val _knowledge_identity = "target/cncf.d/component-knowledge.json"
+  private val _e23_metadata =
+    afterWord("in spec:generation-compatibility-contract, example:E23, rules:R3, phase:53, slice:CML-ABI")
+  private val _e24_metadata =
+    afterWord("in spec:generation-compatibility-contract, example:E24, rules:R3, phase:53, slice:CML-ABI")
+  private val _e25_metadata =
+    afterWord("in spec:generation-compatibility-contract, example:E25, rules:R3,R6, phase:53, slice:CML-ABI")
+  private val _e26_metadata =
+    afterWord("in spec:generation-compatibility-contract, example:E26, rules:R3,R6, phase:53, slice:CML-ABI")
+  private val _e27_metadata =
+    afterWord("in spec:generation-compatibility-contract, example:E27, rules:R3,R6, phase:53, slice:CML-ABI")
+  private val _e28_metadata =
+    afterWord("in spec:generation-compatibility-contract, example:E28, rules:R3,R6, phase:53, slice:CML-ABI")
+  private val _e29_metadata =
+    afterWord("in spec:generation-compatibility-contract, example:E29, rules:R3,R6, phase:53, slice:CML-ABI")
+
   "Development CAR runtime admission" should {
+    "E23 admit the declared authored ABI" must _e23_metadata {
+      "ignore an unselected generated ABI" in {
+        _with_prepared_manifest { root =>
+          Given("a prepared authored ABI and a stale generated file")
+          val generated = root.resolve(_generated_abi_identity)
+          Files.createDirectories(generated.getParent)
+          Files.writeString(generated, "{}", StandardCharsets.UTF_8)
+
+          When("CNCF validates the authored declaration")
+          val result = DevelopmentCarRuntimeAdmission.validate(root)
+
+          Then("the declared authored ABI is admitted")
+          result shouldBe Consequence.success(())
+        }
+      }
+    }
+
+    "E24 admit the declared generated ABI" must _e24_metadata {
+      "admit the generated ABI after a component knowledge entry" in {
+        _with_prepared_manifest { root =>
+          Given("a generated ABI, a stale authored file, and declared component knowledge evidence")
+          _copy_generated_abi(root)
+          Files.writeString(root.resolve(_authored_abi_identity), "{}", StandardCharsets.UTF_8)
+          Files.writeString(root.resolve(_knowledge_identity), """{"schemaVersion":"cncf.component-knowledge-consumer.v1"}""", StandardCharsets.UTF_8)
+          _write_manifest(root, abiidentity = _generated_abi_identity, knowledgeidentity = Some(_knowledge_identity))
+
+          When("CNCF validates the generated declaration")
+          val result = DevelopmentCarRuntimeAdmission.validate(root)
+
+          Then("the declared generated ABI is admitted")
+          result shouldBe Consequence.success(())
+        }
+      }
+    }
+
+    "E25 reject the contradictory generated ABI" must _e25_metadata {
+      "identify the incompatible declared ABI" in {
+        _with_prepared_manifest { root =>
+          Given("a generated ABI with a different release version and a valid unselected authored file")
+          val generated = _copy_generated_abi(root)
+          val content = Files.readString(generated, StandardCharsets.UTF_8)
+          Files.writeString(generated, content.replace("0.0.1-SNAPSHOT", "0.0.2-SNAPSHOT"), StandardCharsets.UTF_8)
+          _write_manifest(root, abiidentity = _generated_abi_identity)
+
+          When("CNCF validates the generated declaration")
+          val result = DevelopmentCarRuntimeAdmission.validate(root)
+
+          Then("the incompatible generated path is identified")
+          result.display should include("component development ABI version mismatch")
+          result.display should include(_generated_abi_identity)
+        }
+      }
+    }
+
+    "E26 reject a missing generated ABI" must _e26_metadata {
+      "identify the selected missing file despite an authored copy" in {
+        _with_prepared_manifest { root =>
+          Given("a generated declaration with only the authored file on disk")
+          _write_manifest(root, abiidentity = _generated_abi_identity)
+
+          When("CNCF validates the generated declaration")
+          val result = DevelopmentCarRuntimeAdmission.validate(root)
+
+          Then("the missing generated path is identified")
+          result.isSuccess shouldBe false
+          result.display should include(_generated_abi_identity)
+        }
+      }
+    }
+
+    "E27 reject duplicate ABI selection" must _e27_metadata {
+      "reject two ABI evidence paths" in {
+        _with_prepared_manifest { root =>
+          Given("a development manifest that declares both ABI paths")
+          val manifest = root.resolve("target/cncf.d/car-runtime-manifest.json")
+          val authored = s"""{"path":"${_authored_abi_identity}"}"""
+          val duplicate = s"""$authored,{"path":"${_generated_abi_identity}"}"""
+          val content = Files.readString(manifest, StandardCharsets.UTF_8)
+          Files.writeString(manifest, content.replace(authored, duplicate), StandardCharsets.UTF_8)
+
+          When("CNCF validates the two declarations")
+          val result = DevelopmentCarRuntimeAdmission.validate(root)
+
+          Then("it rejects the evidence list")
+          result.display should include("development runtime evidence paths are invalid")
+        }
+      }
+    }
+
+    "E28 reject an escaped ABI evidence path" must _e28_metadata {
+      "reject an ABI symlink outside the selected checkout" in {
+        _with_prepared_manifest { root =>
+          _with_temp_dir { external =>
+            Given("a generated ABI path reached through a symlink to a valid external file")
+            val abi = root.resolve(_generated_abi_identity)
+            val target = Files.copy(root.resolve(_authored_abi_identity), external.resolve("abi-manifest.json"))
+            Files.createDirectories(abi.getParent)
+            Files.createSymbolicLink(abi, target)
+            _write_manifest(root, abiidentity = _generated_abi_identity)
+
+            When("CNCF validates the generated declaration")
+            val result = DevelopmentCarRuntimeAdmission.validate(root)
+
+            Then("it rejects the escaped evidence before using the ABI")
+            result.display should include("outside the selected development directory")
+          }
+        }
+      }
+    }
+
+    "E29 reject an ABI path with trailing whitespace" must _e29_metadata {
+      "match the evidence path literally" in {
+        _with_prepared_manifest { root =>
+          Given("a valid generated ABI and a declaration with an extra trailing space")
+          _copy_generated_abi(root)
+          _write_manifest(root, abiidentity = _generated_abi_identity + " ")
+
+          When("CNCF validates the noncanonical declaration")
+          val result = DevelopmentCarRuntimeAdmission.validate(root)
+
+          Then("it rejects the evidence list without normalizing the declared path")
+          result.display should include("development runtime evidence paths are invalid")
+        }
+      }
+    }
+
     "admit stable prepared development evidence" which {
     "E1 admit stable prepared evidence after mutable class recompilation" must _e1_metadata {
     "admit stable prepared evidence" in {
@@ -236,6 +381,8 @@ final class DevelopmentCarRuntimeAdmissionSpec
 
           Then("admission rejects schema 2 with recovery guidance")
           result.display should include("component development descriptor schemaVersion mismatch: expected=3 actual=2")
+          result.display should include(DevelopmentCarRuntimeAdmission.COMPONENT_DESCRIPTOR_IDENTITY)
+          result.display should not include (_authored_abi_identity)
           result.display should include("development-side runtime evidence error")
         }
       }
@@ -471,18 +618,25 @@ final class DevelopmentCarRuntimeAdmissionSpec
       body(root)
     }
 
+  private def _copy_generated_abi(root: Path): Path = {
+    val generated = root.resolve(_generated_abi_identity)
+    Files.createDirectories(generated.getParent)
+    Files.copy(root.resolve(_authored_abi_identity), generated)
+  }
+
   private def _write_manifest(
     root: Path,
     schema: String = DevelopmentCarRuntimeAdmission.MANIFEST_SCHEMA,
     descriptoridentity: String = DevelopmentCarRuntimeAdmission.COMPONENT_DESCRIPTOR_IDENTITY,
     manifestname: String = _canonical_artifact_name,
-    manifestcomponent: String = _canonical_component_id.localId.value()
+    manifestcomponent: String = _canonical_component_id.localId.value(),
+    abiidentity: String = _authored_abi_identity,
+    knowledgeidentity: Option[String] = None
   ): Unit = {
     val evidence = Vector(
       DevelopmentCarRuntimeAdmission.RUNTIME_CLASSPATH_IDENTITY,
-      descriptoridentity,
-      DevelopmentCarRuntimeAdmission.ABI_MANIFEST_IDENTITY
-    )
+      descriptoridentity
+    ) ++ knowledgeidentity.toVector :+ abiidentity
     val entries = evidence.map(path => s"{\"path\":\"$path\"}").mkString("[", ",", "]")
     val manifest = root.resolve("target/cncf.d/car-runtime-manifest.json")
     Files.writeString(

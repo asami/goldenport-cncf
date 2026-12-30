@@ -121,12 +121,26 @@ A packaged manifest MUST NOT be accepted as development evidence.
 ### R3 Stable contract evidence
 
 The manifest MUST match the component descriptor and ABI export evidence,
-reproduce a supported CNCF runtime range and select the three declared evidence
-paths. Each selected file must exist, be nonempty and readable. Descriptor/ABI
+reproduce a supported CNCF runtime range and select the declared classpath,
+descriptor, and ABI evidence paths. When the producer includes a
+[component knowledge carrier](component-knowledge-carrier-contract.md), its
+evidence path appears between the descriptor and the ABI. Each selected file
+must exist, be nonempty and readable. Descriptor/ABI
 and classpath data are consumed as current inputs; no SHA-256, logical digest,
 evidence digest, saved-byte comparison or transit-immutability proof is required.
 The development descriptor MUST be schema version `3` with canonical component
 namespace/id/version, matching ABI format v2/export identity/ABI version1.
+
+For CML projects the producer regenerates `target/cozy/abi-manifest.json`
+from the current model metadata and declares that path as the ABI evidence.
+The same CML projection supplies the ABI in the packaged CAR. Non-CML
+projects may continue declaring `src/main/car/abi-manifest.json`. CNCF admits
+one of these two exact paths in the ABI slot and validates that file. A missing,
+invalid or escaping generated file fails admission even if an authored file is
+present. Current-generation preparation and invalidation after a failed refresh
+belong to the producer. CNCF checks that the declared evidence resolves inside
+the selected development directory; referenced classpath entries retain their
+normal rules for external dependencies.
 
 ### R4 Mutable output exclusion
 
@@ -181,6 +195,13 @@ development counterpart.
 - E18: independently consistent current descriptor metadata requires no saved-byte comparison (R3, R6).
 - E19: unrelated generated files are excluded from runtime admission (R4).
 - E20: empty interpreted classpaths and NUL-bearing entries are rejected as malformed input without integrity controls (R5, R6).
+- E23. An authored ABI declaration admits the authored file even when a stale generated file exists (R3).
+- E24. A generated ABI declaration admits the generated file alongside a component knowledge carrier and a stale authored ABI (R3).
+- E25. A contradictory generated ABI is rejected with its declared path even when the authored ABI is valid (R3, R6).
+- E26. A missing generated ABI is rejected even when the authored ABI is valid (R3, R6).
+- E27. Two ABI path declarations are rejected as ambiguous (R3, R6).
+- E28. A generated ABI symlink outside the development directory is rejected (R3, R6).
+- E29. Whitespace in a declared ABI path is rejected as a different path identity (R3, R6).
 
 The CNCF Information CML build resolves exact Cozy/CNCF versions, the output
 of the runtime-descriptor task, owning project directory and Information CML

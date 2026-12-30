@@ -97,6 +97,16 @@ compiled classes and unrelated generated files are not recursively inventoried.
 CNCF admits this pair before classloading, identifies failed evidence paths with
 cncf-launcher preparation guidance, and never substitutes a packaged CAR.
 
+The producer selects the ABI slot in the existing v2 evidence list. For CML
+generation the slot points to `target/cozy/abi-manifest.json`. The authored
+`src/main/car/abi-manifest.json` remains a supported explicit declaration for
+non-CML development. CNCF checks the ordered identities and their resolved
+containment before reading the coordinate from the declared ABI. When the
+producer exports component knowledge evidence, its defined path occupies the
+slot between the descriptor and the ABI. File presence
+cannot change that selection. The producer owns freshness of generated metadata
+and uses the same projection for development evidence and CAR packaging.
+
 For CNCF-owned CML generation, `build.sbt` remains the invocation authority. It
 resolves exact Cozy/CNCF coordinates, the explicit runtime-descriptor task
 output, project and CML source. The cross-compiled build contract normalizes
