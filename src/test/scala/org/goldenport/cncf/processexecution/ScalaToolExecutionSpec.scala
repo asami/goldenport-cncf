@@ -1,6 +1,6 @@
 /**
  * @since   Dec. 11, 2026
- * @version Dec. 15, 2026
+ * @version Dec. 31, 2026
  */
 package org.goldenport.cncf.processexecution
 
@@ -66,6 +66,41 @@ final class ScalaToolExecutionSpec extends AnyWordSpec with Matchers with GivenW
       "sourceSha256" -> Json.fromString(reference.sources.head.sha256),
       "disposition" -> Json.fromString(if (text.nonEmpty) "changed" else "unchanged"),
       "proposedText" -> text.fold(Json.Null)(Json.fromString))))
+
+  "Compiler-evidenced sbt BSP selection" should {
+    "identify the same build, project, source set and ordered classpath" in {
+      Given("an admitted failed Test compiler configuration with external source directories")
+      val root = _root().toRealPath()
+      val module = Files.createDirectories(root.resolve("modules/app"))
+      val classes = Files.createDirectories(module.resolve("target/test-classes"))
+      val first = Files.writeString(root.resolve("first.jar"), "first")
+      val second = Files.writeString(root.resolve("second.jar"), "second")
+      val configuration = SbtCompilerConfiguration("capture", root.toUri.toString, "app", module.toString,
+        "test", "3.3.8", Vector("-deprecation"),
+        Vector(first, second).map(SbtCompilerCapture.fileIdentity), Vector.empty, classes.toString)
+      val base = module.toUri.toString
+      val target = root.toUri.toString + "#app/"
+      When("the BSP metadata and compiler options are corroborated without a sources task")
+      Then("a crossed configuration, module, project, classpath or output directory is rejected")
+      ScalaToolLocalPaths.sbtTargetMatches(root, target + "Test", base, true, configuration) shouldBe true
+      ScalaToolLocalPaths.sbtTargetMatches(root, target + "Compile", base, false, configuration) shouldBe false
+      ScalaToolLocalPaths.sbtTargetMatches(root, target + "Test", root.toUri.toString, true, configuration) shouldBe false
+      ScalaToolLocalPaths.sbtTargetMatches(root, root.toUri.toString + "#other/Test", base, true, configuration) shouldBe false
+      val cp = Vector(first, second).map(_.toUri.toString)
+      ScalaToolLocalPaths.sbtCompilerOptionsMatch(root, configuration, cp, classes.toUri.toString) shouldBe true
+      ScalaToolLocalPaths.sbtCompilerOptionsMatch(root, configuration, cp.reverse, classes.toUri.toString) shouldBe false
+      ScalaToolLocalPaths.sbtCompilerOptionsMatch(root, configuration, cp, base) shouldBe false
+      val ownuri = classes.toUri.toString
+      val ownfile = SbtCompilerCapture.fileIdentity(classes)
+      val warm = configuration.copy(classpath = ownfile +: configuration.classpath)
+      val duplicate = warm.copy(classpath = ownfile +: warm.classpath)
+      ScalaToolLocalPaths.sbtCompilerOptionsMatch(root, configuration, ownuri +: cp, ownuri) shouldBe true
+      ScalaToolLocalPaths.sbtCompilerOptionsMatch(root, warm, cp, ownuri) shouldBe true
+      ScalaToolLocalPaths.sbtCompilerOptionsMatch(root, warm, cp :+ ownuri, ownuri) shouldBe true
+      ScalaToolLocalPaths.sbtCompilerOptionsMatch(root, warm, cp.reverse :+ ownuri, ownuri) shouldBe false
+      ScalaToolLocalPaths.sbtCompilerOptionsMatch(root, duplicate, Vector(ownuri, ownuri) ++ cp, ownuri) shouldBe false
+    }
+  }
 
   "Scoped project observation" should {
     "keep tracked and explicitly declared inputs inside BSP output" in {

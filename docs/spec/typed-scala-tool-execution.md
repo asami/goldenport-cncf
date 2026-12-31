@@ -44,9 +44,16 @@ physical workspace reference and input inventory digest. Its source carries
 the normalized relative path, captured SHA-256 and canonical source URI.
 `candidates` contains the authoritative BSP target URI, display name,
 BSP `test` tag-derived source set, Scala version, compiler options and
-classpath. Membership is checked against `buildTarget/sources` for each live
-`workspace/buildTargets` identity before display names or Scala metadata are
-used. Missing directory declarations supply no positive membership evidence.
+classpath. Without compiler evidence, membership is checked against
+`buildTarget/sources` for each live `workspace/buildTargets` identity.
+Missing directory declarations supply no positive membership evidence.
+With authoritative compiler evidence, the failing compilation's source list
+establishes membership. CNCF matches the sbt build URI, project and
+configuration from the BSP identifier and verifies the module base, source set,
+Scala version, classes directory, compiler options and ordered classpath.
+Discovery skips BSP source and resource tasks on that path, since sbt may
+evaluate generators to answer them. It compares the original compiler inputs
+again after BSP terminates and before applying a selected Metals edit.
 Duplicate target identities, crossed source/options replies, malformed local
 URIs and missing Scala metadata cannot construct a selected target. The
 bounded operation queries at most 512 targets and at most 16,384 source
@@ -64,13 +71,24 @@ process result. Ordinary workspace or capability rejection remains
 Every actually observed child result remains in `processReceipts`, including
 its termination, bounded stdout/stderr and elapsed time. Protocol failure is
 separate from a real successful process exit. Discovery sends only BSP
-initialize, build-target/source/scalac-options reads and shutdown/exit. It
+initialize, build-target/source/output-path/scalac-options reads as applicable
+and shutdown/exit. It
 never sends compile, workspace edits or a Metals apply request. It uses the
 real worktree and no inspection mirror, Python bridge or `sandbox-exec`.
 Normal build initialization output remains subject to the existing omitted
 generated directories and host-provisioned cache/environment contract; source
 and build-input inventories must remain identical when discovery finishes.
 A detected mutation yields `Stale` and invalidates the selection.
+
+Metals 1.6.9 prepares sbt's meta-build when it connects to the server named
+`sbt`, even when it uses an existing BSP descriptor. For automatic selection
+through this connection, CNCF checks that `project/metals.sbt` and
+`project/project/metals.sbt` are regular local build inputs. Missing or unsafe
+preparation returns `metals-sbt-meta-build-preparation-required` before an
+application child starts. Prepare the project-owned sbt/Metals integration
+separately and capture fresh compiler evidence after any build-input change.
+Discovery by itself does not require these files. The workspace comparison
+continues to protect existing meta-build files from rewrites during an apply.
 
 A unique selection can be passed to the existing independently granted Metals
 application without rebuilding a target name from compiler directory paths:

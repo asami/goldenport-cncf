@@ -1,6 +1,6 @@
 /**
  * @since   Dec. 11, 2026
- * @version Dec. 20, 2026
+ * @version Dec. 31, 2026
  */
 package org.goldenport.cncf.processexecution
 
@@ -57,7 +57,8 @@ final class ScalaToolWorkspaceReference private[processexecution] (
   private[processexecution] val files: Vector[ScalaToolSnapshotFile],
   private[processexecution] val scoped: Option[ScalaToolScopedObservation],
   private[processexecution] val compilerOutputScope: Option[SbtCompilerOutputScope],
-  val compilerResourceAudit: Option[ProcessExecutionResult]
+  val compilerResourceAudit: Option[ProcessExecutionResult],
+  private[processexecution] val compilerConfiguration: Option[SbtCompilerConfiguration]
  ) {
   private val selectedSources = scala.collection.mutable.Map.empty[WorkspaceRelativePath, ScalaToolSourceIdentity]
   private[cncf] def sourceOption(path: WorkspaceRelativePath): Option[ScalaToolSourceIdentity] = synchronized {
@@ -77,12 +78,18 @@ final class ScalaToolWorkspaceReference private[processexecution] (
       .flatMap(e => WorkspaceRelativePath.parseC(e.path).toOption.flatMap(sourceOption))
   private[processexecution] def this(target: ScalaToolWorkspaceTarget, digest: String,
     sources: Vector[ScalaToolSourceIdentity], binding: WorkspaceBinding, files: Vector[ScalaToolSnapshotFile]) =
-    this(target, digest, sources, binding, files, None, None, None)
+    this(target, digest, sources, binding, files, None, None, None, None)
 
   private[processexecution] def this(target: ScalaToolWorkspaceTarget, digest: String,
     sources: Vector[ScalaToolSourceIdentity], binding: WorkspaceBinding, files: Vector[ScalaToolSnapshotFile],
     scoped: Option[ScalaToolScopedObservation]) =
-    this(target, digest, sources, binding, files, scoped, None, None)
+    this(target, digest, sources, binding, files, scoped, None, None, None)
+
+  private[processexecution] def this(target: ScalaToolWorkspaceTarget, digest: String,
+    sources: Vector[ScalaToolSourceIdentity], binding: WorkspaceBinding, files: Vector[ScalaToolSnapshotFile],
+    scoped: Option[ScalaToolScopedObservation], outputScope: Option[SbtCompilerOutputScope],
+    resourceAudit: Option[ProcessExecutionResult]) =
+    this(target, digest, sources, binding, files, scoped, outputScope, resourceAudit, None)
 }
 
 final case class ScalaToolPosition(line: Int, character: Int)
@@ -380,7 +387,7 @@ private[cncf] object ScalaToolWorkspaceSnapshot {
       (retained.outputScope.isEmpty && !SbtCompilerCapture.requiresExactScopedDigest(retained.invocationId))) Consequence.unit
       else Consequence.stateConflict("Compiler evidence candidate changed during Scala tool binding")
   } yield new ScalaToolWorkspaceReference(target, observation.digest, Vector.empty, binding, Vector.empty,
-    Some(observation), retained.outputScope, None)
+    Some(observation), retained.outputScope, None, retained.configurations.headOption)
 
   private[cncf] def confirmCompilerResourcesC(reference: ScalaToolWorkspaceReference,
     auditedResourceAbsolutePaths: Vector[String], result: ProcessExecutionResult): Consequence[ScalaToolWorkspaceReference] = for {
@@ -394,7 +401,7 @@ private[cncf] object ScalaToolWorkspaceSnapshot {
     _ <- _confirm_audited_resources_c(root, scope, observation, auditedResourceAbsolutePaths)
     _ <- verifyC(reference)
   } yield new ScalaToolWorkspaceReference(reference.target, reference.digest, Vector.empty, reference.binding, reference.files,
-    reference.scoped, reference.compilerOutputScope, Some(result))
+    reference.scoped, reference.compilerOutputScope, Some(result), reference.compilerConfiguration)
 
   private def _confirm_audited_resources_c(root: Path, scope: SbtCompilerOutputScope,
     observation: ScalaToolScopedObservation, paths: Vector[String]): Consequence[Unit] = try {
@@ -685,6 +692,27 @@ private[cncf] object ScalaToolWorkspaceSnapshot {
       observation.digest == sha256((_preparation_domain(observation.historicalBsp) + encoded).getBytes(UTF_8).toVector))
       Consequence.success(encoded)
     else _scoped_unavailable("compiler-output-baseline-unavailable")
+  }
+
+  private[cncf] def encodeOutputAdditionsC(entries: Vector[ScalaToolScopedEntry]): Consequence[String] = {
+    val encoded = _observation_encoding(entries, Some(Set.empty))
+    if (entries.nonEmpty && _within_baseline_bound(encoded)) Consequence.success(encoded)
+    else _scoped_unavailable("compiler-output-additions-unavailable")
+  }
+
+  private[cncf] def decodeOutputAdditionsC(encoded: String): Consequence[Vector[ScalaToolScopedEntry]] =
+    decodeOutputBaselineC(encoded).flatMap { observation =>
+      if (observation.trackedPaths.contains(Set.empty) && observation.entries.nonEmpty)
+        Consequence.success(observation.entries)
+      else _scoped_unavailable("invalid-compiler-output-additions")
+    }
+
+  private[cncf] def mergeOutputAdditionsC(baseline: ScalaToolScopedObservation,
+    additions: Vector[ScalaToolScopedEntry]): Consequence[ScalaToolScopedObservation] = {
+    val entries = (baseline.entries ++ additions).distinct.sortBy(_.path)
+    if (entries.size <= _maximum_scoped_entries && entries.map(_.path).distinct.size == entries.size)
+      Consequence.success(baseline.copy(entries = entries))
+    else _scoped_unavailable("compiler-output-additions-limit")
   }
 
   private[cncf] def decodeOutputBaselineC(encoded: String, historicalBsp: Boolean = false): Consequence[ScalaToolScopedObservation] = try {
@@ -2596,10 +2624,21 @@ private[cncf] object ScalaToolApplication {
         throw new CompilerOutputUnverified("compiler-output-bsp-target-mismatch")
       observations.toMap
     }
+    def _verify_compiler_inputs_(changed: String): Unit = target.workspace.compilerConfiguration.foreach { configuration =>
+      val unchanged = try SbtCompilerCapture.configurationUnchanged(configuration) catch {
+        case NonFatal(_) => throw new CompilerOutputUnverified("compiler-input-observation-unavailable")
+      }
+      if (!unchanged) throw new CompilerOutputUnverified(changed)
+    }
     def _targets_(source: WorkspaceRelativePath): Vector[ScalaToolBspTargetEvidence] = {
       _bsp_connection_()
       val sourcepath = root.resolve(source.value).toRealPath()
       _source_(source)
+      val compiler = target.workspace.compilerConfiguration
+      compiler.foreach { configuration =>
+        if (!configuration.sources.exists(_.path == sourcepath.toString))
+          throw new CompilerOutputUnverified("compiler-bsp-source-not-in-failed-configuration")
+      }
       val compilerscope = target.workspace.compilerOutputScope
       val outputs = compilerscope.toVector.flatMap(_.outputDirectories).map(root.resolve(_))
       val comparisonoutputs = outputs ++ Option.when(target.workspace.scoped.exists(!_.historicalBsp))(
@@ -2635,19 +2674,29 @@ private[cncf] object ScalaToolApplication {
           _stop("duplicate-or-invalid-bsp-target")
         // sbt's BSP resources query evaluates managedResources. The settings audit already checked declared resource roots.
         if (outputs.nonEmpty) _confirm_outputs_(rpc, targets.zip(identities), outputs)
-        val associated = targets.zip(identities).filter { case (_, identity) =>
-          val params = _obj("targets" -> Json.arr(identity))
-          val sources = _array(rpc.call("buildTarget/sources", params), "items")
-          if (sources.size != 1 || !sources.head.hcursor.downField("target").focus.contains(identity)) _stop("crossed-bsp-sources")
-          val entries = _array(sources.head, "sources")
-          if (entries.size > 16384) _stop("bsp-source-limit")
-          entries.map { item =>
-            val kind = item.hcursor.get[Int]("kind").toOption.filter(Set(1, 2)).getOrElse(_stop("invalid-bsp-source-kind"))
-            val uri = _text(item, "uri")
-            if (compilerscope.nonEmpty) _check_input_(uri, Some(kind == 2), "compiler-output-bsp-source-unprotected")
-            val actual = _take(ScalaToolLocalPaths.sourceC(root, uri, directory = kind == 2))
-            actual.exists(path => path == sourcepath || (kind == 2 && sourcepath.startsWith(path)))
-          }.contains(true)
+        val associated = compiler match {
+          case Some(configuration) =>
+            val matched = targets.zip(identities).filter { case (value, identity) =>
+              ScalaToolLocalPaths.sbtTargetMatches(root, _text(identity, "uri"),
+                value.hcursor.get[String]("baseDirectory").toOption.getOrElse(""),
+                _strings(value, "tags").contains("test"), configuration)
+            }
+            if (matched.size != 1) throw new CompilerOutputUnverified("compiler-bsp-target-not-unique")
+            matched
+          case None => targets.zip(identities).filter { case (_, identity) =>
+            val params = _obj("targets" -> Json.arr(identity))
+            val sources = _array(rpc.call("buildTarget/sources", params), "items")
+            if (sources.size != 1 || !sources.head.hcursor.downField("target").focus.contains(identity)) _stop("crossed-bsp-sources")
+            val entries = _array(sources.head, "sources")
+            if (entries.size > 16384) _stop("bsp-source-limit")
+            entries.map { item =>
+              val kind = item.hcursor.get[Int]("kind").toOption.filter(Set(1, 2)).getOrElse(_stop("invalid-bsp-source-kind"))
+              val uri = _text(item, "uri")
+              if (compilerscope.nonEmpty) _check_input_(uri, Some(kind == 2), "compiler-output-bsp-source-unprotected")
+              val actual = _take(ScalaToolLocalPaths.sourceC(root, uri, directory = kind == 2))
+              actual.exists(path => path == sourcepath || (kind == 2 && sourcepath.startsWith(path)))
+            }.contains(true)
+          }
         }
         associated.map { case (value, identity) =>
           val displayname = _text(value, "displayName")
@@ -2659,11 +2708,19 @@ private[cncf] object ScalaToolApplication {
             .filter(_.matches("[0-9][A-Za-z0-9.+-]{0,127}")).getOrElse(_stop("scala-target-metadata-unavailable", ScalaToolDisposition.Unavailable))
           val classpath = _strings(options.head, "classpath")
           if (classpath.exists(value => value.isEmpty || value.length > 32768 || value.exists(_.isControl))) _stop("invalid-bsp-classpath")
+          val scalacoptions = _strings(options.head, "options")
+          compiler.foreach { configuration =>
+            if (version != configuration.scalaVersion || scalacoptions != configuration.scalacOptions ||
+              !ScalaToolLocalPaths.sbtCompilerOptionsMatch(root, configuration, classpath,
+                _text(options.head, "classDirectory")))
+              throw new CompilerOutputUnverified("compiler-bsp-options-mismatch")
+          }
           ScalaToolBspTargetEvidence(_text(identity, "uri"), displayname,
             if (_strings(value, "tags").contains("test")) ScalaToolSourceSet.Test else ScalaToolSourceSet.Main,
-            version, _strings(options.head, "options"), classpath)
+            version, scalacoptions, classpath)
         }
       }
+      _verify_compiler_inputs_("compiler-bsp-inputs-changed-after-discovery")
       scopeconfirmed = true
       candidates
     }
@@ -2823,6 +2880,8 @@ private[cncf] object ScalaToolApplication {
     def _metals_(selection: MetalsCodeActionsTarget): ScalaToolObservation = {
       val connection = _bsp_connection_()
       val home = _metals_home_(connection)
+      if (home.nonEmpty && !ScalaToolLocalPaths.hasSbtMetalsMetaBuild(root))
+        _stop("metals-sbt-meta-build-preparation-required", ScalaToolDisposition.Ineligible)
       val evidence = _project_(selection.selection)
       project = Some(evidence)
       val jvmOptions = if (declaration.toolArguments.exists(_.startsWith("-Duser.home="))) Vector.empty
@@ -2993,6 +3052,10 @@ private[cncf] object ScalaToolApplication {
             path -> ScalaToolWire.editedText(target.workspace, path, edits).getOrElse(_stop("invalid-edited-source"))
           }
           val changed = outputs.filter { case (path, text) => text != _source_(path) }
+          if (changed.nonEmpty && target.workspace.compilerConfiguration.nonEmpty) {
+            _take(ScalaToolWorkspaceSnapshot.verifyC(target.workspace))
+            _verify_compiler_inputs_("compiler-inputs-changed-before-metals-edit")
+          }
           changed.foreach { case (path, text) => _write_(path, text) }
           ScalaToolObservation(if (changed.isEmpty) ScalaToolDisposition.Empty else ScalaToolDisposition.Proposed,
             if (changed.isEmpty) "selected-action-noop" else "applied-code-action", Some(version), project,
@@ -3078,7 +3141,9 @@ private[cncf] object ScalaToolApplication {
       val version = new String(versionresult.stdout.content.toArray, UTF_8).trim
       if (version.isEmpty || version.length > 512 || version.exists(_.isControl)) _stop("scalafix-version-unavailable", ScalaToolDisposition.Unavailable)
       val original = _source_(selection.selection.source)
-      val classpath = if (semantic.nonEmpty) evidence.classpath.map(value => _take(ScalaToolLocalPaths.classpathC(value)).toString) else Vector.empty
+      val originalClasspath = target.workspace.compilerConfiguration.fold(evidence.classpath)(_.classpath.map(_.path))
+      val classpath = if (semantic.nonEmpty) originalClasspath.map(value => _take(ScalaToolLocalPaths.classpathC(value)).toString)
+        else Vector.empty
       val arguments = Vector("--rules", selection.rule, "--scala-version", evidence.scalaVersion,
         "--files", root.resolve(selection.selection.source.value).toString) ++ evidence.compilerOptions.map("--scalac-options=" + _) ++
         semantic.toVector.flatMap(value => Vector("--semanticdb-targetroots", value.targetRoot, "--classpath",
@@ -3191,6 +3256,7 @@ private[cncf] object ScalaToolApplication {
       }
     } catch {
       case stop: CompilerOutputUnverified =>
+        if (receipts.isEmpty) failure = Some(Conclusion.from(stop))
         observed = ScalaToolObservation(ScalaToolDisposition.Unverified, stop.reason, project = project)
       case stop: Stop =>
         failure = stop.causeConclusion.orElse(Some(Conclusion.from(stop)))
@@ -3383,6 +3449,38 @@ private[cncf] object ScalaToolApplication {
 
 /** Local BSP URI interpretation; missing directory declarations are never membership evidence. */
 private[cncf] object ScalaToolLocalPaths {
+  private[cncf] def hasSbtMetalsMetaBuild(root: Path): Boolean =
+    Vector("project/metals.sbt", "project/project/metals.sbt").forall { name =>
+      compilerScopePathC(root, root.resolve(name).toUri.toString, Some(false)).toOption
+        .exists(_._2.contains(false))
+    }
+
+  /** sbt BuildTarget IDs encode the ProjectRef and Configuration.id in the fragment. */
+  private[processexecution] def sbtTargetMatches(root: Path, id: String, base: String, test: Boolean,
+    configuration: SbtCompilerConfiguration): Boolean = try {
+    val uri = new java.net.URI(id)
+    val expected = if (configuration.sourceSet == "test") "Test" else "Compile"
+    uri.getRawFragment == s"${configuration.projectId}/$expected" &&
+      test == (expected == "Test") &&
+      compilerScopePathC(root, id.takeWhile(_ != '#'), Some(true)).toOption.exists { case (build, present) =>
+        present.contains(true) && build == _uri_path(configuration.buildUri)
+      } &&
+      compilerScopePathC(root, base, Some(true)).toOption.exists { case (module, present) =>
+        present.contains(true) && module.toString == configuration.moduleRoot
+      }
+  } catch { case NonFatal(_) => false }
+
+  private[processexecution] def sbtCompilerOptionsMatch(root: Path, configuration: SbtCompilerConfiguration,
+    classpath: Vector[String], classes: String): Boolean =
+    compilerScopePathC(root, classes, Some(true)).toOption.exists(_._1.toString == configuration.classesDirectory) &&
+      SbtCompilerEvidence.matchesBspClasspathC(configuration, classpath).toOption.contains(true)
+
+  private[processexecution] def sbtClasspathPath(entry: String): Path = {
+    val path = if (entry.startsWith("file:")) _uri_path(entry) else Path.of(entry)
+    require(path.isAbsolute && path.normalize() == path)
+    SbtCompilerCapture.canonicalPath(path)
+  }
+
   private def _uri_path(value: String): Path = {
     val uri = new java.net.URI(value)
     if (uri.getScheme != "file" || Option(uri.getAuthority).exists(_ != "localhost") ||

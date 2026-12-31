@@ -728,8 +728,8 @@ or installed-qualification evidence until the owning runtime runs them.
 
 ## Failed compiler configuration evidence
 
-A failed aggregate `Compile` or `TestCompile` does not identify which compiler
-configuration produced a diagnostic. Callers that need to compare the original
+A failed `Compile`, `TestCompile`, `Test` or `TestOnly` can contain a compiler
+failure in an upstream configuration. Callers that need to compare the original
 failure with live BSP can explicitly request same-invocation evidence:
 
 ```scala
@@ -740,7 +740,10 @@ val evidence = result.compilerEvidence
 val retainedSidecar = result.compilerEvidenceJson
 ```
 
-This option is admitted only for `Compile` and `TestCompile`. Existing component
+The option also applies to the ADMISSION scope of `Test`. The ordinary Test,
+testAdmission, TestOnly suite or case selection is retained intact. Failed test
+assertions and failures before the observed compiler do not supply compiler
+evidence. Existing component
 capability grants, exact operation selection, workspace Manage admission, process
 environment and finite limits still apply. No new host key, caller program,
 plugin registration, generic process capability or permission is required.
@@ -851,11 +854,13 @@ It rejects a different logical/physical checkout, changed candidate inputs or
 changed source/classpath identities. Historical readback remains available after
 that fresh comparison fails. The sm-workflow consumer owns comparison to its
 live BSP target, routing, bounded edit selection, recompilation and adoption or
-restoration. Compare the actual ordered compiler and BSP classpaths, including
-the target's own output whenever both report it. If only one reports that output,
-comparison may account for exactly one entry whose physical path is the observed
-`classesDirectory`; retain both original lists and the explicit adjustment.
-Other entries and their order must match without filtering or sorting.
+restoration. For an evidenced target, CNCF verifies BSP's canonical
+`classDirectory` against Zinc's `classesDirectory`. Use
+`SbtCompilerEvidence.matchesBspClasspathC(configuration, bspClasspath)` to
+compare dependency order. The comparison removes at most one occurrence of
+that exact physical output from each list. It keeps every other entry in
+order, including the main classes directory when comparing a Test target.
+Retain both original lists and use the original Zinc order for compiler work.
 
 Scoped compiler evidence treats a module's resolved, workspace-contained
 `target` directory as generated output. It continues to compare tracked
@@ -868,6 +873,16 @@ declaration does not change the classification. Files returned only by a
 generator task have no separate input declaration. The binding audit reads
 loaded settings, and BSP discovery checks the physical output and sources
 without requesting the BSP resources task.
+
+The original sbt invocation can materialize new untracked files inside its
+resolved managed source and resource directories in the observed module
+output scope. The failing compiler's native event attests to the added files.
+The comparison still covers all earlier entries and preserves tracked files,
+unmanaged inputs and overlapping explicit directories. A v11 scoped receipt
+adds only the bounded newly materialized entries to the original preparation
+observation. Failed compilation sources and classpath identities still come
+from Zinc. Subsequent discovery and application use the resulting candidate
+baseline, so a later removal or mutation of a guarded input invalidates it.
 
 `SbtCompilerEvidenceSpec`, `SbtExecutionBinaryCompatibilitySpec` and
 `SbtExecutionDslSpec` specify the bounded contracts. The explicit-only
@@ -882,15 +897,9 @@ It retains native compile and separate real BSP receipts under
 readback and changed-source/build/cross-checkout controls. It restores fixture
 inputs after every case and never runs in normal suite discovery.
 
-The live qualification compares both complete ordered classpaths and records
-any adjustment explicitly. A cold test output can occur first in Zinc's inputs
-and after the main output in BSP's representation. The qualification permits
-that one physical own-output entry to move or be absent from BSP only when the
-authoritative compiler record observed it absent and fresh
-`verifyWorkspaceC` after BSP still verifies it absent or empty under the existing
-own-output rule. Every other entry must match in its original order. Duplicate
-own outputs, a populated output, an unverified absence and substantive dependency
-differences cannot establish agreement. The receipt retains both original lists,
-BSP's raw URI list, the compiler's observed output identity and the two output
-positions; an adjusted comparison is distinct from exact ordered equality.
-This qualification rule does not change the production compiler evidence.
+The live qualification retains both complete classpaths, BSP's raw URI list,
+the compiler's physical output identity and the output positions. A reordered
+or omitted self-output is recorded separately from exact ordered equality.
+The existing physical input comparison still distinguishes a cold absent
+directory from a populated output and rejects a change to the compiler's
+observed classpath bytes.

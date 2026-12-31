@@ -1504,7 +1504,7 @@ wait
 
 /** Same-invocation capture semantics; synthetic reporter records never claim a real sbt execution.
  * @since   Dec. 12, 2026
- * @version Dec. 15, 2026
+ * @version Dec. 31, 2026
  */
 final class SbtCompilerEvidenceSpec extends AnyWordSpec with Matchers with GivenWhenThen {
   import SbtCompilerEvidenceSpec.*
@@ -1565,6 +1565,94 @@ final class SbtCompilerEvidenceSpec extends AnyWordSpec with Matchers with Given
       evidence.diagnostics.head.source shouldBe configuration.sources.head
       evidence.candidateDigest.length shouldBe 64
       SbtCompilerEvidence.decodeRetainedC(result.compilerEvidenceJson.get, native).toOption shouldBe Some(evidence)
+    }
+
+    "retain the original test command and distinguish compiler errors from test failures" in _with_fixture { fixture =>
+      Given("the requested Test, ADMISSION, and multiple exact TestOnly suite tasks")
+      val configuration = _configuration(fixture).copy(sourceSet = "test")
+      val runs = Vector(
+        SbtOperation.Test -> Vector("test"),
+        SbtOperation.Test -> Vector("testAdmission"),
+        SbtOperation.TestOnly -> Vector("testOnly example.FirstSpec", "testOnly example.SecondSpec")
+      )
+      runs.foreach { case (operation, tasks) =>
+        val original = fixture.execution
+        val metadata = original.definition._sbt_metadata.get.copy(operation = operation)
+        val definition = ProcessProgramDefinition.fromSbtRuntimeC(original.definition.capability,
+          original.definition.safeProgramIdentity, original.definition._executable_location,
+          original.definition.fixedArguments.dropRight(1) ++ tasks, original.effectiveLimits,
+          Map.empty, metadata).toOption.get
+        When("the compiler capture observes the test command's actual failing Zinc task")
+        val prepared = SbtCompilerCapture.prepareC(original.copy(definition = definition), true,
+          Option.when(operation == SbtOperation.TestOnly)(tasks.size)).toOption.get
+        val native = _process(prepared, Vector(configuration), Vector(_diagnostic(configuration)))
+        val decoded = SbtExecutionAdmission.decode(SbtTarget(fixture.id, compilerEvidenceRequested = true),
+          operation, prepared, native)
+        Then("the original commands and typed test identity remain intact")
+        prepared.effectiveArguments.takeRight(tasks.size) shouldBe tasks
+        prepared.effectiveArguments.dropRight(tasks.size).last shouldBe "cncfCaptureCompilerInputs"
+        val evidence = decoded.compilerEvidence.get
+        evidence.disposition shouldBe SbtCompilerEvidenceDisposition.Authoritative
+        evidence.operation shouldBe operation
+        evidence.configurations.map(_.sourceSet) shouldBe Vector("test")
+        SbtCompilerEvidence.decodeRetainedC(decoded.compilerEvidenceJson.get, native).toOption shouldBe Some(evidence)
+        val assertion = _process(prepared, Vector.empty, Vector.empty)
+          .copy(stdout = _capture("[info] ExampleSpec *** FAILED ***"))
+        SbtCompilerCapture.assess(SbtTarget(fixture.id, compilerEvidenceRequested = true), operation,
+          prepared, assertion).disposition shouldBe SbtCompilerEvidenceDisposition.Missing
+      }
+    }
+
+    "retain new managed outputs from the failing invocation as guarded discovery inputs" in _with_fixture { fixture =>
+      Given("a resolved managed resource root, with a separate explicitly declared input directory")
+      val output = _external_layout(fixture)
+      val managed = output.resource.getParent.getParent.resolve("resource_managed/test")
+      val layout = io.circe.Json.fromValues(output.event.asArray.get.map(_.mapObject { fields =>
+        val explicit = fields("protectedDirectories").get.asArray.get
+        val resolved = io.circe.Json.fromString(managed.toString)
+        fields.add("protectedDirectories", io.circe.Json.fromValues(explicit :+ resolved))
+          .add("explicitDirectories", io.circe.Json.fromValues(explicit))
+          .add("managedDirectories", io.circe.Json.arr(resolved))
+      }))
+      val prepared = _prepare(fixture, SbtOperation.TestCompile)
+      When("the original failed compilation materializes its resource before returning")
+      val materialized = Files.writeString(Files.createDirectories(managed).resolve("generated.txt"), "generated")
+      val binding = prepared.definition._sbt_metadata.get.binding
+      val relative = fixture.root.relativize(materialized).toString
+      val entry = ScalaToolWorkspaceSnapshot.compilerPreparationObservationC(binding).toOption.get.entries
+        .find(_.path == relative).get
+      val captured = ScalaToolWorkspaceSnapshot.encodeOutputAdditionsC(Vector(entry)).toOption.get
+      val native = _process(prepared, Vector(output.configuration), Vector(_diagnostic(output.configuration)),
+        layouts = Vector(layout), managed = Some(captured))
+      val evidence = _assess(fixture, prepared, native)
+      Then("the receipt accepts only the new managed output and retains it for later comparison")
+      evidence.disposition shouldBe SbtCompilerEvidenceDisposition.Authoritative
+      evidence.outputScope.flatMap(_.materializedObservation) should not be empty
+      SbtCompilerEvidence.decodeRetainedC(SbtCompilerEvidence.encode(evidence), native).toOption shouldBe Some(evidence)
+      val scope = evidence.outputScope.get
+      val stripped = scope.copy(materializedObservation = None)
+      val preparation = ScalaToolWorkspaceSnapshot.decodeOutputBaselineC(scope.preparationObservation).toOption.get
+      val beforedigest = ScalaToolWorkspaceSnapshot.projectOutputScopeC(preparation, stripped).toOption.get.digest
+      SbtCompilerEvidence.decodeRetainedC(SbtCompilerEvidence.encode(evidence.copy(
+        candidateDigest = beforedigest, outputScope = Some(stripped))), native).isSuccess shouldBe false
+      ScalaToolWorkspaceSnapshot.outputObservationC(binding, scope).toOption.get.digest shouldBe evidence.candidateDigest
+      Files.delete(materialized)
+      ScalaToolWorkspaceSnapshot.outputObservationC(binding, scope).toOption.get.digest should not be evidence.candidateDigest
+
+      When("the declared resource and managed root overlap")
+      val crossed = io.circe.Json.fromValues(layout.asArray.get.map(_.mapObject { fields =>
+        fields.add("explicitDirectories", fields("protectedDirectories").get)
+      }))
+      val blocked = _prepare(fixture, SbtOperation.TestCompile)
+      Files.writeString(materialized, "generated again")
+      val newentry = ScalaToolWorkspaceSnapshot.compilerPreparationObservationC(binding).toOption.get.entries
+        .find(_.path == relative).get
+      val replacement = ScalaToolWorkspaceSnapshot.encodeOutputAdditionsC(Vector(newentry)).toOption.get
+      val unattested = _process(blocked, Vector(output.configuration), Vector(_diagnostic(output.configuration)), layouts = Vector(layout))
+      _assess(fixture, blocked, unattested).disposition shouldBe SbtCompilerEvidenceDisposition.Stale
+      val other = _process(blocked, Vector(output.configuration), Vector(_diagnostic(output.configuration)),
+        layouts = Vector(crossed), managed = Some(replacement))
+      _assess(fixture, blocked, other).disposition shouldBe SbtCompilerEvidenceDisposition.Stale
     }
 
     "reject configuration, operation, checkout and native-capture substitutions in retained evidence" in _with_fixture { fixture =>
@@ -2060,7 +2148,8 @@ final class SbtCompilerEvidenceSpec extends AnyWordSpec with Matchers with Given
 
   private def _process(prepared: ResolvedProcessExecution, inputs: Vector[SbtCompilerConfiguration], errors: Vector[SbtCompilerDiagnostic],
     unavailable: Boolean = false, unavailablevalue: io.circe.Json = io.circe.Json.Null,
-    layouts: Vector[io.circe.Json] = Vector.empty, layoutunavailable: Vector[io.circe.Json] = Vector.empty): ProcessExecutionResult = {
+    layouts: Vector[io.circe.Json] = Vector.empty, layoutunavailable: Vector[io.circe.Json] = Vector.empty,
+    managed: Option[String] = None): ProcessExecutionResult = {
     val metadata = prepared.definition._sbt_metadata.get
     val capture = metadata.compilerCapture.get
     def _marker_(kind: String, value: io.circe.Json): String = {
@@ -2071,7 +2160,11 @@ final class SbtCompilerEvidenceSpec extends AnyWordSpec with Matchers with Given
         .encodeToString(json.noSpaces.getBytes(StandardCharsets.UTF_8))
     }
     val stdout = (layoutunavailable.map(_marker_("unavailable", _)) ++ layouts.map(_marker_("layout", _)) ++
-      inputs.map(c => _marker_("inputs", SbtCompilerEvidence.configurationJson(c))) ++
+      inputs.map { c =>
+        val configuration = SbtCompilerEvidence.configurationJson(c)
+        _marker_("inputs", configuration.mapObject(obj => managed.fold(obj)(encoded =>
+          obj.add("managedFiles", io.circe.Json.fromString(encoded)))))
+      } ++
       errors.map(d => _marker_("error", SbtCompilerEvidence.diagnosticJson(d))) ++
       (if (unavailable) Vector(_marker_("unavailable", unavailablevalue)) else Vector.empty) :+ "[error] Compilation failed").mkString("\n")
     ProcessExecutionResult(ProcessExecutionTermination.Exited(1), _capture(stdout), _capture(""), Vector.empty, 1L, "compiler-project-compile")
