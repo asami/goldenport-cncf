@@ -6,12 +6,14 @@ execution_started=false
 owner=CNCF
 
 Progress: [Phase 127 checklist](phase-127-checklist.md).
+[Coordinated release](https://github.com/asami/development-workstation/blob/main/docs/workflow/2027/01/scala-3.9-release-1.0.0.md) · [14-project checklist](https://github.com/asami/development-workstation/blob/main/docs/workflow/2027/01/scala-3.9-release-1.0.0-checklist.md)
 Implementation: [migration journal](../journal/2026/12/2026-12-26-phase-127-scala-39-car-abi.md).
 
 ## Goal
 
 Establish Scala 3.9.x LTS and Java 17 as the compatibility baseline for
-CNCF 0.6.x. Run released Scala 3.3 CARs unchanged alongside new Scala 3.9
+goldenport-core, simplemodeling-model and goldenport-cncf 1.0.0.
+Run released Scala 3.3 CARs unchanged alongside new Scala 3.9
 CARs. Preserve existing service contracts and durable data across the upgrade.
 
 Scala 3.9 LTS is the mandatory consumer and runtime ABI baseline.
@@ -38,11 +40,11 @@ producer release cannot satisfy this prerequisite.
 | Step | Owner and work | Observable outcome |
 | --- | --- | --- |
 | P127-01 | CNCF and NICT coordinator collect the R5 baseline | Released runtime, unchanged CARs, dependency graph, representative calls and private data fixtures can be replayed |
-| P127-02 | Library owners migrate goldenport-core, then simplemodeling-model and affected API dependencies | Resolvable minor releases, Java 17 targets and verified public signatures |
-| P127-03 | CNCF owner builds the 0.6.0 candidate | Scala 3.9.x runtime starts with the selected libraries and loads the legacy fixtures |
-| P127-04 | Cozy and generator owners qualify 3.9 output | A clean generated project compiles and packages against the candidate and the CNCF build is reproducible |
-| P127-05 | CNCF and CAR owners qualify mixed assemblies | Unchanged legacy and newly generated CARs interoperate on Java 17, 21 and 25 |
-| P127-06 | CNCF owner reviews the release and hands off gradual adoption | Publish qualified platform and generator versions in dependency order and retain the compatibility suite for subsequent patches |
+| P127-02 | Library owners stage Core → Model and parallel Collaborator API, all 1.0.0 | Clean Scala and Java consumers resolve the selected candidates |
+| P127-03 | CNCF owner builds 1.0.0 from the 0.5.12 release lineage | Runtime loads the selected libraries and legacy fixtures |
+| P127-04 | Cozy and sbt-cozy owners qualify both 1.0.0 tools | Final regeneration of Model and CNCF and clean generation for a Scala 3.9 CAR succeed |
+| P127-05 | CNCF and CAR owners qualify representative mixed assemblies | Old and new CARs interoperate on Java 17, 21 and 25 |
+| P127-06 | CNCF owner reviews and hands off the six platform projects | Verified published artifacts, generator pair, plugin and reusable compatibility results unblock the eight CAR releases |
 
 ## Dependency refresh
 
@@ -63,21 +65,19 @@ dependency set for the final old-line publication of unfinished CARs.
 
 ## Version and adoption policy
 
-Advance the minor version and reset patch to zero at each migration
-boundary, for example 0.7.5 → 0.8.0. Recheck the last published coordinate
-before choosing the next available minor. Apply this rule to the Scala 3
-libraries and runtime, the first Cozy release targeting 3.9, and each
-upstream generator library or plugin changed to enable that output.
-Cozy itself stays on Scala 2.12 and takes the latest stable 2.12 patch
-when next edited.
+The 2027-01-01 coordinated release assigns **1.0.0** and the exact commit
+subject `1.0.0 (20270101)` to all 14 registered projects, including the
+Java Collaborator API and Scala 2.12 generation tools. Phase 127 owns
+platform qualification and handoff for rows 01–06. Use staged representative
+CARs for P127-05. The release coordinator tracks the remaining chains
+AiRuntime → sm-workflow, Scraper → SIE → BoK and Lake → Workbench, then
+Fact Lens across the two knowledge chains. Verify both installed applications
+and all 14 releases in the coordinated checklist.
 
-Published CARs keep their released binaries until the next source change.
-For work already in progress, finish and publish the settled source with
-its existing toolchain first. Migrate that CAR and bump its minor on the
-following change. Start new components on the qualified baseline. Each
-component owner tracks its own release. Phase closure requires representative
-mixed operation and a migration record for each component, without waiting
-for every future component edit.
+Check each coordinate before promotion. Preserve released artifacts and
+use a settled source revision for migration. Complete any included unfinished
+old-line work on its original toolchain first. Other existing CARs enter
+migration at their next change. Keep the NICT R5 release as a control.
 
 ## Acceptance
 

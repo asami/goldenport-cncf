@@ -7,9 +7,8 @@ Decision for [Phase 127](../../../phase/phase-127.md) ·
 
 ## Release boundary
 
-Wait for official NICT R5 publication. The reorganization currently targets
-CNCF 0.5.9. Use the runtime and exact CARs retrieved from the final release
-manifest as the historical control. The local tag
+Use the recorded NICT R5 publication and the exact CARs and runtime
+retrieved from its final release manifest as the historical control. The local tag
 `nict-pre-reorg-cncf-0.5.6` identifies earlier source checkpoints. Keep it
 for historical comparison. Record fixture data and execution output outside Git.
 
@@ -20,21 +19,29 @@ that compilation test from running existing CARs on a newer runtime.
 See [Scala 3.9 LTS](https://www.scala-lang.org/news/3.9/) and the
 [Scala JDK compatibility table](https://docs.scala-lang.org/overviews/jdk-compatibility/overview.html).
 
-## Producer order and version decisions
+## Coordinated release decision, 2027-01-01
 
-Use the following working versions when preparing the release. Confirm the
-actual published versions at activation. Apply x.y.z → x.(y+1).0 once per
-affected artifact, including 0.x releases. Keep existing coordinates immutable.
+[Coordinated release](https://github.com/asami/development-workstation/blob/main/docs/workflow/2027/01/scala-3.9-release-1.0.0.md) · [14-project checklist](https://github.com/asami/development-workstation/blob/main/docs/workflow/2027/01/scala-3.9-release-1.0.0-checklist.md)
 
-| Producer | Proposed transition | Decision |
+Use 1.0.0 for every registered producer with the exact release commit subject
+`1.0.0 (20270101)`. This supersedes the separate minor-version proposals.
+Preserve earlier evidence under its original coordinates. The R5 fixtures
+measure backward compatibility. CNCF 0.5.12 supplies the migration source.
+The installed sm-workflow 0.1.2 and AiRuntime 0.2.4 remain available to
+operate the migration while candidates run from a separate distribution.
+
+| Producer | Transition | Qualification |
 | --- | --- | --- |
-| goldenport-core | 0.4.3 → 0.5.0 | First Scala 3.9 library. Check public types and existing compiled callers. |
-| simplemodeling-model | 0.2.2 → 0.3.0 | Build with the selected Core. Verify generated model consumers. |
-| cncf-collaborator-api | 0.2.0 → 0.3.0 if affected | Inspect Java-facing signatures and generated use. Reuse 0.2.0 if unaffected. |
-| goldenport-cncf | 0.5.9 → 0.6.0 | Resolve the new foundation and qualify the original release fixtures. |
-| SimpleModeler and other Cozy dependencies | Next minor for each affected producer | Work upstream first where 3.9 output changes templates, types, metadata or APIs. |
-| Cozy | 0.3.6 → 0.4.0 | Keep the compiler host on Scala 2.12. Update to its latest stable patch on the next edit. The 3.9 output change triggers the minor bump. |
-| sbt-cozy | 0.1.19 → 0.2.0 if affected | Check plugin Scala compatibility, project defaults, generated sources, CAR packaging and ABI extraction. |
+| goldenport-core | 0.4.3 → 1.0.0 | Compare public types and run compiled callers |
+| simplemodeling-model | 0.2.3 → 1.0.0 | Include 0.2.3 changes, resolve Core and regenerate with the final plugin |
+| cncf-collaborator-api | 0.2.0 → 1.0.0 | Keep Java 17 signatures and unsuffixed coordinate |
+| goldenport-cncf | 0.5.12 → 1.0.0 | Resolve all three libraries and replay the original fixtures |
+| Cozy | 0.3.11 → 1.0.0 | Latest stable 2.12 host patch, 3.9 output and reinspection API |
+| sbt-cozy | 0.1.20 → 1.0.0 | Check plugin host, generation, packaging and ABI extraction |
+
+Verify generator dependencies before freezing. SimpleModeler already has
+a 1.1.29 baseline. If changes are required, resolve scope and version order
+explicitly before adding another producer. Preserve existing coordinates.
 
 Pin the Scala 3.9.x LTS baseline and a JDK 25 build environment with a
 compatible sbt and plugins. Set Scala `-release:17` and Java `--release 17`
@@ -101,8 +108,8 @@ from linkage errors. Reuse this procedure when an existing CAR migrates.
 
 ### Break the CNCF and Cozy build dependency
 
-1. Stage Core and Model in dependency order. Resolve the CNCF candidate
-   with the existing generator first. Record which generator actually ran.
+1. Stage Core → Model and the independent Java API. Record the bootstrap
+   plugin for Model as well as the released generator used for CNCF.
 2. If generation blocks compilation, isolate the smallest failing CML
    case and bring forward the required generator change. Build that host
    against its supported released dependencies. Keep generated files derived
@@ -111,22 +118,30 @@ from linkage errors. Reuse this procedure when an existing CAR migrates.
    defaults, Scala-version-specific output paths, source generators, tests
    and packaging metadata. Verify the resolved Scala libraries and plugin
    classpaths. Reject a stray local snapshot or old compiler on the 3.9 path.
-4. Rebuild CNCF with the selected generator. Qualify those final bytes.
-   Promote producers in resolved dependency order and repeat clean consumer
-   generation and loading from the release repository.
+4. Regenerate Model and CNCF with the final Cozy and sbt-cozy pair.
+   Rebuild affected dependents and qualify those final bytes. Run P127-05
+   with representative staged CARs. After review, publish rows 01–06 in
+   resolved order and verify normal public catalog selection and loading.
 
 ## CAR adoption
 
-Record the component owner, last published version, Scala line, CNCF range,
-current source status and next release action. Include Textus AI, sm-workflow,
-Lake, Workbench, UserAccount, Scraper, SIE, Bok, NICT Hub and the three PoCs.
+The coordinated release migrates all eight registered CARs now. Resolve
+AiRuntime from the actual sm-workflow assembly and build even when its ABI
+list is empty. Freeze Scraper → SIE → BoK and Lake → Workbench independently.
+Join both at Fact Lens and test the six-CAR assembly. Compare CML-derived
+ABI with the last public contract before integration and again inside the CAR.
+Verify installed sm-workflow and Fact Lens separately after publication.
+
+Record owner, version, Scala line, runtime range, source status and next
+action for the broader register. Apply the following schedule to components
+outside the 14, including UserAccount, NICT Hub and the three PoCs.
 
 * Published and unchanged — use the original CAR. At its next modification
   regenerate and build for 3.9, update its actual runtime requirement and
-  advance its minor. UserAccount 0.6.2 would become 0.7.0 if still current.
+  release the migrated component as 1.0.0.
 * In progress on the old line — finish the current work, freeze the source
   revision, publish the CAR with the existing toolchain and verify retrieval.
-  Its next modification triggers migration and the minor bump. Retain the
+  Its next modification triggers migration and the 1.0.0 release. Retain the
   original build inputs until that first publication succeeds.
 * New component — start on the qualified platform, with its own initial version.
 
@@ -145,10 +160,10 @@ version, class origin and data revision alongside the outcome.
 | Runtime | Caller → provider | Expected observation |
 | --- | --- | --- |
 | NICT R5 runtime | Original → original | Capture working operations and stored data before the upgrade on its supported JDK |
-| CNCF 0.6.x | Original → original | Load the unchanged release set, authenticate and repeat all three PoC smoke journeys |
-| CNCF 0.6.x | Scala 3.3 → 3.9 | Exercise an existing consumer against a compatible replacement service in the same Subsystem |
-| CNCF 0.6.x | Scala 3.9 → 3.3 | A new caller reads an unchanged provider through its declared contract |
-| CNCF 0.6.x | Scala 3.9 → 3.9 | Freshly generated caller and provider complete a write and readback |
+| CNCF 1.0.0 | Original → original | Load the unchanged release set, authenticate and repeat all three PoC smoke journeys |
+| CNCF 1.0.0 | Scala 3.3 → 3.9 | Exercise an existing consumer against a compatible replacement service in the same Subsystem |
+| CNCF 1.0.0 | Scala 3.9 → 3.3 | A new caller reads an unchanged provider through its declared contract |
+| CNCF 1.0.0 | Scala 3.9 → 3.9 | Freshly generated caller and provider complete a write and readback |
 | Unsupported runtime or ABI | Incompatible fixture | Reject the incompatible binding before dispatch and report the mismatched requirement |
 
 Where production contracts lack a call direction, retain a small Scala 3.3
@@ -173,7 +188,7 @@ original PoC runs as independent acceptance cases.
    then update through the new runtime and verify readback after restart.
    Rehearse rollback using the original runtime, CARs and matching backup.
 
-For later 0.6.x releases, compare against both 0.6.0 and the previous
+For later 1.0.x releases, compare against both 1.0.0 and the previous
 published patch. Keep the original 3.3 fixtures in the regression suite.
 An incompatible change requires a compatibility fix or a separately planned
 minor transition. A version increment alone cannot establish interoperability.
