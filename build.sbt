@@ -94,15 +94,14 @@ def textusBaseProvidedModules(
   dependencies: Seq[ModuleID],
   organizationName: String,
   moduleName: String,
+  scalaFullVersion: String,
   scalaBinaryVersion: String
 ): Vector[String] = {
   def _is_test_dependency_(module: ModuleID): Boolean =
     module.configurations.exists(_.toLowerCase.contains("test"))
   def _artifact_name_(module: ModuleID): String =
-    if (module.crossVersion == CrossVersion.disabled)
-      module.name
-    else
-      s"${module.name}_$scalaBinaryVersion"
+    CrossVersion(module.crossVersion, scalaFullVersion, scalaBinaryVersion)
+      .fold(module.name)(transform => transform(module.name))
   val self = s"$organizationName:${moduleName}_$scalaBinaryVersion"
   (Vector(self) ++
     dependencies
@@ -599,6 +598,7 @@ lazy val root = project
           libraryDependencies.value :+ cncfCoreModule,
           organization.value,
           name.value,
+          scalaVersion.value,
           scalaBinaryVersion.value
         )
       )
@@ -616,6 +616,7 @@ lazy val root = project
             libraryDependencies.value :+ cncfCoreModule,
             organization.value,
             name.value,
+            scalaVersion.value,
             scalaBinaryVersion.value
           ),
           IO.read(baseDirectory.value / "src" / "main" / "resources" / "META-INF" / "cncf" / "predefined-results.json"),
@@ -733,6 +734,7 @@ lazy val root = project
           libraryDependencies.value :+ cncfCoreModule,
           organization.value,
           name.value,
+          scalaVersion.value,
           scalaBinaryVersion.value
         )
       )
