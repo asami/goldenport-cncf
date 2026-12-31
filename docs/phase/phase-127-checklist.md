@@ -7,6 +7,9 @@
 
 - [ ] P127-01 — Confirm NICT R5 publication and retrieve the exact release manifest, runtime and CARs. Record baseline outcomes and component migration states.
   - [ ] Inventory all direct and transitive dependencies across runtime, build, generator, plugin and test configurations. Record the freeze date, release source and exact latest stable version for each, including major upgrades.
+  - [ ] Retain the retrieved originals, precompiled callers, matching synthetic backup and old-line inputs outside Git; preserve their release crosswalk and replay evidence.
+  - [ ] Carry the verified representative three-PoC cases, synthetic SQLite backup and failed fixture observations forward; complete the broader compatibility and rollback matrix in P127-05.
+  - [ ] Review the recorded adoption register and known baseline inventory. Resolve attributed metadata exceptions and re-resolve each producer's graph at its P127-02/03/04 freeze. Run the registered Compile check and independent review before closing this Step.
 - [ ] P127-02 — Pin Scala 3.9.x, JDK and sbt. Stage goldenport-core 1.0.0 → simplemodeling-model 1.0.0 including 0.2.3 changes. Stage cncf-collaborator-api 1.0.0 independently. Verify Java 17 linkage, coordinates and binary compatibility.
   - [ ] Record the producer compiler separately. For each published Scala API, compile a clean Scala 3.9 LTS consumer against the shipped binaries, including TASTy, inline methods and givens where applicable.
   - [ ] Update all foundation dependencies to their latest stable releases. Align Cats Effect, kernel and std on the latest stable version at freeze (3.7.1 or newer).

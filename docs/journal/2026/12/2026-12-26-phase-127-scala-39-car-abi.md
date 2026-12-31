@@ -19,6 +19,160 @@ that compilation test from running existing CARs on a newer runtime.
 See [Scala 3.9 LTS](https://www.scala-lang.org/news/3.9/) and the
 [Scala JDK compatibility table](https://docs.scala-lang.org/overviews/jdk-compatibility/overview.html).
 
+## P127-01 baseline evidence, 2026-12-26
+
+The issued Step is bound to CNCF commit
+`63a67e4f176ed97bb7857a1b26b243f109398a52`, tree
+`62649e5093e298cde15363b7ad4ee4cefaae908f`. This is the planning
+checkout, not a replacement for the released runtime. The evidence collected
+so far is indexed under the CNCF task directory
+`target/sm-workflow/tasks/phase-127-r5-baseline.tSEWqpd1/`. It is working
+evidence, not a durable archive: retain the minimum decision evidence and
+private replay material outside Git before removing that directory.
+
+The retrieved catalog (`public-catalog.json`, SHA-256
+`9e7174fdbb89bfa123cba013f0f6558899abe8a5720eb4d7045c6a08110567dd`)
+identifies the four NICT components. `verified-artifacts.tsv` records URLs
+and hashes for those CARs, Workbench 0.1.1 and CNCF 0.5.9 JAR/POM;
+`published-hub-chain/lake-verification.tsv` records Lake 0.1.1. The CNCF
+JAR SHA-256 is `6006e8e66c260c632ee9b299e5100a66379402eeada428eef03414ebd0d1fbad`.
+The coordinator completion record is native message
+`msg_0b8748bffea23079016b2f0b079ef887d0984d61d859ca8678` in
+SimpleModeling development thread `01a0f928-bec2-7703-8782-43e85f553dd7`
+(2026-12-26), as supplied by the Phase owner. It records official publication
+and independent retrieval of all five CARs. The final five-CAR URL/hash list is
+`~/backup/work.d/2026/12/26/nict-knowledgehub/car-release-011/public-car-sha256.tsv`
+(SHA-256 `0e7e083c1e9c439702da3b911cfae378f6d2a03738a5391321f8e05e00252bd4`);
+its five hashes agree with `verified-artifacts.tsv`. The coordinator validation
+manifest is `validation.tsv`, SHA-256
+`136de18e2eeaccc0b26055efabfd4c710495e0745ce06910f1b3a3465c79e1a4`.
+The five-CAR publication gate has evidence; complete runtime/provider
+crosswalk and durable retention of replay inputs still require verification.
+Do not treat the earlier tag or local build as the release.
+
+`published-hub-chain/java-21-test.log` records one successful released Hub,
+Workbench and Lake chain case on Java 21 with the retrieved CNCF runtime.
+This is one control case, not a complete authenticated three-PoC replay.
+Earlier Java 17 and 25 runs and the subsequent isolated-JVM-home runs on
+17, 21 and 25 reached a `datastore.duplicate` failure in that case; retain
+those logs as failed isolation observations, not runtime compatibility findings.
+A subsequent fixture used a nested project configuration, an explicit separate
+SQLite database and JVM home for each JDK. The identical published CNCF 0.5.9,
+verified CARs and existing precompiled test bytes then passed the same Hub
+chain case on Java 17.0.21.1, 21.0.13.1 and 25.0.5.1 (one of one per run,
+exit 0). See `published-hub-chain/isolated-project-jdk-{17,21,25}/` for
+`test.log`, `exit-code.txt` and `classload.log`, and the shared
+`classpath.json` and `lake-verification.tsv` for the selected inputs.
+`hub-baseline-results.json` records each actual class origin, exit status and
+fixture database check: SQLite integrity was `ok` and each isolated store had
+one Information row. The precompiled fixture SHA-256 was
+`06160b2c5cd0ba995f1923e237228564f05dae2c7702cb3ae8f3dcdfe38272b7`.
+This synthetic authorization and record/revision readback is one baseline
+case; the subsequent representative PoC and cross-JVM replay is recorded
+below. Retain the fixture and backup outside Git for repeatable comparison.
+The broader mixed-runtime compatibility and rollback matrix remains open.
+`retained-replay-references.json` indexes prior test reports; those are
+historical references, not new replay results. The synthetic private fixture
+and matching backup need durable retention.
+
+A later synthetic release probe is recorded in
+`published-r5-restart-probe/verified-results.json`. Ten JVM invocations
+confirmed the loaded CNCF 0.5.9 and six published CAR main JAR identities.
+A Java 21 seed created scalar and research Information records; copies of
+its SQLite backup reopened in separate Java 17, 21 and 25 JVMs with matching
+payloads and revisions. Representative native cases covered Studio member
+material inspection and outsider denial, Curator published research read and
+outsider/unselected-ID denials, and Commons member bootstrap and outsider
+denial (`referenceEdition=not-published`).
+
+Six further passes used Scala 3.9.0 standard libraries on the three JDKs with
+both Scala 3.3.8-compiled and Scala 3.9.0-compiled Java-17-target harnesses.
+The latter is a recompiled consumer of the released Core, Model, CNCF and Hub
+APIs using the legacy runtime and CARs. These synthetic service and cross-JVM
+persistence checks, with the SQLite backup and six exact published CARs, form the verified representative P127-01
+baseline. The runs covered the released runtime and synthetic fixtures.
+The Phase 127 runtime build, mixed-generation CARs and full
+editorial/reference journeys with real browser accounts remain separate.
+Preserve the failed fixture attempts above independently. Fresh test stores or
+isolated prior-state copies are valid fixtures; production data and full editorial
+workflows are not prerequisites for this Step. The broader compatibility and
+rollback matrix remains open.
+
+The released CNCF 0.5.9 POM in `baseline.json` declares Scala 3.3.8,
+Core 0.4.3, Model 0.2.2, Cats Core and Free 2.10.0 and Cats Effect 3.5.4.
+These are historical declarations, not the frozen migration selection.
+`observed-dependencies.tsv` and the adjacent sbt project and meta-build
+update reports contain configuration-specific observed CNCF and plugin graph
+data; consult the full caller graph for origins and evictions. The Scala 2
+meta-build evidence must not be conflated with Scala 3 runtime or generated
+output. `published-classfile-baseline.json` inventories classfile majors in
+the retrieved CNCF and CAR main JARs; it is not a complete packaged runtime
+classpath analysis.
+
+`dependency-observations/release-baseline-inventory/index.json` indexes 37
+SBT reports across 18 producers, with observed source and report provenance,
+including Lake and Workbench's Project2026 release repositories. Most reports
+are cached observations, not the original release invocations. The inventory
+has 704 observed coordinates. Collaborator API's independent registered
+baseline at release `73fd48c` ran Runtime and Test dependency trees and 27/27
+Java tests successfully, with terminated exit 0; see
+`collaborator-build-qualified/sbt-summary.json` and `sbt.log`. Its nine added
+coordinates have observations in
+`dependency-observations/release-baseline-inventory/additional-version-metadata.json`.
+These observations are not approved version selections or evidence that cached
+reports came from the historical release commands.
+
+`dependency-observations/published-version-shortlist.json` records a dated
+metadata query of 39 coordinates, with 38 observed. The official Collaborator
+API metadata endpoint returned HTTP 403; this does not establish whether the
+artifact is available. `dependency-observations/toolchain-maven-metadata/observations.json`
+records candidate versions Scala 3.9.0, Scala 2.12.21, Cats Effect, kernel and
+std 3.7.1, and sbt 2.1.4. These are observations, not qualified selections;
+the version freeze remains open.
+
+`dependency-observations/all-observed-maven-metadata/report.json` records
+recognized numeric stable candidates for 676 of the 695 cached coordinates;
+12 initial lookups were unavailable and seven had no recognized numeric
+release. `dependency-observations/maven-metadata-supplement/report.json`
+adds cross-published plugin metadata and vendor release observations; the
+supplement also retains the separately retrieved public Collaborator API 0.2.0
+POM. These observations do not resolve every publication, compatibility or
+release-attribution question and do not close the freeze.
+
+`dependency-observations/published-runtime-graphs/` retains seven Coursier
+POM trees and exit-0 results for published CNCF 0.5.9, Core 0.4.3, Model
+0.2.2, Collaborator API 0.2.0, Cozy 0.3.6, SimpleModeler 1.1.29 and
+sbt-cozy 0.1.19 using the public SimpleModeling repository and Maven Central. The versioned Collaborator API POM resolved
+despite its artifact-level metadata endpoint failing. These published graphs
+do not establish per-checkout build, test or packaging attribution.
+
+`dependency-observations/latest-direct-java17/result.json` records that all 20
+inspected direct external runtime candidates have Java 17 active classfile
+entries at major 61 or below, including Pekko 2.1.0 and HikariCP 7.1.0. This
+is a bytecode-level observation only; it does not establish Java API usage or
+transitive compatibility and does not freeze any version.
+
+`component-adoption/register.json` records the 12 required components, public
+CAR identities and digests, compiler evidence from embedded TASTy, CNCF ranges,
+producer repositories, observed source state and next action. All 12 observed
+published CARs identify Scala 3.3.8. Lake, Scraper and sm-workflow have commits
+after their version commits, while KnowledgeHub has four dirty status rows;
+their owners must classify old-line work before the next release or migration.
+A located version commit is not, by itself, proof of published binary origin.
+
+This is the known baseline inventory with dated candidate metadata and explicit
+exceptions, not a universal compatibility assertion. The initial metadata
+queries had 12 unavailable results and seven without a recognized numeric
+stable label. The supplement resolves some cross-published plugin and vendor
+coordinates; the declaring producer must resolve remaining repository access,
+non-numeric vendor labels and prerelease-only observations during its
+P127-02/03/04 selection. In particular, a metadata 403 does not prove an
+artifact unavailable and the versioned Collaborator API POM resolves. Reconcile
+actual class origins, evictions, packaged bytes and fresh resolved graphs at
+each producer's freeze. No version is frozen here. P127-01 remains open for
+the registered Compile check and independent review, and its retained evidence
+must be preserved outside the task directory before cleanup.
+
 ## Coordinated release decision, 2027-01-01
 
 [Coordinated release](https://github.com/asami/development-workstation/blob/main/docs/workflow/2027/01/scala-3.9-release-1.0.0.md) · [14-project checklist](https://github.com/asami/development-workstation/blob/main/docs/workflow/2027/01/scala-3.9-release-1.0.0-checklist.md)

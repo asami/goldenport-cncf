@@ -1,8 +1,9 @@
 # Phase 127 — Scala 3.9 LTS and CAR ABI compatibility
 
-status=planned
+status=in-progress
 planned_at=2026-12-26
-execution_started=false
+execution_started=true
+p127_01_status=baseline_recorded_pending_compile_and_review
 owner=CNCF
 
 Progress: [Phase 127 checklist](phase-127-checklist.md).
@@ -33,7 +34,10 @@ CARs must start, serve requests and restart on Java 17 with Scala 3.9 LTS.
 Start only after the NICT release coordinator records R5 official publication
 of the reorganized three-PoC set. Record the final manifest and retrieved
 artifacts before opening the first Step. Staging, a source tag or a single
-producer release cannot satisfy this prerequisite.
+producer release cannot satisfy this prerequisite. P127-01 has been issued;
+the coordinator publication record and retrieved five-CAR crosswalk are
+recorded in the migration journal. The representative replay and known baseline inventory are recorded; the
+Step remains open for the registered compile check and independent review.
 
 ## Delivery groups
 
