@@ -10,7 +10,7 @@ import org.goldenport.cncf.workspace.{WorkspaceBinding, WorkspaceExecutionAdmiss
  *  version Jul. 22, 2026
  *  version Oct. 28, 2026
  *  version Nov. 20, 2026
- * @version Dec. 30, 2026
+ * @version Dec. 31, 2026
  * @author  ASAMI, Tomoharu
  */
 final case class ProcessCapabilityId private (value: String) {
@@ -1440,7 +1440,7 @@ final class ProcessExecutionPolicy private (
   private[processexecution] def resolveScalaToolC(definition: ProcessProgramDefinition,
     grant: ProcessExecutionGrant): Consequence[ResolvedProcessExecution] =
     _resolve_c(ProcessExecutionRequest(definition.capability,
-      input = if (definition._scala_tool_metadata.get.declaration.operation.usesDirectWorkspace) ProcessExecutionInput.Empty
+      input = if (definition._scala_tool_metadata.get.declaration.operation.usesProvisionedLauncher) ProcessExecutionInput.Empty
         else ProcessExecutionInput.Bytes(definition._scala_tool_metadata.get.input)), grant, definition)
 
   private[processexecution] def flutterDefinitionC(binding: WorkspaceBinding, profile: String,

@@ -11,7 +11,7 @@ import org.goldenport.cncf.workspace.*
  * @since   Oct.  7, 2026
  *  version Oct. 28, 2026
  *  version Nov. 20, 2026
- * @version Dec. 30, 2026
+ * @version Dec. 31, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cncf] final case class WorkspaceRuntimeDeclaration(identity: WorkspaceId, root: Path)
@@ -282,7 +282,7 @@ private[cncf] object RuntimeProcessExecutionPlan {
       Consequence.unit else Consequence.configurationInvalid("SBT serial wrapper selection requires runtime process schema v11")
     _ <- if (!declaration.usesHostJava || schema == RuntimeProcessExecutionPlanCodec.SCHEMA_V11)
       Consequence.unit else Consequence.configurationInvalid("Host Java selection requires runtime process schema v11")
-    _ <- if (scalatooldeclarations.forall(tool => !tool.usesHostJava || tool.operation.usesDirectWorkspace))
+    _ <- if (scalatooldeclarations.forall(tool => !tool.usesHostJava || tool.operation.usesProvisionedLauncher))
       Consequence.unit else Consequence.configurationInvalid("Host Java selection requires direct Scala tool operations")
     _ <- if (!Set(RuntimeProcessExecutionPlanCodec.SCHEMA_V8, RuntimeProcessExecutionPlanCodec.SCHEMA_V9, RuntimeProcessExecutionPlanCodec.SCHEMA_V10, RuntimeProcessExecutionPlanCodec.SCHEMA_V11).contains(schema) || programs.forall { p =>
       val path = Paths.get(p._executable_location)

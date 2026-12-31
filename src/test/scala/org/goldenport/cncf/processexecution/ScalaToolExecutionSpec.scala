@@ -215,6 +215,39 @@ final class ScalaToolExecutionSpec extends AnyWordSpec with Matchers with GivenW
       ScalaToolWorkspaceSnapshot.verifyC(nextAgain).isSuccess shouldBe false
     }
 
+    "project nested sbt Metals output only through current compiler evidence and retain explicit resources" in {
+      val root = _root()
+      val project = Files.createDirectories(root.resolve("project/project"))
+      Files.writeString(root.resolve("project/metals.sbt"), "// root plugin\n")
+      Files.writeString(project.resolve("metals.sbt"), "// meta-build plugin\n")
+      _index(root, Vector.empty)
+      val workspace = WorkspaceBinding.createC(_workspace, root).toOption.get
+      val original = ScalaToolWorkspaceSnapshot.compilerPreparationObservationC(workspace).toOption.get
+      val output = "project/project/project/target"
+      val protectedPath = output + "/declared"
+      val scope = SbtCompilerOutputScope(original.digest, Vector(output), Vector(protectedPath),
+        ScalaToolWorkspaceSnapshot.encodeOutputBaselineC(original).toOption.get)
+      val priorDigest = SbtCompilerCapture.observationDigestC(workspace, "scope-v8:recorded").toOption.get
+      val projected = ScalaToolWorkspaceSnapshot.projectOutputScopeC(original, scope, metalsMetaBuild = true).toOption.get
+      val generated = Files.createDirectories(root.resolve(output))
+      Files.writeString(generated.resolve("cache"), "generated\n")
+      def current = ScalaToolWorkspaceSnapshot.outputObservationC(workspace, scope, metalsMetaBuild = true).toOption.get
+      current.digest shouldBe projected.digest
+      SbtCompilerCapture.observationDigestC(workspace, "scope-v8:recorded").toOption.get should not be priorDigest
+
+      val resource = Files.createDirectories(root.resolve(protectedPath)).resolve("resource.asset")
+      Files.writeString(resource, "input\n")
+      val declared = current
+      declared.entries.exists(_.path == protectedPath + "/resource.asset") shouldBe true
+      Files.writeString(generated.resolve("cache"), "changed cache only\n")
+      current.digest shouldBe declared.digest
+      Files.writeString(resource, "changed explicit input\n")
+      current.digest should not be declared.digest
+      val changedResource = current
+      Files.writeString(project.resolve("metals.sbt"), "// user replacement\n")
+      current.digest should not be changedResource.digest
+    }
+
     "exclude untracked module outputs while guarding real inputs and legacy observations" in {
       val root = _root()
       val app = Files.createDirectories(root.resolve("app/src/main/scala")).resolve("Main.scala")

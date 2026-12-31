@@ -31,8 +31,7 @@ import org.scalatest.wordspec.AnyWordSpec
  * @since   Oct. 15, 2026
  *  version Oct. 24, 2026
  *  version Nov. 22, 2026
- *  version Dec. 21, 2026
- * @version Dec. 22, 2026
+ * @version Dec. 31, 2026
  * @author  ASAMI, Tomoharu
  */
 final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -2864,7 +2863,7 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
 
 /*
  * @since   Oct. 15, 2026
- * @version Dec. 12, 2026
+ * @version Dec. 31, 2026
  */
 object SbtExecutionDslSpec {
   final case class CallerContext(session: String, step: String, attempt: Int)
@@ -3090,6 +3089,51 @@ final class SbtCompilerEvidenceLiveSpec extends AnyWordSpec with Matchers with G
           val suites = selected.get[Vector[String]]("suiteClasses").toOption
           val quickfix = selected.get[String]("metalsActionTitle").toOption
           val needsPreparation = selected.get[Boolean]("expectMetaBuildPreparation").toOption.contains(true)
+          val setup = selected.get[Boolean]("prepareMetaBuild").toOption.contains(true)
+          if (setup) {
+            import org.goldenport.cncf.processexecution.{MetalsPreparationDisposition, MetalsPreparationTarget}
+            val setupWorkspace = ScalaToolWorkspaceTarget(id, "metals-preparation-fixture-" + index)
+            val profile = manifest.get[String]("profile").toOption.get
+            def prepare() = {
+              val reference = _run_(UnitOfWorkOp.ScalaToolBind(setupWorkspace))
+              _run_(UnitOfWorkOp.MetalsPrepare(MetalsPreparationTarget(reference, profile)))
+            }
+            locally {
+              val typed = MetalsPreparationTarget(_run_(UnitOfWorkOp.ScalaToolBind(setupWorkspace)), profile)
+              _run_c_(UnitOfWorkOp.ScalaToolExec(typed, ScalaToolOperation.MetalsPrepare)).isSuccess shouldBe false
+              _run_(UnitOfWorkOp.ScalaToolExecAttempt(typed, ScalaToolOperation.MetalsPrepare)) shouldBe
+                a[ScalaToolExecutionAttempt.AdmissionRejected]
+              ScalaToolLocalPaths.hasSbtMetalsMetaBuild(root) shouldBe false
+              val prepared = prepare()
+              Files.writeString(base.resolve("metals-setup-" + index + ".json"), io.circe.Json.obj(
+                "disposition" -> io.circe.Json.fromString(prepared.disposition.toString),
+                "reason" -> io.circe.Json.fromString(prepared.reason),
+                "conclusion" -> prepared.conclusion.fold(io.circe.Json.Null)(value => io.circe.Json.fromString(value.show)),
+                "created" -> io.circe.Json.arr(prepared.created.map(file => io.circe.Json.obj(
+                  "path" -> io.circe.Json.fromString(file.path.value), "sha256" -> io.circe.Json.fromString(file.sha256)))*),
+                "native" -> prepared.processResult.fold(io.circe.Json.Null)(_capture_)).spaces2)
+              prepared.disposition shouldBe MetalsPreparationDisposition.Prepared
+              prepared.requiresFreshCompilerEvidence shouldBe true
+              prepared.created.map(_.path.value) shouldBe Vector("project/metals.sbt", "project/project/metals.sbt")
+              prepared.processResult.get.termination shouldBe ProcessExecutionTermination.Exited(0)
+              val warm = prepare()
+              warm.disposition shouldBe MetalsPreparationDisposition.AlreadyPrepared
+              warm.created shouldBe empty
+              warm.processResult shouldBe None
+              val userFile = root.resolve("project/metals.sbt")
+              val generated = Files.readAllBytes(userFile)
+              val userBytes = generated ++ "\n// bounded authored config control\n".getBytes(UTF_8)
+              Files.write(userFile, userBytes)
+              try {
+                val conflict = prepare()
+                conflict.disposition shouldBe MetalsPreparationDisposition.Refused
+                conflict.reason shouldBe "metals-sbt-meta-build-existing-content-differs"
+                conflict.processResult shouldBe None
+                conflict.created shouldBe empty
+                Files.readAllBytes(userFile).toVector shouldBe userBytes.toVector
+              } finally Files.write(userFile, generated)
+            }
+          }
           quickfix.foreach { _ =>
             ScalaToolLocalPaths.hasSbtMetalsMetaBuild(root) shouldBe !needsPreparation
           }

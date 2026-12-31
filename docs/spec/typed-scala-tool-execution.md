@@ -80,15 +80,48 @@ generated directories and host-provisioned cache/environment contract; source
 and build-input inventories must remain identical when discovery finishes.
 A detected mutation yields `Stale` and invalidates the selection.
 
-Metals 1.6.9 prepares sbt's meta-build when it connects to the server named
-`sbt`, even when it uses an existing BSP descriptor. For automatic selection
-through this connection, CNCF checks that `project/metals.sbt` and
-`project/project/metals.sbt` are regular local build inputs. Missing or unsafe
-preparation returns `metals-sbt-meta-build-preparation-required` before an
-application child starts. Prepare the project-owned sbt/Metals integration
-separately and capture fresh compiler evidence after any build-input change.
-Discovery by itself does not require these files. The workspace comparison
-continues to protect existing meta-build files from rewrites during an apply.
+### Prepare sbt for automatic Metals selection
+
+Metals writes its sbt meta-build files when it connects to the server named
+`sbt`, even with an existing BSP descriptor. Use the typed preparation
+operation before capturing compiler evidence on a cold worktree.
+
+```scala
+for {
+  workspace <- scala_tool_bind(ScalaToolWorkspaceTarget(workspaceId, candidate))
+  prepared <- metals_prepare(MetalsPreparationTarget(workspace, profile))
+} yield prepared
+```
+
+Register a separate V10 `scalaToolPrograms` entry with operation
+`metals-prepare` for the same tool workspace and profile as `metals-apply`.
+Use the same provisioned Java launcher, absolute Metals classpath and
+`scala.meta.metals.Main`, the same registered sbt BSP executable and arguments,
+and the same environment. Supply a distinct capability and identity, grant
+that capability to the actual component and retain its workspace Manage
+grant. Preparation uses finite process limits and keeps JVM discovery home
+private. The workspace supplies a literal `sbt.version` in
+`project/build.properties`.
+
+The installed Metals child sees a minimal sbt project in the managed WorkArea.
+CNCF checks the generated `project/metals.sbt` and
+`project/project/metals.sbt` and creates only missing fixed files. The result
+contains the disposition, paths created with SHA-256, any newly created
+directory, and the actual process receipt when a child ran. Use
+`requiresFreshCompilerEvidence` to decide whether to bind the resulting
+candidate and compile again. A differing existing file is reported before
+real-worktree installation or an automatic Metals application. A warm repeat
+through the same admitted runtime checks the existing files without launching
+another setup child. A restarted runtime may verify the installed tool again
+in scratch and still performs zero writes to matching project files.
+
+Direct BSP target discovery is read-only with respect to these build inputs
+and does not require a Metals preparation grant. An automatic Metals
+application requires the setup files and verifies their content before starting
+the worktree Metals child. A cold application reports
+`metals-sbt-meta-build-preparation-required`. Invoke the preparation operation
+through its separate capability and capture fresh compiler evidence before
+selecting a Quick Fix.
 
 A unique selection can be passed to the existing independently granted Metals
 application without rebuilding a target name from compiler directory paths:

@@ -20,7 +20,7 @@ import org.scalacheck.{Gen, Prop, Test}
  * @since   Oct.  7, 2026
  *  version Oct. 29, 2026
  *  version Nov. 20, 2026
- * @version Dec. 20, 2026
+ * @version Dec. 31, 2026
  * @author  ASAMI, Tomoharu
  */
 final class RuntimeProcessExecutionPlanCodecSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -1773,10 +1773,15 @@ final class RuntimeProcessExecutionPlanCodecSpec extends AnyWordSpec with Matche
       val id = _take(WorkspaceId.parseC("scala-project"))
       val limits = _limits.copy(argumentCount = Some(32L), argumentBytes = Some(131072L),
         stdinBytes = Some(1048576L), stdoutBytes = Some(1048576L), stderrBytes = Some(1048576L), workAreaBytes = Some(8388608L))
-      val declarations = ScalaToolOperation.values.toVector.map { operation => ScalaToolRuntimeDeclaration(
+      val declarations = ScalaToolOperation.values.toVector.map { operation =>
+        val setup = operation == ScalaToolOperation.MetalsPrepare
+        val executable = if (setup) Paths.get("/usr/bin/java") else Paths.get("/usr/bin/true")
+        val arguments = if (setup) Vector("-cp", root.resolve("metals-fixture.jar").toString, "scala.meta.metals.Main")
+          else Vector.empty
+        ScalaToolRuntimeDeclaration(
         id, "local", operation, _take(ProcessCapabilityId.parseC("scala-" + operation.wireName)),
         "scala-" + operation.wireName, Paths.get("/usr/bin/python3"), Paths.get("/usr/bin/sandbox-exec"),
-        Paths.get("/usr/bin/true"), Vector.empty, Some(Paths.get("/usr/bin/true")), Vector.empty,
+        executable, arguments, Some(Paths.get("/usr/bin/true")), Vector.empty,
         Vector.empty, Vector.empty, limits, Map.empty)
       }
       val declaration = RuntimeProcessExecutionPlanDeclaration(Vector.empty,
@@ -1786,7 +1791,7 @@ final class RuntimeProcessExecutionPlanCodecSpec extends AnyWordSpec with Matche
       def _decode_(value: RuntimeProcessExecutionPlanDeclaration): Consequence[RuntimeProcessExecutionPlan] =
         RuntimeProcessExecutionPlanDeclarationCodec.encode(value).flatMap(RuntimeProcessExecutionPlanCodec.decode)
       try {
-        When("the ordinary host codec prepares and binds all three operations")
+        When("the ordinary host codec prepares and binds the typed operations")
         val plan = _take(_decode_(declaration))
         Then("each declaration and explicit process grant survives round-trip unchanged")
         plan.scalaToolDeclarations shouldBe declarations

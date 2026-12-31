@@ -811,10 +811,14 @@ object SbtCompilerEvidence {
       operation, configurations, diagnostics, processDigest, None)
 
   private def _version_(invocation: String): Option[Int] =
-    (2 to 8).find(version => invocation.startsWith(s"scope-v$version:"))
+    (2 to 9).find(version => invocation.startsWith(s"scope-v$version:"))
 
   private def _schema_(invocation: String): String = _schema_prefix +
-    _version_(invocation).map(version => if (version == 8) 9 else version).getOrElse(1)
+    _version_(invocation).map {
+      case 8 => 9
+      case 9 => 12
+      case version => version
+    }.getOrElse(1)
 
   private def _scoped_schema_(invocation: String, scope: SbtCompilerOutputScope): String =
     if (SbtCompilerCapture.historicalBsp(invocation)) _scoped_schema_v8
@@ -868,7 +872,8 @@ object SbtCompilerEvidence {
       Consequence.stateConflict("Compiler evidence has an unknown workspace observation")
     else evidence.outputScope match {
       case Some(scope) => ScalaToolWorkspaceSnapshot.outputObservationC(binding, scope,
-        SbtCompilerCapture.historicalBsp(evidence.invocationId)).map(_.digest)
+        SbtCompilerCapture.historicalBsp(evidence.invocationId),
+        SbtCompilerCapture.metalsMetaBuild(evidence.invocationId)).map(_.digest)
       case None if SbtCompilerCapture.strictBsp(evidence) =>
         ScalaToolWorkspaceSnapshot.compilerPreparationObservationC(binding).map(_.digest)
       case None => SbtCompilerCapture.observationDigestC(binding, evidence.invocationId)
@@ -923,7 +928,7 @@ object SbtCompilerEvidence {
         evidence.configurations.size == 1 && evidence.diagnostics.nonEmpty && evidence.diagnostics.forall(d =>
           d.configuration == evidence.configurations.head.identity && evidence.configurations.head.sources.contains(d.source))))
     Consequence.success(evidence)
-  } catch { case NonFatal(_) => Consequence.argumentFormatError("compilerEvidence", "complete matching v1 through v11 retained evidence", "invalid") }
+  } catch { case NonFatal(_) => Consequence.argumentFormatError("compilerEvidence", "complete matching v1 through v12 retained evidence", "invalid") }
 
   private[cncf] def readFile(value: Json): SbtCompilerFileIdentity = {
     val file = SbtCompilerFileIdentity(value.hcursor.get[String]("path").toOption.get,
@@ -1030,9 +1035,11 @@ private[cncf] object SbtCompilerResourceAudit {
       case "accepted" if targets.nonEmpty =>
         val root = Path.of(evidence.workspaceRoot)
         val claimed = evidence.outputScope.get.outputDirectories
+        val modules = claimed.filterNot(path => SbtCompilerCapture.metalsMetaBuild(evidence.invocationId) &&
+          path == ScalaToolWorkspaceSnapshot.metalsMetaBuildOutputDirectory)
         if ((claimed.nonEmpty || !SbtCompilerCapture.historicalBsp(evidence.invocationId)) &&
           claimed.forall(WorkspaceRelativePath.parseC(_).isSuccess) &&
-          claimed.map(root.resolve(_).toString).forall(targets.contains)) Consequence.success(directories)
+          modules.map(root.resolve(_).toString).forall(targets.contains)) Consequence.success(directories)
         else Consequence.stateConflict("compiler-output-sbt-target-mismatch")
       case _ => Consequence.stateConflict("Compiler resource audit returned an invalid settings result")
     }
@@ -1228,7 +1235,7 @@ private[cncf] object SbtCompilerCapture {
     module.managedDirectories.filter(path => path.startsWith(module.target) && path != module.target)
 
   private def _output_scope_(root: Path, layout: Vector[LayoutModule], baseline: ScalaToolScopedObservation,
-    proof: String, physical: Boolean): Option[SbtCompilerOutputScope] = {
+    proof: String, physical: Boolean, metalsMetaBuild: Boolean): Option[SbtCompilerOutputScope] = {
     require(root.isAbsolute && root.normalize == root)
     def _relative_(path: Path): String = {
       val value = path.subpath(root.getNameCount, path.getNameCount).iterator.asScala.mkString("/")
@@ -1236,8 +1243,14 @@ private[cncf] object SbtCompilerCapture {
       value
     }
     val candidates = _module_targets_(root, layout)
+    val metaOutput = Option.when(metalsMetaBuild && ScalaToolWorkspaceSnapshot.hasMetalsMetaBuild(baseline))(
+      ScalaToolWorkspaceSnapshot.metalsMetaBuildOutputDirectory)
+    val moduleOutputs = candidates.map(module => _relative_(module.target)).distinct
+    // A real module at the same location must still be corroborated by BSP.
+    // Do not conflate its output with the implicit sbt meta-build output.
+    if (metaOutput.exists(moduleOutputs.contains)) return None
     val directories = ScalaToolWorkspaceSnapshot.newCompilerOutputDirectories(baseline,
-      candidates.map(module => _relative_(module.target)).distinct.sorted)
+      (moduleOutputs ++ metaOutput).sorted)
     val outputs = directories.map(root.resolve(_))
     val prospective = outputs ++ Option.when(!baseline.historicalBsp)(root.resolve(ScalaToolWorkspaceSnapshot.bspOutputDirectory))
     val protectedInputs = (layout.flatMap(_.protectedDirectories).distinct.flatMap { input =>
@@ -1318,21 +1331,25 @@ private[cncf] object SbtCompilerCapture {
   /** Select the same observation for initial reconciliation and retained readback. */
   private[processexecution] def historicalBsp(invocation: String): Boolean = invocation.startsWith("scope-v7:")
 
+  private[processexecution] def metalsMetaBuild(invocation: String): Boolean = invocation.startsWith("scope-v9:")
+
+  private def _projected_bsp(invocation: String): Boolean = invocation.startsWith("scope-v8:") || metalsMetaBuild(invocation)
+
   private val _authoritative_reason = "same-invocation-zinc-inputs-and-reporter"
   private val _strict_bsp_reason = _authoritative_reason + "-strict-bsp"
 
   private[processexecution] def strictBsp(evidence: SbtCompilerEvidence): Boolean =
-    evidence.invocationId.startsWith("scope-v8:") && evidence.reason == _strict_bsp_reason
+    _projected_bsp(evidence.invocationId) && evidence.reason == _strict_bsp_reason
 
   private[processexecution] def requiresExactScopedDigest(invocation: String): Boolean =
-    historicalBsp(invocation) || invocation.startsWith("scope-v8:")
+    historicalBsp(invocation) || _projected_bsp(invocation)
 
   private[cncf] def observationDigestC(binding: WorkspaceBinding, invocation: String): Consequence[String] = {
-    val versions = Vector("scope-v2:", "scope-v3:", "scope-v4:", "scope-v5:", "scope-v6:", "scope-v7:", "scope-v8:")
+    val versions = Vector("scope-v2:", "scope-v3:", "scope-v4:", "scope-v5:", "scope-v6:", "scope-v7:", "scope-v8:", "scope-v9:")
     versions.find(invocation.startsWith) match {
       case Some(prefix) if invocation.length == prefix.length =>
         Consequence.stateConflict("Compiler evidence has an unknown workspace observation")
-      case Some("scope-v8:") => ScalaToolWorkspaceSnapshot.scopedObservationC(binding).map(_.digest)
+      case Some("scope-v8:" | "scope-v9:") => ScalaToolWorkspaceSnapshot.scopedObservationC(binding).map(_.digest)
       case Some("scope-v7:") => ScalaToolWorkspaceSnapshot.scopedObservationV7C(binding).map(_.digest)
       case Some("scope-v6:") => ScalaToolWorkspaceSnapshot.scopedObservationV6C(binding).map(_.digest)
       case Some("scope-v5:") => ScalaToolWorkspaceSnapshot.scopedObservationV5C(binding).map(_.digest)
@@ -1393,7 +1410,8 @@ private[cncf] object SbtCompilerCapture {
       case Some(metadata) if requested && metadata.operation.capturesCompilerEvidence =>
         metadata.binding.workingDirectoryC.flatMap { root =>
           val observation = ScalaToolWorkspaceSnapshot.compilerPreparationObservationC(metadata.binding).toOption
-          val capture = SbtCompilerCaptureContext("scope-v8:" + java.util.UUID.randomUUID().toString, root, observation)
+          val observationVersion = if (observation.exists(ScalaToolWorkspaceSnapshot.hasMetalsMetaBuild)) "scope-v9:" else "scope-v8:"
+          val capture = SbtCompilerCaptureContext(observationVersion + java.util.UUID.randomUUID().toString, root, observation)
           val commands = _command(capture, metadata)
           val tasks = suiteTaskCount.getOrElse(
             SbtProgramDefinition.tasks(metadata.operation, metadata.testClasses, metadata.discovery.nonEmpty).size)
@@ -1474,10 +1492,11 @@ private[cncf] object SbtCompilerCapture {
         require(layout.forall(_matches_layout_(_, inputs)))
         val managed = _managed_capture_(records)
         val observed = base.copy(configurations = inputs, diagnostics = errors)
+        val metaBuild = metalsMetaBuild(current.invocation)
         val plannedScope = for {
           modules <- layout
           baseline <- current.observation
-          candidate <- _output_scope_(current.root, modules, baseline, "", physical = true)
+          candidate <- _output_scope_(current.root, modules, baseline, "", physical = true, metalsMetaBuild = metaBuild)
         } yield candidate
         val scope = for {
           candidate <- plannedScope
@@ -1489,9 +1508,9 @@ private[cncf] object SbtCompilerCapture {
         val (before, after, materialized, managedPresent) = scope match {
           case Some(value) =>
             val preceding = current.observation.flatMap(x =>
-              ScalaToolWorkspaceSnapshot.projectOutputScopeC(x, value).toOption)
+              ScalaToolWorkspaceSnapshot.projectOutputScopeC(x, value, metaBuild).toOption)
             val following = ScalaToolWorkspaceSnapshot.outputObservationC(metadata.binding, value,
-              historicalBsp(current.invocation)).toOption
+              historicalBsp(current.invocation), metaBuild).toOption
             val additions = for {
               old <- preceding
               next <- following
@@ -1560,7 +1579,7 @@ private[cncf] object SbtCompilerCapture {
     operation: SbtOperation): String = {
     def token(digest: String): String = bindingToken(workspace, capture.root.toString, digest, capture.invocation, operation)
     val raw = token(capture.snapshot.getOrElse(""))
-    if (!capture.invocation.startsWith("scope-v8:")) raw
+    if (!_projected_bsp(capture.invocation)) raw
     else {
       val projected = capture.observation.map(ScalaToolWorkspaceSnapshot.compilerUnscopedObservation).map(_.digest)
       raw + "." + token(projected.getOrElse(""))
@@ -1587,7 +1606,7 @@ private[cncf] object SbtCompilerCapture {
       records.size == inputs.size + errors.size + layout.size + layoutunavailable.size &&
       layout.forall(_matches_layout_(_, inputs)) &&
       (!_requires_managed_scope_(managed) || evidence.outputScope.nonEmpty) &&
-      (historicalBsp(evidence.invocationId) || !evidence.invocationId.startsWith("scope-v8:") ||
+      (historicalBsp(evidence.invocationId) || !_projected_bsp(evidence.invocationId) ||
         evidence.outputScope.nonEmpty || layout.forall { modules =>
           val bsp = Path.of(evidence.workspaceRoot).resolve(ScalaToolWorkspaceSnapshot.bspOutputDirectory).toString
           !modules.iterator.flatMap(_.protectedDirectories).exists { path =>
@@ -1601,18 +1620,19 @@ private[cncf] object SbtCompilerCapture {
         val baseline = ScalaToolWorkspaceSnapshot.decodeOutputBaselineC(proof, historicalBsp(evidence.invocationId)).toOption.get
         val modules = layout.get
         val original = scope.copy(materializedObservation = None)
+        val metaBuild = metalsMetaBuild(evidence.invocationId)
         val additions = scope.materializedObservation.toVector.flatMap(encoded =>
           ScalaToolWorkspaceSnapshot.decodeOutputAdditionsC(encoded).toOption.get)
         baseline.digest == scope.preparationDigest &&
-          _output_scope_(root, modules, baseline, proof, physical = false).contains(original) &&
-          ScalaToolWorkspaceSnapshot.projectOutputScopeC(baseline, scope).toOption.exists { preceding =>
+          _output_scope_(root, modules, baseline, proof, physical = false, metalsMetaBuild = metaBuild).contains(original) &&
+          ScalaToolWorkspaceSnapshot.projectOutputScopeC(baseline, scope, metaBuild).toOption.exists { preceding =>
             val complete = if (additions.isEmpty)
               _scoped_managed_files_(root, modules, scope, managed).subsetOf(preceding.entries.toSet)
             else _preserves_prior_entries_(baseline, additions) &&
               _managed_additions_(root, modules, scope, preceding, additions, managed)
             complete && {
               ScalaToolWorkspaceSnapshot.mergeOutputAdditionsC(baseline, additions)
-                .flatMap(ScalaToolWorkspaceSnapshot.projectOutputScopeC(_, scope)).toOption.exists { resulting =>
+                .flatMap(ScalaToolWorkspaceSnapshot.projectOutputScopeC(_, scope, metaBuild)).toOption.exists { resulting =>
                 additions.forall(resulting.entries.contains) && resulting.digest == evidence.candidateDigest
               }
             }
@@ -1623,7 +1643,7 @@ private[cncf] object SbtCompilerCapture {
       evidence.configurations.forall(c => Path.of(java.net.URI.create(c.buildUri)).startsWith(Path.of(evidence.workspaceRoot)) &&
         Path.of(c.moduleRoot).startsWith(Path.of(evidence.workspaceRoot)) &&
         c.sources.forall(s => Path.of(s.path).startsWith(Path.of(evidence.workspaceRoot)))) &&
-      (if (evidence.invocationId.startsWith("scope-v8:") && layout.isEmpty)
+      (if (_projected_bsp(evidence.invocationId) && layout.isEmpty)
         evidence.reason == _strict_bsp_reason
       else evidence.reason == _authoritative_reason)
   } catch { case NonFatal(_) => false }
@@ -1649,7 +1669,7 @@ private[cncf] object SbtCompilerCapture {
       val preparation = evidence.outputScope.fold(evidence.candidateDigest)(_.preparationDigest)
       val expected = bindingToken(evidence.workspaceId, evidence.workspaceRoot, preparation, evidence.invocationId, evidence.operation)
       val actual = record.hcursor.get[String]("binding").toOption.get
-      if (evidence.invocationId.startsWith("scope-v8:")) {
+      if (_projected_bsp(evidence.invocationId)) {
         val parts = actual.split("\\.", -1)
         require(parts.length == 2 && parts.forall(part => part.nonEmpty && part.matches("[A-Za-z0-9_-]+")))
         val projected = evidence.disposition == SbtCompilerEvidenceDisposition.Authoritative &&

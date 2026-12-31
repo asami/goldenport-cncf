@@ -59,7 +59,7 @@ import org.goldenport.cncf.processexecution.{
   ValidationCheckExecutionAttempt,
   GitExecutionAdmission, GitTarget, GitManagedWorktreeSelection, GitObjectId, GitManagedWorktreeAttempt, GitManagedWorktreeInstance, GitManagedWorktreeRetirementAttempt, GitIdentifiedManagedWorktreeAttempt, GitOperation
 }
-import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceSnapshot, ScalaToolExecutionAdmission, ScalaToolExecutionAttempt, ScalaToolExecutionResult, ScalaToolTarget, ScalaToolOperation, ScalaToolWire, ScalaToolApplyTarget, ScalaToolEffects, ScalaToolEffectReceipt}
+import org.goldenport.cncf.processexecution.{MetalsPreparation, MetalsPreparationDisposition, MetalsPreparationResult, MetalsPreparationTarget, ScalaToolWorkspaceSnapshot, ScalaToolExecutionAdmission, ScalaToolExecutionAttempt, ScalaToolExecutionResult, ScalaToolTarget, ScalaToolOperation, ScalaToolWire, ScalaToolApplyTarget, ScalaToolEffects, ScalaToolEffectReceipt}
 import org.goldenport.cncf.processexecution.{FlutterExecutionAdmission, FlutterExecutionAttempt, FlutterExecutionResult, FlutterOperation, FlutterOutput, FlutterOutputCapture, FlutterTarget}
 import org.goldenport.configuration.ConfigurationValue
 import org.goldenport.record.Record
@@ -82,8 +82,7 @@ import org.simplemodeling.model.directive.Update
  *  version Oct. 27, 2026
  *  version Oct. 29, 2026
  *  version Nov. 21, 2026
- *  version Dec. 21, 2026
- * @version Dec. 22, 2026
+ * @version Dec. 31, 2026
  * @author  ASAMI, Tomoharu
  */
 final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStore: Option[ProcessExecutionCompletionStore]) {
@@ -1419,7 +1418,7 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
         GitExecutionAdmission.validateGenericExecutionC(execution)).flatMap(_ =>
         ValidationCheckExecutionAdmission.validateGenericExecutionC(execution)).flatMap(_ =>
         ProcessExternalEffectPolicy.validateGenericDefinitionC(execution.definition)).flatMap { _ =>
-        _execute_process_dialogue_c(execution, protocol)
+        _execute_process_dialogue_c(execution, (channel, _) => protocol(channel))
       }
 
     case UnitOfWorkOp.ProcessExec(execution) if execution.definition._packaged_scala_tool =>
@@ -1565,6 +1564,18 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
         }
       }
 
+    case UnitOfWorkOp.MetalsPrepare(target) =>
+      _with_calltree("uow:metals:prepare") {
+        _prepare_metals_c(target, application = None)
+      }
+
+    case UnitOfWorkOp.ScalaToolExec(_, ScalaToolOperation.MetalsPrepare) =>
+      Consequence.operationIllegal("scala_tool", "Use the dedicated Metals preparation operation")
+
+    case UnitOfWorkOp.ScalaToolExecAttempt(target, ScalaToolOperation.MetalsPrepare) =>
+      Consequence.success(ScalaToolExecutionAttempt.AdmissionRejected(target, ScalaToolOperation.MetalsPrepare,
+        Conclusion.from(new IllegalArgumentException("Use the dedicated Metals preparation operation"))))
+
     case UnitOfWorkOp.ScalaToolExec(target, operation) =>
       _with_calltree("uow:scala-tool:execute") {
         ScalaToolExecutionAdmission.resolveC(uow.executionContext, target, operation)
@@ -1579,7 +1590,7 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
           case Consequence.Success(execution) =>
             val attempt = if (operation.usesDirectWorkspace)
               org.goldenport.cncf.processexecution.ScalaToolApplication.executeAttemptC(
-                target, operation, execution, _execute_scala_tool_command_c)
+                target, operation, execution, _execute_scala_tool_command_c, _verify_metals_setup_c)
             else _execute_scala_tool_c(target, operation, execution)
               .map[ScalaToolExecutionAttempt](ScalaToolExecutionAttempt.Observed(_))
             attempt.recoverWith(conclusion => Consequence.success[ScalaToolExecutionAttempt](ScalaToolExecutionAttempt.Uncertain(target, operation, conclusion)))
@@ -2859,7 +2870,9 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
   }
 
   private def _execute_process_dialogue_c(execution: ResolvedProcessExecution,
-    protocol: org.goldenport.cncf.processexecution.ProcessExecutionDialogue => Consequence[Unit]
+    protocol: (org.goldenport.cncf.processexecution.ProcessExecutionDialogue, ProcessExecutionWorkArea) => Consequence[Unit],
+    prepare: ProcessExecutionWorkArea => Consequence[Unit] = _ => Consequence.unit,
+    observe: (ProcessExecutionResult, ProcessExecutionWorkArea) => Unit = (_, _) => ()
   ): Consequence[org.goldenport.cncf.processexecution.ProcessExecutionDialogueResult] = {
     import org.goldenport.cncf.processexecution.{ProcessExecutionDialogueDriver, ProcessExecutionDialogueResult}
     val started = System.nanoTime()
@@ -2874,6 +2887,7 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
             try for {
               _ <- area.materializeInputsC(execution)
               _ <- area.prepareOutputsC(execution)
+              _ <- prepare(area)
               handle <- resolved.startDialogueC(execution, area)
               result <- {
                 val jobregistration = uow.executionContext.jobContext.cancellationScope.map(_.register(handle.cancelC))
@@ -2887,7 +2901,7 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
                     def readC(maximumBytes: Int): Consequence[Vector[Byte]] = handle.readC(maximumBytes)
                     def closeInputC: Consequence[Unit] = handle.closeInputC
                   }
-                  val observed = try protocol(channel) catch { case NonFatal(e) => Consequence.Failure(Conclusion.from(e)) }
+                  val observed = try protocol(channel, area) catch { case NonFatal(e) => Consequence.Failure(Conclusion.from(e)) }
                   observed match {
                     case Consequence.Failure(c) => protocolfailure = Some(c); handle.cancelC
                     case _ => ()
@@ -2897,7 +2911,11 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
                     case _ => ()
                   }
                   handle.awaitC.flatMap { native =>
-                    area.close(); resource.close(); registration = None
+                    try observe(native, area) finally {
+                      area.close()
+                      resource.close()
+                      registration = None
+                    }
                     Consequence.success(native)
                   }
                 } finally jobregistration.foreach(_.close())
@@ -2912,10 +2930,61 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
     process.map(result => ProcessExecutionDialogueResult(result, protocolfailure))
   }
 
+  private def _verify_metals_setup_c(target: ScalaToolTarget,
+    application: ResolvedProcessExecution): Consequence[MetalsPreparationResult] =
+    ScalaToolWorkspaceSnapshot.bindC(uow.executionContext, target.workspace.target).flatMap { reference =>
+      _prepare_metals_c(MetalsPreparationTarget(reference, target.profile), Some(application))
+    }
+
+  private def _prepare_metals_c(target: MetalsPreparationTarget,
+    application: Option[ResolvedProcessExecution]): Consequence[MetalsPreparationResult] = for {
+    execution <- ScalaToolExecutionAdmission.resolveC(uow.executionContext, target, ScalaToolOperation.MetalsPrepare)
+    metadata = execution.definition._scala_tool_metadata.get
+    declaration = metadata.declaration
+    _ <- if (application.forall(a => MetalsPreparation.sameLauncher(declaration, a.definition._scala_tool_metadata.get.declaration)))
+      Consequence.unit else Consequence.configurationInvalid("Metals prepare and apply must use the same provisioned tool and sbt launch")
+    root <- metadata.binding.workingDirectoryC
+    version <- MetalsPreparation.sbtVersionC(root)
+    stamp <- MetalsPreparation.launcherStampC(declaration)
+    result <- metadata.metalsTemplates.get(version, stamp) match {
+      case Some(files) => MetalsPreparation.installC(target, files, None, application.isEmpty)
+      case None =>
+        var collected = Option.empty[Consequence[MetalsPreparation.Templates]]
+        _execute_process_dialogue_c(execution,
+          (channel, area) => MetalsPreparation.dialogueC(area, execution.effectiveLimits, channel),
+          area => MetalsPreparation.scratchC(area, version, declaration, execution.effectiveLimits),
+          (_, area) => collected = Some(area.collectArtifactsC(execution).flatMap { artifacts =>
+            if (artifacts.limitExceeded) Consequence.configurationInvalid("Metals setup exceeded the WorkArea limit")
+            else MetalsPreparation.templatesC(area)
+          })).flatMap { attempt =>
+          val native = attempt.processResult
+          val complete = Vector(native.stdout, native.stderr).forall(output => !output.truncated &&
+            output.content.size.toLong == output.byteCount)
+          if (native.termination != ProcessExecutionTermination.Exited(0) || !complete || attempt.protocolFailure.nonEmpty)
+            Consequence.success(MetalsPreparationResult(MetalsPreparationDisposition.Failed,
+              "metals-sbt-setup-did-not-complete", Vector.empty, Some(native), attempt.protocolFailure))
+          else collected.getOrElse(Consequence.configurationInvalid("Missing Metals setup output")) match {
+            case Consequence.Failure(conclusion) =>
+              Consequence.success(MetalsPreparationResult(MetalsPreparationDisposition.Failed,
+                "metals-sbt-setup-output-unavailable", Vector.empty, Some(native), Some(conclusion)))
+            case Consequence.Success(files) =>
+              MetalsPreparation.launcherStampC(declaration).flatMap { after =>
+                if (after != stamp) Consequence.stateConflict("Provisioned Metals launch changed during setup")
+                else {
+                  metadata.metalsTemplates.remember(version, stamp, files)
+                  MetalsPreparation.installC(target, files, Some(native), application.isEmpty)
+                }
+              }.recoverWith(c => Consequence.success(MetalsPreparationResult(MetalsPreparationDisposition.Refused,
+                "metals-sbt-setup-destination-or-launcher-changed", Vector.empty, Some(native), Some(c))))
+          }
+        }
+    }
+  } yield result
+
   private def _execute_scala_tool_command_c(command: ResolvedProcessExecution,
     protocol: Option[org.goldenport.cncf.processexecution.ProcessExecutionDialogue => Consequence[Unit]]
   ): Consequence[org.goldenport.cncf.processexecution.ProcessExecutionDialogueResult] = protocol match {
-    case Some(value) => _execute_process_dialogue_c(command, value)
+    case Some(value) => _execute_process_dialogue_c(command, (channel, _) => value(channel))
     case None => _with_process_execution_calltree(command) { _execute_process_c(command) }
       .map(result => org.goldenport.cncf.processexecution.ProcessExecutionDialogueResult(result, None))
   }
@@ -2923,7 +2992,7 @@ final class UnitOfWorkInterpreter private[cncf] (uow: UnitOfWork, completionStor
   private def _execute_scala_tool_c(target: ScalaToolTarget, operation: ScalaToolOperation,
     execution: ResolvedProcessExecution): Consequence[ScalaToolExecutionResult] = {
     if (operation.usesDirectWorkspace) return org.goldenport.cncf.processexecution.ScalaToolApplication.executeC(
-      target, operation, execution, _execute_scala_tool_command_c)
+      target, operation, execution, _execute_scala_tool_command_c, _verify_metals_setup_c)
     val started = System.nanoTime()
     var driver = Option.empty[ProcessExecutionDriver]
     var unchanged = false

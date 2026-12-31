@@ -8,7 +8,7 @@ package org.goldenport.cncf.unitofwork
  *  version Oct. 27, 2026
  *  version Oct. 29, 2026
  *  version Nov. 21, 2026
- * @version Dec. 21, 2026
+ * @version Dec. 31, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cncf] enum UnitOfWorkEffectClass {
@@ -48,6 +48,7 @@ private[cncf] object UnitOfWorkOperationClassifier {
           UnitOfWorkOp.ScalaToolRestore(_) |
           UnitOfWorkOp.ScalaToolBind(_) |
           UnitOfWorkOp.ScalaToolBindCompilerEvidence(_, _, _) |
+          UnitOfWorkOp.MetalsPrepare(_) |
           UnitOfWorkOp.ScalaToolExec(_, _) |
           UnitOfWorkOp.ScalaToolExecAttempt(_, _) |
           UnitOfWorkOp.FlutterExec(_, _) |

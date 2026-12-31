@@ -12,8 +12,7 @@ import org.goldenport.Consequence
  * @since   Jul. 17, 2026
  *  version Jul. 18, 2026
  *  version Oct. 28, 2026
- *  version Dec. 12, 2026
- * @version Dec. 21, 2026
+ * @version Dec. 31, 2026
  * @author  ASAMI, Tomoharu
  */
 /**
@@ -273,7 +272,7 @@ final class LocalProcessExecutionDriver(
     val abandoned = new AtomicBoolean(false)
     val launched = new AtomicReference[Process](null)
     val scalaprofile = execution.definition._scala_tool_metadata match {
-      case Some(metadata) if metadata.declaration.operation.usesDirectWorkspace => None
+      case Some(metadata) if metadata.declaration.operation.usesProvisionedLauncher => None
       case Some(metadata) => workarea.map(ScalaToolProgramDefinition.sandboxC(metadata, _))
         .getOrElse(Consequence.configurationInvalid("Scala tool WorkArea unavailable")) match {
           case Consequence.Success(value) => Some(value)
@@ -282,7 +281,15 @@ final class LocalProcessExecutionDriver(
       case None => None
     }
     val directworkspace = execution.definition._scala_tool_metadata.exists(_.declaration.operation.usesDirectWorkspace)
-    val arguments = if (directworkspace) execution.effectiveArguments.map {
+    val arguments = if (execution.definition._scala_tool_metadata.exists(_.declaration.operation == ScalaToolOperation.MetalsPrepare)) {
+      workarea match {
+        case Some(area) => execution.effectiveArguments.map {
+          case ScalaToolProgramDefinition.SetupHomeArgument => "-Duser.home=" + area.root.resolve("home")
+          case arg => arg
+        }
+        case None => return Consequence.operationIllegal("metals_prepare", "Missing setup WorkArea")
+      }
+    } else if (directworkspace) execution.effectiveArguments.map {
       case ScalaToolProgramDefinition.WorkAreaToken => workarea.get.root.toString
       case ScalaToolProgramDefinition.SocketRootToken => workarea.get.scalaToolSocketRootC.toOption.get.toString
       case value => value

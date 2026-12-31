@@ -8,7 +8,7 @@ import cats.syntax.flatMap.*
 import cats.syntax.functor.*
 import io.circe.Json
 import org.goldenport.Consequence
-import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceTarget, ScalaToolWorkspaceReference, ScalaToolTarget, ScalaToolOperation, ScalaToolExecutionResult, ScalaToolExecutionAttempt, ScalaToolBspDiscoveryTarget, MetalsCodeActionsTarget, ScalafixPreviewTarget, ScalafmtPreviewTarget, ScalafmtEffectivePreviewTarget, ScalaToolApplyTarget, ScalaToolEffectReceipt, ScalaToolRestorationResult, SbtCompilerEvidence}
+import org.goldenport.cncf.processexecution.{MetalsPreparationTarget, MetalsPreparationResult, ScalaToolWorkspaceTarget, ScalaToolWorkspaceReference, ScalaToolTarget, ScalaToolOperation, ScalaToolExecutionResult, ScalaToolExecutionAttempt, ScalaToolBspDiscoveryTarget, MetalsCodeActionsTarget, ScalafixPreviewTarget, ScalafmtPreviewTarget, ScalafmtEffectivePreviewTarget, ScalaToolApplyTarget, ScalaToolEffectReceipt, ScalaToolRestorationResult, SbtCompilerEvidence}
 import org.goldenport.ConsequenceT
 import org.goldenport.observation.Cause
 import org.goldenport.observation.Descriptor
@@ -164,7 +164,7 @@ import org.goldenport.cncf.processexecution.{FlutterAnalyzeTarget, FlutterTestTa
  * @since   Sep. 28, 2026
  *  version Oct. 28, 2026
  *  version Nov. 20, 2026
- * @version Dec. 21, 2026
+ * @version Dec. 31, 2026
  * @author  ASAMI, Tomoharu
  */
 trait BehaviorProcessExecutionPart extends BehaviorFeaturePart { self: Behavior.Core.Holder =>
@@ -378,6 +378,9 @@ trait BehaviorProcessExecutionPart extends BehaviorFeaturePart { self: Behavior.
     _scala_tool_attempt(target, ScalaToolOperation.ScalafixPreview)
   protected final def scalafmt_preview_attempt(target: ScalafmtPreviewTarget): ExecUowM[ScalaToolExecutionAttempt] =
     _scala_tool_attempt(target, ScalaToolOperation.ScalafmtPreview)
+  protected final def metals_prepare(target: MetalsPreparationTarget): ExecUowM[MetalsPreparationResult] =
+    ConsequenceT.liftF(Free.liftF(UnitOfWorkOp.MetalsPrepare(target)))
+
   protected final def metals_apply(target: ScalaToolApplyTarget): ExecUowM[ScalaToolExecutionResult] =
     _scala_tool_exec(target, ScalaToolOperation.MetalsApply)
   protected final def scalafix_apply(target: ScalaToolApplyTarget): ExecUowM[ScalaToolExecutionResult] =

@@ -25,7 +25,7 @@ import org.goldenport.cncf.processexecution.{ProcessCompletionContextCodec, Proc
   ProcessExecutionStream, ProcessOutputRange, ProcessOutputReference, SbtCompletionState, SbtDurableExecutionAttempt,
   StoredProcessExecutionId}
 import org.goldenport.cncf.processexecution.{ValidationCheckExecutionAttempt, ValidationCheckExecutionResult, ValidationCheckOperation, ValidationCheckTarget}
-import org.goldenport.cncf.processexecution.{ScalaToolWorkspaceTarget, ScalaToolWorkspaceReference, ScalaToolTarget, ScalaToolOperation, ScalaToolExecutionResult, ScalaToolExecutionAttempt, ScalaToolEffectReceipt, ScalaToolRestorationResult}
+import org.goldenport.cncf.processexecution.{MetalsPreparationTarget, MetalsPreparationResult, ScalaToolWorkspaceTarget, ScalaToolWorkspaceReference, ScalaToolTarget, ScalaToolOperation, ScalaToolExecutionResult, ScalaToolExecutionAttempt, ScalaToolEffectReceipt, ScalaToolRestorationResult}
 import org.goldenport.cncf.processexecution.{FlutterTarget, FlutterOperation, FlutterExecutionResult, FlutterExecutionAttempt}
 import org.goldenport.cncf.operation.evaluation.OperationEvaluationSupplementalIntent
 import org.goldenport.cncf.oauth.OAuthConnectionRequest
@@ -54,7 +54,7 @@ import org.goldenport.cncf.resource.{ResourceTreeSelection, ResourceTreeQueryLim
  *  version Oct. 27, 2026
  *  version Oct. 29, 2026
  *  version Nov. 21, 2026
- * @version Dec. 21, 2026
+ * @version Dec. 31, 2026
  * @author  ASAMI, Tomoharu
  */
 sealed trait UnitOfWorkOp[A]
@@ -216,6 +216,7 @@ object UnitOfWorkOp {
   final case class ScalaToolBind(target: ScalaToolWorkspaceTarget) extends UnitOfWorkOp[ScalaToolWorkspaceReference]
   final case class ScalaToolBindCompilerEvidence(target: ScalaToolWorkspaceTarget, evidence: SbtCompilerEvidence,
     process: ProcessExecutionResult) extends UnitOfWorkOp[ScalaToolWorkspaceReference]
+  final case class MetalsPrepare(target: MetalsPreparationTarget) extends UnitOfWorkOp[MetalsPreparationResult]
   final case class ScalaToolExec(target: ScalaToolTarget, operation: ScalaToolOperation) extends UnitOfWorkOp[ScalaToolExecutionResult]
   final case class ScalaToolExecAttempt(target: ScalaToolTarget, operation: ScalaToolOperation) extends UnitOfWorkOp[ScalaToolExecutionAttempt]
 

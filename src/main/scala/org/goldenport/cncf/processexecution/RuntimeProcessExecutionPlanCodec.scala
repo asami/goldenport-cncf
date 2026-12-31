@@ -16,7 +16,7 @@ import org.goldenport.configuration.{ConfigurationValue, ConfigurationValueCodec
  * @since   Oct.  7, 2026
  *  version Oct. 28, 2026
  *  version Nov. 20, 2026
- * @version Dec. 30, 2026
+ * @version Dec. 31, 2026
  * @author  ASAMI, Tomoharu
  */
 private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValueCodec[RuntimeProcessExecutionPlan] {
@@ -292,7 +292,7 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
   private def _scala_tool_program(json: Json, allowHostJava: Boolean): Either[String, ScalaToolRuntimeDeclaration] = {
     // Direct-workspace operations do not consume deprecated bridge fields. Preserve the old wire shape.
     val normalized = if (json.hcursor.get[String]("operation").toOption.exists(name =>
-      ScalaToolOperation.values.exists(op => op.usesDirectWorkspace && op.wireName == name)))
+      ScalaToolOperation.values.exists(op => op.usesProvisionedLauncher && op.wireName == name)))
       json.mapObject { obj =>
         val python = if (obj("pythonExecutable").forall(_.isNull)) obj.add("pythonExecutable", Json.fromString("/unused/legacy-python")) else obj
         if (python("sandboxExecutable").isEmpty) python.add("sandboxExecutable", Json.Null) else python
@@ -312,17 +312,17 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
     pythontext <- _string(obj, "pythonExecutable")
     python <- _absolute_path(pythontext)
     sandbox <- obj("sandboxExecutable") match {
-      case Some(value) if value.isNull && operation.usesDirectWorkspace => Right(python)
-      case Some(value) => value.asString.toRight("Sandbox requires an absolute path for preview; null is allowed only for direct-workspace operations").flatMap(_absolute_path)
+      case Some(value) if value.isNull && operation.usesProvisionedLauncher => Right(python)
+      case Some(value) => value.asString.toRight("Sandbox requires an absolute path for preview; null is allowed only for operations using provisioned launchers").flatMap(_absolute_path)
       case _ => Left("Missing Scala tool sandbox field")
     }
     tooltext <- _string(obj, "toolExecutable")
-    tool <- _scala_tool_executable(tooltext, allowHostJava && operation.usesDirectWorkspace)
+    tool <- _scala_tool_executable(tooltext, allowHostJava && operation.usesProvisionedLauncher)
     arguments <- _string_array(obj, "toolArguments")
     bsp <- obj("bspExecutable") match {
       case Some(value) if value.isNull => Right(None)
       case Some(value) => value.asString.toRight("BSP executable requires a path or null")
-        .flatMap(_scala_tool_executable(_, allowHostJava && operation.usesDirectWorkspace)).map(Some(_))
+        .flatMap(_scala_tool_executable(_, allowHostJava && operation.usesProvisionedLauncher)).map(Some(_))
       case _ => Left("Missing BSP executable")
     }
     bsparguments <- _string_array(obj, "bspArguments")
