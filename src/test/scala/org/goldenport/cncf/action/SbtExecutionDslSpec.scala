@@ -1187,40 +1187,48 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
       val bytes = report.getBytes(UTF_8).toVector
       val process = ProcessExecutionResult(ProcessExecutionTermination.Exited(0), ProcessExecutionCapture(bytes, bytes.size.toLong, false),
         ProcessExecutionCapture(Vector.empty, 0L, false), Vector.empty, 17L, "project-build")
-      val fixture = _fixture(process)
-      try {
-        val behavior = new SbtDslBehavior(Behavior.Core(fixture.context, None, None))
-        def inUnitOfWork[A](f: UnitOfWorkInterpreter => A): A = {
-          val uow = new UnitOfWork(fixture.context)
-          try f(new UnitOfWorkInterpreter(uow)) finally uow.dispose()
-        }
-        val implicitFull = inUnitOfWork(_.run(behavior.testAttempt(fixture.target)).toOption.get)
-        val explicitFull = inUnitOfWork(_.run(behavior.testAttempt(fixture.target, SbtTestScope.Full)).toOption.get)
-        implicitFull shouldBe explicitFull
-        val admitted = inUnitOfWork(_.run(behavior.testAttempt(fixture.target, SbtTestScope.Admission)).toOption.get)
-          .asInstanceOf[SbtExecutionAttempt.Observed].result
-        admitted.target.workspaceId shouldBe fixture.target.workspaceId
-        admitted.operation shouldBe SbtOperation.Test
-        admitted.outcome shouldBe SbtExecutionOutcome.Succeeded
-        admitted.admissionTestReport.get.selected shouldBe Vector(("org.example.SelectedSpec", "fixture case"))
-        fixture.profile.driver.executions.map(_.effectiveArguments.last) shouldBe Vector("test", "test", "testAdmission")
-        val wrong = report.replace(success, "CNCF-ADMISSION-V1 succeeded " + token("org.example.OtherSpec") + ":" + token("fixture case"))
-        val wrongBytes = wrong.getBytes(UTF_8).toVector
-        admitted.copy(processResult = process.copy(stdout = ProcessExecutionCapture(wrongBytes, wrongBytes.size.toLong, false)))
-          .outcome shouldBe SbtExecutionOutcome.UnverifiedTests(SbtTestSelectionFailure.InventoryMismatch)
-        val empty = process.copy(stdout = ProcessExecutionCapture(Vector.empty, 0L, false))
-        admitted.copy(processResult = empty).outcome shouldBe SbtExecutionOutcome.UnverifiedTests(SbtTestSelectionFailure.InvalidReport)
-        val truncated = process.copy(stdout = process.stdout.copy(truncated = true))
-        admitted.copy(processResult = truncated).outcome shouldBe SbtExecutionOutcome.UnverifiedTests(SbtTestSelectionFailure.IncompleteCapture)
-        def marked(value: String): ProcessExecutionResult = {
-          val data = value.getBytes(UTF_8).toVector
-          process.copy(stdout = ProcessExecutionCapture(data, data.size.toLong, false))
-        }
-        admitted.copy(processResult = marked("[error] CNCF-ADMISSION-V1 empty")).admissionTestReport.get.disposition shouldBe Some(SbtTestSelectionFailure.ZeroTests)
-        admitted.copy(processResult = marked("[error] CNCF-ADMISSION-V1 unavailable")).admissionTestReport.get.disposition shouldBe Some(SbtTestSelectionFailure.DiscoveryUnavailable)
-        val denied = inUnitOfWork(_.interpret(UnitOfWorkOp.SbtExecAttempt(fixture.target.copy(testScope = SbtTestScope.Admission), SbtOperation.Compile)).toOption.get)
-        denied shouldBe a[SbtExecutionAttempt.AdmissionRejected]
-      } finally _close(fixture.root)
+      for (profile <- SbtLaunchProfile.values) {
+        val fixture = _fixture(process, launchprofile = profile)
+        try {
+          val behavior = new SbtDslBehavior(Behavior.Core(fixture.context, None, None))
+          def inUnitOfWork[A](f: UnitOfWorkInterpreter => A): A = {
+            val uow = new UnitOfWork(fixture.context)
+            try f(new UnitOfWorkInterpreter(uow)) finally uow.dispose()
+          }
+          val implicitFull = inUnitOfWork(_.run(behavior.testAttempt(fixture.target)).toOption.get)
+          val explicitFull = inUnitOfWork(_.run(behavior.testAttempt(fixture.target, SbtTestScope.Full)).toOption.get)
+          implicitFull shouldBe explicitFull
+          val admitted = inUnitOfWork(_.run(behavior.testAttempt(fixture.target, SbtTestScope.Admission)).toOption.get)
+            .asInstanceOf[SbtExecutionAttempt.Observed].result
+          admitted.target.workspaceId shouldBe fixture.target.workspaceId
+          admitted.operation shouldBe SbtOperation.Test
+          admitted.outcome shouldBe SbtExecutionOutcome.Succeeded
+          admitted.admissionTestReport.get.selected shouldBe Vector(("org.example.SelectedSpec", "fixture case"))
+          val executions = fixture.profile.driver.executions
+          executions.map(_.effectiveArguments.last) shouldBe
+            Vector(profile.fullTestCommand, profile.fullTestCommand, "testAdmission")
+          val heapbytes = SbtJvmParameters.defaultMaximumHeapMiB * 1024L * 1024L
+          val launcherarguments = s"-J-Xmx$heapbytes" +: profile.launcherArguments
+          executions.map(_.effectiveArguments.take(launcherarguments.size)) shouldBe
+            Vector.fill(3)(launcherarguments)
+          val wrong = report.replace(success, "CNCF-ADMISSION-V1 succeeded " + token("org.example.OtherSpec") + ":" + token("fixture case"))
+          val wrongBytes = wrong.getBytes(UTF_8).toVector
+          admitted.copy(processResult = process.copy(stdout = ProcessExecutionCapture(wrongBytes, wrongBytes.size.toLong, false)))
+            .outcome shouldBe SbtExecutionOutcome.UnverifiedTests(SbtTestSelectionFailure.InventoryMismatch)
+          val empty = process.copy(stdout = ProcessExecutionCapture(Vector.empty, 0L, false))
+          admitted.copy(processResult = empty).outcome shouldBe SbtExecutionOutcome.UnverifiedTests(SbtTestSelectionFailure.InvalidReport)
+          val truncated = process.copy(stdout = process.stdout.copy(truncated = true))
+          admitted.copy(processResult = truncated).outcome shouldBe SbtExecutionOutcome.UnverifiedTests(SbtTestSelectionFailure.IncompleteCapture)
+          def marked(value: String): ProcessExecutionResult = {
+            val data = value.getBytes(UTF_8).toVector
+            process.copy(stdout = ProcessExecutionCapture(data, data.size.toLong, false))
+          }
+          admitted.copy(processResult = marked("[error] CNCF-ADMISSION-V1 empty")).admissionTestReport.get.disposition shouldBe Some(SbtTestSelectionFailure.ZeroTests)
+          admitted.copy(processResult = marked("[error] CNCF-ADMISSION-V1 unavailable")).admissionTestReport.get.disposition shouldBe Some(SbtTestSelectionFailure.DiscoveryUnavailable)
+          val denied = inUnitOfWork(_.interpret(UnitOfWorkOp.SbtExecAttempt(fixture.target.copy(testScope = SbtTestScope.Admission), SbtOperation.Compile)).toOption.get)
+          denied shouldBe a[SbtExecutionAttempt.AdmissionRejected]
+        } finally _close(fixture.root)
+      }
     }
 
     "compile test classes through one admitted UoW intent without running test bodies" in {
@@ -2772,7 +2780,8 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
     foreignresource: Boolean = false,
     lintenabled: Boolean = false,
     dynamic: Boolean = false,
-    suitepackage: Option[String] = None
+    suitepackage: Option[String] = None,
+    launchprofile: SbtLaunchProfile = SbtLaunchProfile.Default
   ): Fixture = {
     val base = Files.createDirectories(Paths.get("target", "sbt-execution-dsl-spec").toAbsolutePath)
     val root = Files.createTempDirectory(base, "case-")
@@ -2796,7 +2805,7 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
         discovery = Option.when(dynamictestonly)(
           SbtValidationDiscovery.Binding("project", "project-tests", "1", "org.example")),
         discoveredTests = dynamictestonly, lintEnabled = lintenabled && operation == SbtOperation.FixCheck,
-        suitePackage = packagepolicy).flatMap(_.bindC(binding)).toOption.get
+        suitePackage = packagepolicy, launchProfile = launchprofile).flatMap(_.bindC(binding)).toOption.get
     }
     val policy = ProcessExecutionPolicy.createC(definitions).toOption.get
     val grants = if (capabilitygranted) Vector(_compile_capability, _test_capability, _test_only_capability, _fix_check_capability).map(ProcessExecutionGrant(_)) else Vector.empty

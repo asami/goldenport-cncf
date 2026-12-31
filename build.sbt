@@ -1,12 +1,13 @@
+import CncfScalafixBuild.{cncfScalafixCheck, cncfScalafixConfig, cncfScalafixFix}
 import sbt.TestFrameworks
 import sbt.Tests
 import java.nio.charset.StandardCharsets
 import java.util.Base64
 import org.goldenport.cncf.phase51.build.{CncfCoreDevelopmentBuild, CncfGenerationBuildContract, CncfGenerationInputs, CncfReleaseQualification}
 
-val scala3Version = "3.3.8"
-val cozyGeneratorVersion = "0.3.9"
-val goldenportCoreVersion = "0.4.3"
+val scala3Version = "3.9.0"
+val cozyGeneratorVersion = "1.0.0"
+val goldenportCoreVersion = "1.0.0"
 
 lazy val admissionTestSelection = taskKey[Seq[String]]("Inspect canonical ADMISSION selection without running test bodies")
 lazy val testAdmission = taskKey[Unit]("Run canonical ADMISSION operations; one-minute body time is a guideline, not a timeout")
@@ -15,9 +16,10 @@ lazy val admissionEventCollector = settingKey[AdmissionEventReport.Collector]("C
 
 admissionEventCollector := new AdmissionEventReport.Collector
 
-admissionSelection := {
+admissionSelection := Def.uncached {
   val log = streams.value.log
-  val classpath = (Test / fullClasspath).value.files
+  val converter = fileConverter.value
+  val classpath = (Test / fullClasspath).value.map(entry => converter.toPath(entry.data).toFile)
   val classes = (Test / classDirectory).value
   val revision = version.value
   val definitions = (Test / definedTests).value
@@ -33,20 +35,28 @@ admissionSelection := {
   selection.arguments.foreach(value => log.info("ADMISSION testOnly" + value))
   selection
 }
-admissionTestSelection := admissionSelection.value.arguments
+admissionTestSelection := Def.uncached(admissionSelection.value.arguments)
 
 testAdmission := Def.taskDyn {
   val selection = admissionSelection.value
   val collector = admissionEventCollector.value
-  val runs = selection.arguments.map(value => (Test / testOnly).toTask(value))
+  val runs = selection.arguments.map { value =>
+    val selected = (Test / testOnly).toTask(value)
+    Def.task {
+      Def.uncached {
+        val _ = selected.value
+        ()
+      }
+    }
+  }
   AdmissionEventReport.output match {
     case Some(path) =>
       val done = Def.task { collector.complete(path, selection.rows) }
       collector.begin()
-      Def.sequential(runs :+ done).andFinally(collector.reset())
+      Def.sequential(runs, done).andFinally(collector.reset())
     case None =>
       val done = Def.task { streams.value.log.info("CNCF-ADMISSION-V1 completed") }
-      Def.sequential(runs :+ done)
+      Def.sequential(runs, done)
   }
 }.value
 
@@ -97,15 +107,17 @@ def textusBaseProvidedModules(
   scalaFullVersion: String,
   scalaBinaryVersion: String
 ): Vector[String] = {
-  def _is_test_dependency_(module: ModuleID): Boolean =
-    module.configurations.exists(_.toLowerCase.contains("test"))
+  def _is_test_or_build_tool_dependency_(module: ModuleID): Boolean =
+    module.configurations.exists { configuration =>
+      configuration.toLowerCase.contains("test") || configuration == CncfScalafixBuild.Tool.name
+    }
   def _artifact_name_(module: ModuleID): String =
     CrossVersion(module.crossVersion, scalaFullVersion, scalaBinaryVersion)
       .fold(module.name)(transform => transform(module.name))
   val self = s"$organizationName:${moduleName}_$scalaBinaryVersion"
   (Vector(self) ++
     dependencies
-      .filterNot(_is_test_dependency_)
+      .filterNot(_is_test_or_build_tool_dependency_)
       .map(module => s"${module.organization}:${_artifact_name_(module)}"))
     .distinct
     .toVector
@@ -342,7 +354,7 @@ def runInformationCmlGeneration(
   if (exitcode != 0)
     sys.error(CncfGenerationBuildContract.generationFailure(inputs, exitcode))
   val files =
-    ((output / "target") ** "*.scala").get
+    ((output / "target") ** "*.scala").get()
       .sortBy(_.getAbsolutePath)
   if (files.isEmpty)
     sys.error(s"no CNCF Information CML sources generated from: ${inputs.source.getAbsolutePath}")
@@ -480,11 +492,13 @@ def textusPublishRuntimeCatalogFile(
 
 lazy val root = project
   .in(file("."))
+  .configs(CncfScalafixBuild.Tool)
+  .settings(CncfScalafixBuild.settings)
   .dependsOn(cncfCoreSourceProject.toSeq.map(source => source % "compile->compile;runtime->runtime"): _*)
   .settings(
     organization := "org.goldenport",
     name := "goldenport-cncf",
-    version := "0.5.12",
+    version := "1.0.0",
 
     scalaVersion := scala3Version,
     Compile / exportJars := true,
@@ -528,47 +542,59 @@ lazy val root = project
       ("org.scalameta" %% "scalameta" % "4.9.3").cross(CrossVersion.for3Use2_13),
 
       // Functional core
-      "org.typelevel" %% "cats-core"   % "2.10.0",
-      "org.typelevel" %% "cats-free"   % "2.10.0",
-      "org.typelevel" %% "cats-effect" % "3.5.4",
+      "org.typelevel" %% "cats-core"   % "2.13.0",
+      "org.typelevel" %% "cats-free"   % "2.13.0",
+      "org.typelevel" %% "cats-effect" % "3.7.1",
 
-      "org.http4s" %% "http4s-ember-server" % "0.23.27",
-      "org.http4s" %% "http4s-core"         % "0.23.27",
-      "org.http4s" %% "http4s-dsl"          % "0.23.27",
+      ("org.http4s" %% "http4s-ember-server" % "0.23.39").exclude("org.typelevel", "idna4s-core_3"),
+      ("org.http4s" %% "http4s-core"         % "0.23.39").exclude("org.typelevel", "idna4s-core_3"),
+      ("org.http4s" %% "http4s-dsl"          % "0.23.39").exclude("org.typelevel", "idna4s-core_3"),
 
       // SQL
-      "com.zaxxer" % "HikariCP" % "5.1.0",
-      "org.xerial" % "sqlite-jdbc" % "3.45.2.0",
-      "org.postgresql" % "postgresql" % "42.7.14",
+      "com.zaxxer" % "HikariCP" % "7.1.0",
+      "org.xerial" % "sqlite-jdbc" % "3.55.0.0",
+      "org.postgresql" % "postgresql" % "42.7.15",
 
       // Actor system (Akka-compatible, Scala 3 supported)
-      "org.apache.pekko" %% "pekko-actor"  % "1.0.2",
-      "org.apache.pekko" %% "pekko-stream" % "1.0.2",
+      "org.apache.pekko" %% "pekko-actor"  % "2.1.0",
+      "org.apache.pekko" %% "pekko-stream" % "2.1.0",
 
       // JSON
-      "io.circe" %% "circe-core"    % "0.14.6",
-      "io.circe" %% "circe-generic" % "0.14.6",
-      "io.circe" %% "circe-parser"  % "0.14.6",
-      "com.vladsch.flexmark" % "flexmark" % "0.62.2",
-      "com.vladsch.flexmark" % "flexmark-ext-tables" % "0.62.2",
-      "com.vladsch.flexmark" % "flexmark-ext-gfm-strikethrough" % "0.62.2",
-      "com.vladsch.flexmark" % "flexmark-ext-gfm-tasklist" % "0.62.2",
+      "io.circe" %% "circe-core"    % "0.14.17",
+      "io.circe" %% "circe-generic" % "0.14.17",
+      "io.circe" %% "circe-parser"  % "0.14.17",
+      "com.vladsch.flexmark" % "flexmark" % "0.64.8",
+      "com.vladsch.flexmark" % "flexmark-ext-tables" % "0.64.8",
+      "com.vladsch.flexmark" % "flexmark-ext-gfm-strikethrough" % "0.64.8",
+      "com.vladsch.flexmark" % "flexmark-ext-gfm-tasklist" % "0.64.8",
 
-      "org.slf4j" % "slf4j-simple" % "2.0.12",
+      "org.slf4j" % "slf4j-simple" % "2.0.20",
       // Route Apache POI's Log4j API through the CNCF SLF4J backend.
-      "org.apache.logging.log4j" % "log4j-to-slf4j" % "2.21.1",
+      "org.apache.logging.log4j" % "log4j-to-slf4j" % "2.26.1",
 
     ) ++ (if (cncfCoreSourceProject.isDefined) Seq.empty else Seq(cncfCoreModule)) ++ Seq(
-      "org.simplemodeling" %% "simplemodeling-model" % "0.2.3",
-      "org.goldenport" % "cncf-collaborator-api" % "0.2.0",
+      "org.simplemodeling" %% "simplemodeling-model" % "1.0.0",
+      "org.goldenport" % "cncf-collaborator-api" % "1.0.0",
+
+      // Additional resolved runtime baseline
+      "co.fs2" % "fs2-core_3" % "3.16.0",
+      ("co.fs2" % "fs2-io_3" % "3.16.0").exclude("org.typelevel", "idna4s-core_3"),
+      "org.apache.commons" % "commons-lang3" % "3.22.0",
+      "org.checkerframework" % "checker-qual" % "4.5.0",
+      "org.jetbrains" % "annotations" % "26.1.0",
+      "org.scala-lang.modules" % "scala-xml_3" % "2.5.0",
+      "org.scalacheck" % "scalacheck_3" % "1.20.0",
+      "org.typelevel" % "idna4s-core_3" % "1.0.0",
+      "org.typelevel" % "shapeless3-deriving_3" % "3.6.0",
 
       // Testing
-      "org.scalatest" %% "scalatest-core" % "3.2.18" % Provided,
-      "org.scalatest" %% "scalatest" % "3.2.18" % Test,
-      "org.scalacheck" %% "scalacheck" % "1.17.1" % Test,
-      "com.mysql" % "mysql-connector-j" % "8.4.0" % Test,
+      "org.scalatest" %% "scalatest-core" % "3.2.20" % Provided,
+      "org.scalatest" %% "scalatest" % "3.2.20" % Test,
+      "com.mysql" % "mysql-connector-j" % "26.10.0" % Test,
       "org.testcontainers" % "testcontainers-mysql" % "2.0.5" % Test,
-      "org.testcontainers" % "testcontainers-postgresql" % "2.0.5" % Test
+      "org.testcontainers" % "testcontainers-postgresql" % "2.0.5" % Test,
+      "com.google.protobuf" % "protobuf-java" % "4.37.1" % Test,
+      "net.java.dev.jna" % "jna" % "5.19.1" % Test
     ),
 
     publishTo := {
@@ -587,7 +613,7 @@ lazy val root = project
     publishMavenStyle := true,
     Compile / packageDoc / publishArtifact := false,
 
-    generateTextusRuntimeCatalog := {
+    generateTextusRuntimeCatalog := Def.uncached {
       val file = baseDirectory.value / "src/main/warehouse/repository/textus/runtime-catalog.yaml"
       textusWriteRuntimeCatalog(
         file,
@@ -604,7 +630,7 @@ lazy val root = project
       )
     },
 
-    generateCncfRuntimeDescriptor := {
+    generateCncfRuntimeDescriptor := Def.uncached {
       val file = (Compile / resourceManaged).value / "META-INF" / "cncf" / "runtime.yaml"
       IO.createDirectory(file.getParentFile)
       IO.write(
@@ -626,15 +652,18 @@ lazy val root = project
       file
     },
 
-    cncfRuntimeClasspathFile := {
+    cncfRuntimeClasspathFile := Def.uncached {
       val file = target.value / "cncf.d" / "runtime-classpath.txt"
-      val classpath = (Runtime / fullClasspath).value.map(_.data.getAbsolutePath).mkString(java.io.File.pathSeparator)
+      val converter = fileConverter.value
+      val classpath = (Runtime / fullClasspath).value
+        .map(entry => converter.toPath(entry.data).toAbsolutePath.toString)
+        .mkString(java.io.File.pathSeparator)
       IO.createDirectory(file.getParentFile)
       IO.write(file, classpath + "\n")
       file
     },
 
-    resolveInformationCmlGenerationInputs := {
+    resolveInformationCmlGenerationInputs := Def.uncached {
       CncfGenerationBuildContract.resolve(
         cncfExecutingCozyVersion.value,
         version.value,
@@ -647,7 +676,7 @@ lazy val root = project
       )
     },
 
-    generateInformationCmlModel := {
+    generateInformationCmlModel := Def.uncached {
       val outputdir = target.value / "cncf-information-cml"
       val generationinputs = resolveInformationCmlGenerationInputs.value
       runInformationCmlGeneration(
@@ -722,7 +751,7 @@ lazy val root = project
       }
     }.taskValue,
 
-    exportTextusRuntimeCatalog := {
+    exportTextusRuntimeCatalog := Def.uncached {
       val source = baseDirectory.value / "src/main/warehouse/repository/textus/runtime-catalog.yaml"
       val exportfile = target.value / "cncf.d" / "runtime-catalog.yaml"
       textusWriteRuntimeCatalog(
@@ -740,28 +769,29 @@ lazy val root = project
       )
     },
 
-    copyTextusRuntimeCatalog := {
+    copyTextusRuntimeCatalog := Def.uncached {
       val source = baseDirectory.value / "src/main/warehouse/repository/textus/runtime-catalog.yaml"
       textusPublishRuntimeCatalogFile(source, publishTo.value, baseDirectory.value, streams.value.log)
     },
 
-    publishTextusRuntimeCatalog := {
+    publishTextusRuntimeCatalog := Def.uncached {
       val source = generateTextusRuntimeCatalog.value
       textusPublishRuntimeCatalogFile(source, publishTo.value, baseDirectory.value, streams.value.log)
     },
 
-    publish / packagedArtifacts := {
+    publish / packagedArtifacts := Def.uncached {
       publishTextusRuntimeCatalog.value
       (publish / packagedArtifacts).value
     },
 
     publishLocal := (publishLocal dependsOn exportTextusRuntimeCatalog).value,
 
-    publish / skip := (publish / skip).value || cncfReleaseQualification.value.nonEmpty,
-    publishLocal / skip := (publishLocal / skip).value || cncfReleaseQualification.value.nonEmpty,
-    publishM2 / skip := (publishM2 / skip).value || cncfReleaseQualification.value.nonEmpty,
+    publish / skip := Def.uncached((publish / skip).value || cncfReleaseQualification.value.nonEmpty),
+    publishLocal / skip := Def.uncached((publishLocal / skip).value || cncfReleaseQualification.value.nonEmpty),
+    publishM2 / skip := Def.uncached((publishM2 / skip).value || cncfReleaseQualification.value.nonEmpty),
 
     Test / fork := true,
+    Test / scalacOptions += "-release:17",
     Test / parallelExecution := false,
     Test / classLoaderLayeringStrategy := ClassLoaderLayeringStrategy.Flat,
     Test / javaOptions += "-Dtextus.test=true",
@@ -774,20 +804,17 @@ lazy val root = project
       "org.goldenport.tags.ManualSpec org.goldenport.tags.TimingSpec org.scalatest.tags.Slow"
     ),
     Test / testOnly / fork := true,
-    Test / testOnly / testOptions := {
+    Test / testListeners ++= {
       val collector = admissionEventCollector.value
-      AdmissionEventReport.output.toSeq.map(_ => Tests.Listeners(Seq(collector)))
+      AdmissionEventReport.output.toSeq.map(_ => collector)
     }
   )
   .settings(cncfCoreSourceSettings)
 ThisBuild / semanticdbEnabled := true
-ThisBuild / semanticdbVersion := scalafixSemanticdb.revision
-ThisBuild / scalafixOnCompile := false
-
 addCommandAlias("fmt",      ";scalafmtAll;scalafmtSbt")
 addCommandAlias("fmtCheck", ";scalafmtCheckAll;scalafmtSbtCheck")
-addCommandAlias("fix",      ";scalafixAll")
-addCommandAlias("fixCheck", ";scalafixAll --check")
+addCommandAlias("fix",      ";Compile / cncfScalafixFix;Test / cncfScalafixFix")
+addCommandAlias("fixCheck", ";Compile / cncfScalafixCheck;Test / cncfScalafixCheck")
 addCommandAlias(
   "testEntityAuthorization",
   "testOnly org.goldenport.cncf.entity.EntityCreateDefaultsPolicySpec org.goldenport.cncf.security.EntityAuthorizationProfileSpec org.goldenport.cncf.security.SecuritySubjectSpec org.goldenport.cncf.unitofwork.UnitOfWorkTargetAuthorizationSpec org.goldenport.cncf.unitofwork.UnitOfWorkSearchAuthorizationSpec org.goldenport.cncf.action.ActionEngineAuthorizationFailureCommitSpec org.goldenport.cncf.action.ActionCallEntityAccessMetricsSpec org.goldenport.cncf.http.StaticFormAppRendererSpec"
@@ -797,7 +824,7 @@ assembly / assemblyJarName := "goldenport-cncf.jar"
 
 assembly / mainClass := Some("org.goldenport.cncf.CncfMain")
 
-    assembly / test := {}
+    assembly / test := sbt.protocol.testing.TestResult.Empty
 
     assembly / assemblyMergeStrategy := {
       case PathList("META-INF", xs @ _*) =>
@@ -812,8 +839,9 @@ assembly / mainClass := Some("org.goldenport.cncf.CncfMain")
 
 lazy val copyJar = taskKey[Unit]("Copy CNCF fat jar to dist/")
 
-copyJar := {
-  val jar = (Compile / assembly).value
+copyJar := Def.uncached {
+  val converter = fileConverter.value
+  val jar = converter.toPath((Compile / assembly).value).toFile
   val dist = baseDirectory.value / "dist"
   IO.createDirectory(dist)
   IO.copyFile(

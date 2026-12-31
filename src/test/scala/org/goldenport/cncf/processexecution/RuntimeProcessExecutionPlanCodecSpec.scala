@@ -241,7 +241,8 @@ final class RuntimeProcessExecutionPlanCodecSpec extends AnyWordSpec with Matche
         Vector(
           SbtRuntimeDeclaration(workspace, SbtOperation.Compile, compile, "serial-compile", executable, limits,
             Map.empty, serialWrapper = Some(wrapper)),
-          SbtRuntimeDeclaration(workspace, SbtOperation.Test, test, "serial-test", executable, limits, Map.empty)
+          SbtRuntimeDeclaration(workspace, SbtOperation.Test, test, "serial-test", executable, limits, Map.empty,
+            launchProfile = SbtLaunchProfile.Sbt2Foreground)
         )
       )
 
@@ -262,7 +263,10 @@ final class RuntimeProcessExecutionPlanCodecSpec extends AnyWordSpec with Matche
       compiledefinition.fixedArguments.last shouldBe "compile"
       compiledefinition._sbt_metadata.get.serialWrapper shouldBe Some(wrapper.toRealPath())
       testdefinition._sbt_metadata.get.serialWrapper shouldBe None
-      testdefinition.fixedArguments.last shouldBe "test"
+      compiledefinition.fixedArguments.head shouldBe "--batch"
+      testdefinition.fixedArguments.take(2) shouldBe Vector("--server", "--batch")
+      testdefinition.fixedArguments.last shouldBe "testFull"
+      testdefinition._sbt_metadata.get.launchProfile shouldBe SbtLaunchProfile.Sbt2Foreground
       parsed.grants shouldBe declaration.grants
 
       When("the wrapper selection is placed in a v10 plan or points to an invalid runtime location")

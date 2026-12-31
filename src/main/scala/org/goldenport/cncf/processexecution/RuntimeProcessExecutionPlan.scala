@@ -57,7 +57,8 @@ private[cncf] final case class SbtRuntimeDeclaration(
   lintInput: Boolean = false,
   serialWrapper: Option[Path] = None,
   useHostJava: Boolean = false,
-  suitePackage: Option[String] = None
+  suitePackage: Option[String] = None,
+  launchProfile: SbtLaunchProfile = SbtLaunchProfile.Default
 )
 
 private[cncf] final case class GitRuntimeDeclaration(
@@ -280,6 +281,9 @@ private[cncf] object RuntimeProcessExecutionPlan {
       else Consequence.configurationInvalid("Runtime process V1 requires complete templates and path declarations without resource-tree or grant-limit extensions")
     _ <- if (schema == RuntimeProcessExecutionPlanCodec.SCHEMA_V11 || sbtdeclarations.forall(_.serialWrapper.isEmpty))
       Consequence.unit else Consequence.configurationInvalid("SBT serial wrapper selection requires runtime process schema v11")
+    _ <- if (schema == RuntimeProcessExecutionPlanCodec.SCHEMA_V11 ||
+        sbtdeclarations.forall(_.launchProfile == SbtLaunchProfile.Default))
+      Consequence.unit else Consequence.configurationInvalid("SBT launch profile selection requires runtime process schema v11")
     _ <- if (!declaration.usesHostJava || schema == RuntimeProcessExecutionPlanCodec.SCHEMA_V11)
       Consequence.unit else Consequence.configurationInvalid("Host Java selection requires runtime process schema v11")
     _ <- if (scalatooldeclarations.forall(tool => !tool.usesHostJava || tool.operation.usesProvisionedLauncher))
@@ -374,7 +378,7 @@ private[cncf] object RuntimeProcessExecutionPlan {
         java.fold(declaration.environment)(_.sbtEnvironment(declaration.environment)),
         declaration.testClasses,
         declaration.validationMode, discovery, declaration.discoveredTests, declaration.lintInput, declaration.serialWrapper,
-        java.map(_.home), declaration.suitePackage)
+        java.map(_.home), declaration.suitePackage, declaration.launchProfile)
     } yield values :+ (declaration.target -> definition) }
     gittagged <- allgit.foldLeft(Consequence.success(Vector.empty[(WorkspaceId, PreparedGitProgram)])) { (prior, declaration) => for {
       values <- prior
@@ -461,7 +465,8 @@ private[cncf] object RuntimeProcessExecutionPlan {
           sbt = Some(SbtProgramMetadata(binding, program.operation, program.testclasses,
             validationMode = program.validationmode, discovery = program.discovery,
             discoveredTests = program.discoveredtests, lintEnabled = program.lintenabled,
-            serialWrapper = program.serialwrapper, suitePackage = program.suitepackage)))))
+            serialWrapper = program.serialwrapper, suitePackage = program.suitepackage,
+            launchProfile = program.launchprofile)))))
       git <- _bind_c_(prepared.git, workspace, (program: PreparedGitProgram, binding: WorkspaceBinding) =>
         if (!binding.isDormant && !binding.isUnavailable) program.bindC(binding)
         else Consequence.success(ProcessProgramDefinition.bindPrepared(program.definition, git = Some(program.parameters.bind(binding)))))

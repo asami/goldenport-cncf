@@ -1,6 +1,11 @@
 package org.goldenport.cncf.component
 
 import java.lang.reflect.Modifier
+import org.goldenport.cncf.workflow.{
+  ContinuationRuntimeSource,
+  StateMachineProviderSource,
+  WorkflowInstancePersistenceSource
+}
 import org.scalatest.GivenWhenThen
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
@@ -82,17 +87,40 @@ final class ComponentFactoryInternalDslExtensionBoundarySpec extends AnyWordSpec
 
     "retain reviewed authorization and construction Factory extension points" in {
       Given("the factory extension and construction hook surface")
-      val nonfinalmethods = classOf[Component.Factory].getDeclaredMethods
+      val factory = classOf[Component.Factory]
+      val workflowdefaults = Vector(
+        classOf[ContinuationRuntimeSource].getMethod("continuationRuntimeOption"),
+        classOf[StateMachineProviderSource].getMethod("stateMachineProviderBindings"),
+        classOf[StateMachineProviderSource].getMethod("stateMachineProviders"),
+        classOf[WorkflowInstancePersistenceSource].getMethod("workflowInstancePersistenceDeclarationOption")
+      )
+      val nonfinalmethods = factory.getDeclaredMethods
         .filter(method => Modifier.isPublic(method.getModifiers))
         .filterNot(_.isSynthetic)
         .filterNot(method => Modifier.isFinal(method.getModifiers))
+        // Scala versions differ in whether public forwarders for these default methods are synthetic.
+        .filterNot { method =>
+          workflowdefaults.exists { default =>
+            default.getName == method.getName &&
+            default.getParameterTypes.toVector == method.getParameterTypes.toVector &&
+            default.getReturnType == method.getReturnType
+          }
+        }
         .map(_.getName)
         .toSet
 
       When("the Scala source compiles a Factory subclass overriding each protected hook")
       classOf[ExtensionHookProbeFactory] should not be null
 
-      Then("only the public service, authorization, and construction hooks remain non-final")
+      Then("the inherited workflow hooks are available and remain overridable")
+      workflowdefaults.foreach { default =>
+        default.isDefault shouldBe true
+        val method = factory.getMethod(default.getName, default.getParameterTypes*)
+        method.getReturnType shouldBe default.getReturnType
+        Modifier.isFinal(method.getModifiers) shouldBe false
+      }
+
+      And("only the reviewed service, authorization, and construction hooks are declared separately")
       nonfinalmethods shouldBe Set(
         "serviceFactory",
         "initializationParameterDeclarations",

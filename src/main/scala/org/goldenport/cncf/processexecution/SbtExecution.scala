@@ -14,6 +14,20 @@ import org.goldenport.cncf.context.ExecutionContext
 import org.goldenport.cncf.effect.{ExternalEffect, ExternalEffectKind}
 import org.goldenport.cncf.workspace.{WorkspaceBinding, WorkspaceId, WorkspacePermission, WorkspaceRelativePath, WorkspaceExecutionAdmission}
 
+private[cncf] enum SbtLaunchProfile {
+  case Default, Sbt2Foreground
+
+  def launcherArguments: Vector[String] = this match {
+    case Default => Vector("--batch")
+    case Sbt2Foreground => Vector("--server", "--batch")
+  }
+
+  def fullTestCommand: String = this match {
+    case Default => "test"
+    case Sbt2Foreground => "testFull"
+  }
+}
+
 enum SbtTestScope {
   case Full, Admission
 }
@@ -407,7 +421,9 @@ private[cncf] final case class SbtProgramMetadata(
   compilerCapture: Option[SbtCompilerCaptureContext] = None,
   compilerResourceAudit: Option[SbtCompilerResourceAuditContext] = None,
   serialWrapper: Option[Path] = None,
-  suitePackage: Option[String] = None
+  suitePackage: Option[String] = None,
+  launchProfile: SbtLaunchProfile = SbtLaunchProfile.Default,
+  testScope: SbtTestScope = SbtTestScope.Full
 ) {
   def effect: ExternalEffect = ExternalEffect(ExternalEffectKind.Build, binding.workspaceId)
 }
@@ -421,14 +437,16 @@ private[cncf] final case class PreparedSbtProgram(
   discoveredtests: Boolean,
   lintenabled: Boolean,
   serialwrapper: Option[Path],
-  suitepackage: Option[String]
+  suitepackage: Option[String],
+  launchprofile: SbtLaunchProfile
 ) {
   def bindC(binding: WorkspaceBinding): Consequence[ProcessProgramDefinition] =
     if (binding == null) WorkspaceBinding.unavailableC
     else binding.workingDirectoryC.map(_ => ProcessProgramDefinition.bindPrepared(definition,
       sbt = Some(SbtProgramMetadata(binding, operation, testclasses,
         validationMode = validationmode, discovery = discovery, discoveredTests = discoveredtests,
-        lintEnabled = lintenabled, serialWrapper = serialwrapper, suitePackage = suitepackage))))
+        lintEnabled = lintenabled, serialWrapper = serialwrapper, suitePackage = suitepackage,
+        launchProfile = launchprofile))))
 }
 
 private[cncf] object SbtProgramDefinition {
@@ -458,7 +476,8 @@ private[cncf] object SbtProgramDefinition {
     validationMode: Option[SbtValidationMode.Binding],
     discovery: Option[SbtValidationDiscovery.Binding],
     discoveredTests: Boolean, lintEnabled: Boolean = false, serialWrapper: Option[Path] = None,
-    hostJavaHome: Option[Path] = None, suitePackage: Option[String] = None
+    hostJavaHome: Option[Path] = None, suitePackage: Option[String] = None,
+    launchProfile: SbtLaunchProfile = SbtLaunchProfile.Default
   ): Consequence[PreparedSbtProgram] =
     for {
       _ <- if (operation != null) Consequence.unit else _invalid_operation_c
@@ -479,26 +498,30 @@ private[cncf] object SbtProgramDefinition {
       _ <- if (validationMode.isEmpty || operation == SbtOperation.TestOnly) Consequence.unit
         else Consequence.configurationInvalid("Mode binding requires exact TestOnly selection")
       _ <- if (!lintEnabled || operation == SbtOperation.FixCheck) Consequence.unit else Consequence.configurationInvalid("Lint input binding requires FixCheck")
+      _ <- if (launchProfile != null) Consequence.unit
+        else Consequence.configurationInvalid("Missing SBT launch profile")
       executable <- SbtExecutableLocation.resolveC(sbtExecutable, environment)
       wrapper <- _serial_wrapper_c(serialWrapper, executable)
-      basearguments = Vector("--batch") ++ hostJavaHome.toVector.flatMap(home => Vector("-java-home", home.toString)) ++ Vector(
+      basearguments = launchProfile.launcherArguments ++ hostJavaHome.toVector.flatMap(home => Vector("-java-home", home.toString)) ++ Vector(
         "-Dsbt.server.autostart=false",
         "-Dsbt.supershell=false",
         "-Dsbt.color=false"
       )
-      arguments = basearguments ++ tasks(operation, testClasses, discovery.nonEmpty)
+      arguments = basearguments ++ tasks(operation, testClasses, discovery.nonEmpty, launchProfile)
       definition <- ProcessProgramDefinition.fromRuntimeC(
         capability, safeProgramIdentity, executable.toString, arguments,
         ProcessArgumentPolicy(arguments), limits, Set.empty, environment = environment
       )
-    } yield PreparedSbtProgram(definition, operation, testClasses, validationMode, discovery, discoveredTests, lintEnabled, wrapper, suitePackage)
+    } yield PreparedSbtProgram(definition, operation, testClasses, validationMode, discovery, discoveredTests, lintEnabled, wrapper, suitePackage, launchProfile)
 
   private[processexecution] def tasks(operation: SbtOperation, classes: Vector[String],
-    discovery: Boolean): Vector[String] = operation match {
+    discovery: Boolean, launchProfile: SbtLaunchProfile,
+    testScope: SbtTestScope = SbtTestScope.Full): Vector[String] = operation match {
     case SbtOperation.Compile => Vector("compile")
     case SbtOperation.TestCompile if discovery => SbtValidationDiscovery.tasks
     case SbtOperation.TestCompile => Vector("Test / compile")
-    case SbtOperation.Test => Vector("test")
+    case SbtOperation.Test if testScope == SbtTestScope.Admission => Vector("testAdmission")
+    case SbtOperation.Test => Vector(launchProfile.fullTestCommand)
     case SbtOperation.TestOnly => Vector("testOnly " + classes.mkString(" "))
     case SbtOperation.FixCheck => Vector("fixCheck")
     case SbtOperation.PublishLocal => Vector("publishLocal")
@@ -597,10 +620,15 @@ private[cncf] object SbtExecutionAdmission {
         Consequence.serviceUnavailable("Workspace Execution admission is not configured"))
       scopedTest <- if (target.testScope == SbtTestScope.Full) Consequence.success(execution) else {
         val definition = execution.definition
-        if (definition.fixedArguments.lastOption != Some("test")) Consequence.serviceUnavailable("Admission requires the fixed Test definition")
+        val metadata = definition._sbt_metadata.get
+        val tasks = SbtProgramDefinition.tasks(operation, metadata.testClasses, metadata.discovery.nonEmpty,
+          metadata.launchProfile, SbtTestScope.Admission)
+        if (!definition.fixedArguments.lastOption.contains(metadata.launchProfile.fullTestCommand))
+          Consequence.serviceUnavailable("Admission requires the fixed Test definition")
         else ProcessProgramDefinition.fromSbtRuntimeC(definition.capability, definition.safeProgramIdentity,
-          definition._executable_location, definition.fixedArguments.dropRight(1) :+ "testAdmission",
-          definition.maximumLimits, definition._environment.values, definition._sbt_metadata.get).map(value => execution.copy(definition = value))
+          definition._executable_location, definition.fixedArguments.dropRight(1) ++ tasks,
+          definition.maximumLimits, definition._environment.values,
+          metadata.copy(testScope = SbtTestScope.Admission)).map(value => execution.copy(definition = value))
       }
       _ <- SbtValidationDiscovery.admitC(target, operation, scopedTest)
       batched <- SbtValidationMode.specializeBatchC(scopedTest, target, operation)
@@ -995,7 +1023,8 @@ private[cncf] object SbtCompilerResourceAudit {
     root <- metadata.binding.workingDirectoryC
     _ <- if (root.toString == evidence.workspaceRoot) Consequence.unit
       else Consequence.stateConflict("Compiler resource audit workspace changed")
-    commands = SbtProgramDefinition.tasks(metadata.operation, metadata.testClasses, metadata.discovery.nonEmpty)
+    commands = SbtProgramDefinition.tasks(
+      metadata.operation, metadata.testClasses, metadata.discovery.nonEmpty, metadata.launchProfile, metadata.testScope)
     _ <- if (original.fixedArguments.endsWith(commands)) Consequence.unit
       else Consequence.stateConflict("Compiler resource audit requires the fixed compiler command")
     audit = SbtCompilerResourceAuditContext(java.util.UUID.randomUUID().toString, _binding(evidence))
@@ -1414,7 +1443,8 @@ private[cncf] object SbtCompilerCapture {
           val capture = SbtCompilerCaptureContext(observationVersion + java.util.UUID.randomUUID().toString, root, observation)
           val commands = _command(capture, metadata)
           val tasks = suiteTaskCount.getOrElse(
-            SbtProgramDefinition.tasks(metadata.operation, metadata.testClasses, metadata.discovery.nonEmpty).size)
+            SbtProgramDefinition.tasks(metadata.operation, metadata.testClasses, metadata.discovery.nonEmpty,
+              metadata.launchProfile, metadata.testScope).size)
           val arguments = definition.fixedArguments.dropRight(tasks) ++ commands ++ definition.fixedArguments.takeRight(tasks)
           ProcessProgramDefinition.fromSbtRuntimeC(definition.capability, definition.safeProgramIdentity,
             definition._executable_location, arguments, definition.maximumLimits, definition._environment.values,

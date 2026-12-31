@@ -24,6 +24,7 @@ import org.goldenport.cncf.workarea.WorkAreaSpace
  * @since   Jul. 28, 2026
  *  version Aug. 13, 2026
  * @version Oct. 21, 2026
+ * @version Dec. 26, 2026
  * @author  ASAMI, Tomoharu
  */
 final class CarRuntimeAdmissionSpec
@@ -349,13 +350,8 @@ final class CarRuntimeAdmissionSpec
     }
   }
 
-  private def _compatible_minimum: String = {
-    val parts = CncfVersion.current.split("[.\\-]").toVector
-    if (parts.length >= 2)
-      s"${parts(0)}.${parts(1)}.0"
-    else
-      CncfVersion.current
-  }
+  // Keep the compatible fixtures at the executing version, including any pre-release suffix.
+  private def _compatible_minimum: String = CncfVersion.current
 
   private def _prepare_root(
     root: Path,

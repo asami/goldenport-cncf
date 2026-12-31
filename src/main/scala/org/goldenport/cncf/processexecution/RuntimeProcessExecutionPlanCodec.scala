@@ -153,6 +153,8 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
   def encodeDeclarationC(plan: RuntimeProcessExecutionPlanDeclaration): Consequence[ConfigurationValue] = {
     if (plan.schemaVersion != SCHEMA_V11 && plan.sbtDeclarations.exists(_.serialWrapper.nonEmpty))
       return Consequence.configurationInvalid("SBT serial wrapper selection requires runtime process schema v11")
+    if (plan.schemaVersion != SCHEMA_V11 && plan.sbtDeclarations.exists(_.launchProfile != SbtLaunchProfile.Default))
+      return Consequence.configurationInvalid("SBT launch profile selection requires runtime process schema v11")
     if (plan.schemaVersion != SCHEMA_V11 && plan.usesHostJava)
       return Consequence.configurationInvalid("Host Java selection requires runtime process schema v11")
     val programs = plan.programs.map { p => Json.obj(
@@ -438,7 +440,11 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
     val lint = if (x.lintInput) dynamic.mapObject(_.add("lintInput", Json.True)) else dynamic
     val wrapped = x.serialWrapper.fold(lint)(path => lint.mapObject(_.add("serialWrapper", Json.fromString(path.toString))))
     val java = if (x.useHostJava) wrapped.mapObject(_.add("useHostJava", Json.True)) else wrapped
-    x.suitePackage.fold(java)(name => java.mapObject(_.add("suitePackage", Json.fromString(name))))
+    val selected = x.suitePackage.fold(java)(name => java.mapObject(_.add("suitePackage", Json.fromString(name))))
+    x.launchProfile match {
+      case SbtLaunchProfile.Default => selected
+      case SbtLaunchProfile.Sbt2Foreground => selected.mapObject(_.add("launchProfile", Json.fromString("sbt2-foreground")))
+    }
   }
 
   private def _workspace(json: Json, gitroot: Boolean): Either[String, WorkspaceRuntimeDeclaration] = for {
@@ -466,13 +472,13 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
     }
   } yield WorkspaceGrant(owner, target, permission)
 
-  private def _sbt_program(json: Json, allowserialwrapper: Boolean): Either[String, SbtRuntimeDeclaration] = for {
+  private def _sbt_program(json: Json, allowv11fields: Boolean): Either[String, SbtRuntimeDeclaration] = for {
     operationtext <- json.hcursor.get[String]("operation").left.map(_ => "Invalid typed build operation")
     names = Set("target", "operation", "capability", "identity", "sbtExecutable", "limits", "environment") ++
       (if (operationtext == "test-only") Set("testClasses") else Set.empty[String]) ++
       (if (json.asObject.exists(_.contains("validationMode"))) Set("validationMode") else Set.empty[String]) ++
       (Set("validationDiscovery", "discoveredTests", "lintInput", "suitePackage") ++
-        (if (allowserialwrapper) Set("serialWrapper", "useHostJava") else Set.empty[String]))
+        (if (allowv11fields) Set("serialWrapper", "useHostJava", "launchProfile") else Set.empty[String]))
         .filter(name => json.asObject.exists(_.contains(name)))
     obj <- _fields(json, names)
     targettext <- _string(obj, "target")
@@ -499,6 +505,11 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
     usehostjava <- obj("useHostJava") match {
       case None => Right(false)
       case Some(value) => value.asBoolean.filter(_ == true).toRight("useHostJava must be absent or true")
+    }
+    profile <- obj("launchProfile") match {
+      case None => Right(SbtLaunchProfile.Default)
+      case Some(value) if value.asString.contains("sbt2-foreground") => Right(SbtLaunchProfile.Sbt2Foreground)
+      case _ => Left("Invalid SBT launch profile")
     }
     limits <- _decode_limits(obj("limits").get)
     environment <- _string_map(obj("environment").get)
@@ -541,7 +552,7 @@ private[cncf] object RuntimeProcessExecutionPlanCodec extends ConfigurationValue
       } yield Some(binding)
     }
   } yield SbtRuntimeDeclaration(target, operation, capability, identity, executable, limits,
-    environment, classes, mode, discovery, dynamic, lint, wrapper, usehostjava, suitepackage)
+    environment, classes, mode, discovery, dynamic, lint, wrapper, usehostjava, suitepackage, profile)
 
   private def _git_program(json: Json): Either[String, GitRuntimeDeclaration] = for {
     operationtext <- json.hcursor.get[String]("operation").left.map(_ => "Invalid typed Git operation")

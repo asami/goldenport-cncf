@@ -17,6 +17,7 @@ import org.scalatest.wordspec.AnyWordSpec
 /*
  * @since   Aug.  2, 2026
  * @version Aug.  2, 2026
+ * @version Dec. 26, 2026
  * @author  ASAMI, Tomoharu
  */
 final class DataStorePoolResourceAcceptanceSpec extends AnyWordSpec with Matchers with GivenWhenThen {
@@ -121,7 +122,8 @@ final class DataStorePoolResourceAcceptanceSpec extends AnyWordSpec with Matcher
 
   private def _hikari_housekeepers: Set[Thread] =
     Thread.getAllStackTraces.keySet().toArray.collect {
-      case thread: Thread if thread.getName.matches("HikariPool-[0-9]+ housekeeper") => thread
+      // HikariCP 5 uses a space and HikariCP 7 uses a colon before the role.
+      case thread: Thread if thread.getName.matches("HikariPool-[0-9]+[ :]housekeeper") => thread
     }.toSet
 
 }
