@@ -1,6 +1,6 @@
 /**
  * @since   Dec. 11, 2026
- * @version Dec. 20, 2026
+ * @version Dec. 31, 2026
  */
 package org.goldenport.cncf.action
 
@@ -513,7 +513,7 @@ final class ScalaToolExecutionDslSpec extends AnyWordSpec with Matchers with Giv
 
     "bind the retained compiler output scope for a validation alias of the same admitted workspace" in {
       Given("a typed Scala tool host, a fixture compiler receipt and a module with only external sources")
-      val fixture = new ScalaToolSpecFixture(compilerOptions = Vector("fixture-mutate-module-cache", "fixture-confirm-module-scope"),
+      val fixture = new ScalaToolSpecFixture(compilerOptions = Vector("fixture-mutate-module-cache", "fixture-confirm-module-scope", "fixture-retained-compiler-target"),
         application = true, compilerEvidenceAliases = true)
       try {
         Files.writeString(fixture.root.resolve("build.sbt"),
@@ -740,7 +740,8 @@ final class ScalaToolExecutionDslSpec extends AnyWordSpec with Matchers with Giv
           behavior.formatattempt(targets(2).asInstanceOf[ScalafmtPreviewTarget]))
         val recorded = programs.map(UnitOfWorkProgramRecorder.record(_, provider))
         Then("the recorder has exactly the tool-specific external intent for each operation")
-        recorded.map(_.occurrences.map(_.operation)) shouldBe targets.zip(ScalaToolOperation.values.toVector).map {
+        recorded.map(_.occurrences.map(_.operation)) shouldBe targets.zip(Vector(
+          ScalaToolOperation.MetalsCodeActions, ScalaToolOperation.ScalafixPreview, ScalaToolOperation.ScalafmtPreview)).map {
           case (target, operation) => Vector(UnitOfWorkOp.ScalaToolExecAttempt(target, operation))
         }
         recorded.foreach(_.occurrences.map(_.effectClass) shouldBe Vector(UnitOfWorkEffectClass.External))
@@ -1638,6 +1639,7 @@ private final class ScalaToolSpecFixture(scalaVersion: String = "3.3.8",
     "\nfixture_compiler_options = " + Json.fromValues(compilerOptions.map(Json.fromString)).noSpaces +
     "\n" + ScalaToolSpecServer.source
   private val _declarations = ScalaToolOperation.values.toVector.filter(op => op.usesDirectWorkspace == application &&
+    op != ScalaToolOperation.MetalsPrepare &&
     (effectivePreviewEnabled || op != ScalaToolOperation.ScalafmtEffectivePreview)).map { operation =>
     val mode = operation.previewOperation match {
       case ScalaToolOperation.BspTargetDiscovery => "bsp"
@@ -2737,18 +2739,25 @@ object ScalaToolSpecCommand {
           val targets = if (options.contains("fixture-no-targets")) Vector.empty[String]
             else if (options.contains("fixture-shared")) Vector("main", "test", "shared")
             else if (options.contains("fixture-duplicate-target")) Vector("main", "main") else Vector("main", "test")
+          val retainedCompilerTarget = options.contains("fixture-retained-compiler-target")
           val result = method match {
             case "initialize" => Json.obj("capabilities" -> Json.obj("codeActionProvider" -> Json.True), "serverInfo" -> Json.obj("version" -> _str_("fixture-metals-1")))
             case "build/initialize" => Json.obj("displayName" -> _str_("fixture-bsp"), "version" -> _str_("1"), "bspVersion" -> _str_("2.1.0"), "capabilities" -> Json.obj())
-            case "workspace/buildTargets" => Json.obj("targets" -> Json.fromValues(targets.map { name =>
-              val base = if (options.contains("fixture-confirm-module-scope") && !options.contains("fixture-mismatch-module-base"))
-                root.resolve("modules/consumer-input") else root
-              Json.obj("id" -> Json.obj("uri" -> _str_(root.toUri.toString + "#" + name)),
-                "displayName" -> _str_(if (options.contains("fixture-same-display")) "same" else name),
-                "baseDirectory" -> _str_(base.toUri.toString),
-                "tags" -> Json.arr(_str_(if (name == "test") "test" else "library")), "data" -> Json.obj("scalaVersion" -> _str_(version)))
-            }))
+            case "workspace/buildTargets" =>
+              val selected = if (retainedCompilerTarget) Vector("root/Compile", "consumerInput/Compile") else targets
+              Json.obj("targets" -> Json.fromValues(selected.map { name =>
+                val useNestedModule = if (retainedCompilerTarget) name == "consumerInput/Compile"
+                  else options.contains("fixture-confirm-module-scope") && !options.contains("fixture-mismatch-module-base")
+                val base = if (useNestedModule) root.resolve("modules/consumer-input") else root
+                Json.obj("id" -> Json.obj("uri" -> _str_(root.toUri.toString + "#" + name)),
+                  "displayName" -> _str_(if (options.contains("fixture-same-display")) "same" else name),
+                  "baseDirectory" -> _str_(base.toUri.toString),
+                  "tags" -> Json.arr(_str_(if (name == "test") "test" else "library")), "data" -> Json.obj("scalaVersion" -> _str_(version)))
+              }))
             case "buildTarget/outputPaths" =>
+              if (retainedCompilerTarget && options.contains("fixture-mutate-module-cache"))
+                Files.writeString(root.resolve("modules/consumer-input/target/scala-3.3.8/update/update_cache_3/inputs"),
+                  "updated BSP cache input")
               val output = if (options.contains("fixture-mismatch-module-output")) root.resolve("other/target")
                 else root.resolve("modules/consumer-input/target")
               Json.obj("items" -> Json.fromValues(params.hcursor.get[Vector[Json]]("targets").toOption.get.map { target =>
@@ -2757,6 +2766,7 @@ object ScalaToolSpecCommand {
               }))
             case "buildTarget/resources" => throw new IllegalStateException("BSP discovery must not query resource tasks")
             case "buildTarget/sources" =>
+              require(!retainedCompilerTarget, "Retained compiler evidence must supply source membership")
               if (options.contains("fixture-mutate-build")) Files.writeString(root.resolve("build.sbt"), "// unexpected BSP mutation\n")
               if (options.contains("fixture-mutate-format-control-file"))
                 Files.writeString(root.resolve(FORMAT_CONTROL_FILE), "updated supplementary control file")
@@ -2776,7 +2786,8 @@ object ScalaToolSpecCommand {
                   Json.obj("uri" -> _str_(absent), "kind" -> Json.fromInt(2))))
               }))
             case "buildTarget/scalacOptions" => Json.obj("items" -> Json.fromValues(params.hcursor.get[Vector[Json]]("targets").toOption.get.map(target =>
-              Json.obj("target" -> target, "options" -> Json.fromValues(options.map(_str_)), "classpath" -> Json.arr()))))
+              Json.obj("target" -> target, "options" -> Json.fromValues(if (retainedCompilerTarget) Vector.empty else options.map(_str_)),
+                "classpath" -> Json.arr(), "classDirectory" -> _str_(root.resolve("target/classes").toUri.toString)))))
             case "workspace/executeCommand" => if (params.hcursor.get[String]("command").toOption.contains("list-build-targets")) {
               val reply = readiness(math.min(readinessqueries, readiness.size - 1))
               readinessqueries += 1

@@ -1122,20 +1122,20 @@ final class SbtExecutionDslSpec extends AnyWordSpec with Matchers with GivenWhen
         reordered, Vector.empty, Vector(1), true) shouldBe None
     }
 
-    "capture compiler evidence only on an explicitly selected Compile under the same UoW admission" in {
+    "capture compiler evidence only for an explicitly opted-in build under the same UoW admission" in {
       Given("a normal admitted Compile whose deterministic driver returns an actual synthetic failed capture")
       val native = ProcessExecutionResult(ProcessExecutionTermination.Exited(1), ProcessExecutionCapture(Vector.empty, 0L, false),
         ProcessExecutionCapture(Vector.empty, 0L, false), Vector.empty, 1L, "project-build")
       val fixture = _fixture(native)
       val uow = new UnitOfWork(fixture.context)
       try {
-        When("the same interpreter receives legacy and opted-in Compile and an inapplicable Test request")
+        When("the same interpreter receives legacy and opted-in Compile and an inapplicable FixCheck request")
         val interpreter = new UnitOfWorkInterpreter(uow)
         val legacy = interpreter.interpret(UnitOfWorkOp.SbtExec(fixture.target, SbtOperation.Compile)).toOption.get
         val target = fixture.target.copy(compilerEvidenceRequested = true)
         val captured = interpreter.interpret(UnitOfWorkOp.SbtExec(target, SbtOperation.Compile)).toOption.get
-        val denied = interpreter.interpret(UnitOfWorkOp.SbtExecAttempt(target, SbtOperation.Test)).toOption.get
-        Then("ordinary arguments stay fixed, opt-in uses one process, missing observations stay missing, and Test is rejected")
+        val denied = interpreter.interpret(UnitOfWorkOp.SbtExecAttempt(target, SbtOperation.FixCheck)).toOption.get
+        Then("ordinary arguments stay fixed, opt-in uses one process, missing observations stay missing, and FixCheck is rejected")
         legacy.compilerEvidence shouldBe None
         legacy.processResult shouldBe native
         captured.processResult shouldBe native
