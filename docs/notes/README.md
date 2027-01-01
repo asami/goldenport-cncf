@@ -15,6 +15,11 @@ Component developer entry points:
 - `component-developer-document-index.md`
 - `car-development-start-guide.md`
 
+Rule and inference design (provisional, Phase 114):
+
+- `standard-rule-model-provisional-specification.md`
+- `idea-and-fact-space-architecture.md`
+
 Open issue index:
 
 - `open-issue-list.md`

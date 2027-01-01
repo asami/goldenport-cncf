@@ -7,7 +7,9 @@ Planned for the first CNCF platform upgrade after the official NICT release
 (R5). Establish Java 17 as the runtime floor and migrate existing CARs on
 their next change. Execution has not started.
 
-Information and rule evidence planned 2026-12-23: [Phase 114.2](phase-114.2.md) / [checklist](phase-114.2-checklist.md). KnowledgeHub design drafts precede implementation after [Phase 114.1](phase-114.1.md).
+Rules and inference replanned 2026-12-24: [Phase 114](phase-114.md) / [checklist](phase-114-checklist.md) now has three Stages: typed evaluation, rule definition (functions, tables, external definitions, Guideline, CML Rules) and the IdeaSpace SPI. [Phase 114.1](phase-114.1.md) and [Phase 114.2](phase-114.2.md) remain demonstrators with a wider scope. SIE manages the IdeaSpace, and the planned `textus-fact-lens` holds the FactSpace and provides FactScenes from it. Specification precedes implementation; no Session or implementation starts.
+
+Idea-based FactScene and rule evidence planned 2026-12-23: [Phase 114.2](phase-114.2.md) / [checklist](phase-114.2-checklist.md). Implementation follows [Phase 114.1](phase-114.1.md).
 
 [Phase 126](phase-126.md) / [checklist](phase-126-checklist.md) was replanned on 2026-12-27. Execution is paused. CML drives View, Display, state-entry Documents and Full and Incremental Snapshots. Resume on Scala 3.9.x after the [Phase 127 migration](phase-127.md). Remaining work does not block the Scala 3.3.8 release.
 

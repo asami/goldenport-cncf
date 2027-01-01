@@ -12,6 +12,7 @@ Status: PLANNED
 - [ ] Define minimal provenance, validity/version, producer, and input-Evidence links.
 - [ ] Map existing Phase 32 Fact/WorkingMemory to the prototype.
 - [ ] Reconcile naming/semantics with Candidate-Admission Evidence; do not create two generic Evidence authorities.
+- [ ] Record the correspondence to the data and derived fact classes, and the treatment of AIJudgment, Measure and Estimate.
 
 ## HDR-02 Entity Space StateFact path
 
@@ -24,7 +25,7 @@ Status: PLANNED
 ## HDR-03 Symbolic inference
 
 - [ ] Produce at least one DerivedFact using Phase 32 deterministic inference.
-- [ ] Run the same fixture through a real Drools InferenceEngine adapter. Record JVM and engine versions. Verify built-in operation without Drools dependencies.
+- [ ] Run the same fixture through a real Drools adapter behind the current rule evaluation SPI. Record JVM and engine versions. Verify built-in operation without Drools dependencies.
 - [ ] Compare normalized conclusions and supporting Fact IDs across providers. Preserve rule ID/version and provider provenance without requiring identical trace order.
 - [ ] Logically insert one conclusion from two independent supports. Withdraw one and verify retention. Correct the last and verify retraction in the same session.
 - [ ] Compare each state with fresh built-in evaluation. Confirm no session leakage, persistent retraction, action firing or constraint evaluation through infer.
@@ -54,6 +55,7 @@ Status: PLANNED
 - [ ] Normalize result to AIJudgment with rationale and evidence references.
 - [ ] Do not map LLM self-confidence to calibrated Estimate.
 - [ ] Supply deterministic test provider/recorded result.
+- [ ] Give the judgment data and DerivedFacts from RDF inference and rules as input, with their classes and sources.
 
 ## HDR-07 Domain Rule and decision
 
@@ -62,8 +64,9 @@ Status: PLANNED
 - [ ] Produce explanation/provenance showing contributing Evidence.
 - [ ] Show at least one DerivedFact chain.
 - [ ] Show the EmbeddingSimilarity Measure in the explanation.
-- [ ] Show the AIJudgment as Judgment, not Fact.
+- [ ] Show the AIJudgment as Judgment and unconfirmed AI explicit knowledge, not Fact.
 - [ ] Keep evaluation pure with respect to persistent Domain state.
+- [ ] Record the owner's decision on using AIJudgment as rule input. Under the current proposal, verify that no DerivedFact has an AIJudgment premise and that a decision using one is not returned as derived.
 
 ## HDR-08 End-to-end demonstrator
 
@@ -74,7 +77,7 @@ Status: PLANNED
 - [ ] Live Codex judgment integration demonstrated.
 - [ ] Demonstrate Drools in the hybrid scenario and retain real run evidence separately from deterministic doubles. Report unavailability as unverified.
 - [ ] Hand off the HDR-03 fixture, explanations, TMS results and provider limits to Phase 114.2.
-- [ ] Existing Phase 32 focused regression passes.
+- [ ] The focused rule evaluation regression passes.
 - [ ] Architecture review confirms no provider-specific leakage.
 - [ ] Record ABI/productization recommendation for a successor phase.
 
@@ -87,4 +90,4 @@ Status: PLANNED
 - [ ] Phase review completed.
 - [ ] Phase 114.1 marked CLOSED only after the above gates are satisfied.
 
-- [ ] Reuse Phase 114 typed SPI and Textus AI Phase 9 adapter; qualify hybrid evidence composition separately.
+- [ ] Reuse Phase 114 typed SPI and Textus AI Phase 10 adapter (named Phase 9 before 2026-12-24); qualify hybrid evidence composition separately.
